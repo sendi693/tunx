@@ -1,0 +1,192 @@
+package core
+
+import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/pem"
+	"fmt"
+	"math/big"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"time"
+)
+
+// EnsureSelfSignedCert generates a local ECDSA self-signed certificate using Go crypto/x509
+// (eliminating external openssl dependency).
+func EnsureSelfSignedCert(baseDir string) (certPath, keyPath string, err error) {
+	certPath = filepath.Join(baseDir, "cert.crt")
+	keyPath = filepath.Join(baseDir, "private.key")
+	if _, e1 := os.Stat(certPath); e1 == nil {
+		if _, e2 := os.Stat(keyPath); e2 == nil {
+			return certPath, keyPath, nil
+		}
+	}
+
+	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return "", "", err
+	}
+	serial, _ := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 62))
+	tmpl := x509.Certificate{
+		SerialNumber: serial,
+		Subject:      pkix.Name{CommonName: "www.bing.com"},
+		DNSNames:     []string{"www.bing.com"},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(10 * 365 * 24 * time.Hour),
+		KeyUsage:     x509.KeyUsageKeyEncipherment | x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, &tmpl, &tmpl, &priv.PublicKey, priv)
+	if err != nil {
+		return "", "", err
+	}
+	certOut := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+	keyBytes, err := x509.MarshalECPrivateKey(priv)
+	if err != nil {
+		return "", "", err
+	}
+	keyOut := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyBytes})
+
+	if err := os.WriteFile(certPath, certOut, 0o644); err != nil {
+		return "", "", err
+	}
+	if err := os.WriteFile(keyPath, keyOut, 0o600); err != nil {
+		return "", "", err
+	}
+	return certPath, keyPath, nil
+}
+
+// CertPinSHA256 computes the leaf certificate's SHA-256 fingerprint in both
+// lowercase hex (for Hysteria2 pinSHA256 / Mihomo fingerprint) and base64 (for Xray pcs).
+func CertPinSHA256(certPath string) (hexPin, b64Pin string, err error) {
+	raw, err := os.ReadFile(certPath)
+	if err != nil {
+		return "", "", err
+	}
+	block, _ := pem.Decode(raw)
+	if block == nil {
+		return "", "", fmt.Errorf("invalid PEM in %s", certPath)
+	}
+	sum := sha256.Sum256(block.Bytes)
+	return hex.EncodeToString(sum[:]), base64.StdEncoding.EncodeToString(sum[:]), nil
+}
+
+// ValidateConfig checks xray / sing-box configs before launching services.
+func ValidateConfig(binPath, cfgPath, kind string) error {
+	var cmd *exec.Cmd
+	switch kind {
+	case "xray":
+		cmd = exec.Command(binPath, "run", "-test", "-c", cfgPath)
+	case "sing-box":
+		cmd = exec.Command(binPath, "check", "-c", cfgPath)
+	default:
+		return fmt.Errorf("unknown core kind: %s", kind)
+	}
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("%s config check failed: %w\n%s", kind, err, string(out))
+	}
+	return nil
+}
+
+// StartService starts a core daemon via systemd (root), OpenRC (root), or detached background process.
+func StartService(name, binPath, args string) error {
+	if os.Geteuid() == 0 && hasSystemd() {
+		homeDir, err := os.UserHomeDir()
+		if err != nil || homeDir == "" {
+			homeDir = "/root"
+		}
+		unit := fmt.Sprintf(`[Unit]
+Description=%s service
+After=network.target
+
+[Service]
+Type=simple
+NoNewPrivileges=yes
+TimeoutStartSec=0
+Environment=HOME=%s
+ExecStart=%s %s
+Restart=on-failure
+RestartSec=5s
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
+`, name, homeDir, binPath, args)
+		unitPath := fmt.Sprintf("/etc/systemd/system/%s.service", name)
+		if err := os.WriteFile(unitPath, []byte(unit), 0o644); err != nil {
+			return err
+		}
+		_ = exec.Command("systemctl", "daemon-reload").Run()
+		_ = exec.Command("systemctl", "enable", name).Run()
+		return exec.Command("systemctl", "restart", name).Run()
+	}
+
+	if os.Geteuid() == 0 && hasOpenRC() {
+		rc := fmt.Sprintf(`#!/sbin/openrc-run
+description="%s service"
+command="%s"
+command_args="%s"
+command_background=yes
+pidfile="/run/%s.pid"
+depend() {
+  need net
+}
+`, name, binPath, args, name)
+		rcPath := fmt.Sprintf("/etc/init.d/%s", name)
+		if err := os.WriteFile(rcPath, []byte(rc), 0o755); err != nil {
+			return err
+		}
+		_ = exec.Command("rc-update", "add", name, "default").Run()
+		return exec.Command("rc-service", name, "restart").Run()
+	}
+
+	cmd := exec.Command("sh", "-c", fmt.Sprintf("nohup %q %s >/dev/null 2>&1 &", binPath, args))
+	return cmd.Start()
+}
+
+// StopAll stops running tunx services and background processes.
+func StopAll(baseDir string) {
+	for _, svc := range []string{"xr", "sb", "argo"} {
+		_ = exec.Command("systemctl", "stop", svc).Run()
+		_ = exec.Command("systemctl", "disable", svc).Run()
+		_ = os.Remove(fmt.Sprintf("/etc/systemd/system/%s.service", svc))
+	}
+	for _, rc := range []string{"xray", "sing-box", "argo"} {
+		_ = exec.Command("rc-service", rc, "stop").Run()
+		_ = os.Remove(fmt.Sprintf("/etc/init.d/%s", rc))
+	}
+	_ = exec.Command("pkill", "-f", baseDir+"/").Run()
+}
+
+// IsServiceRunning checks whether a service or process is currently active.
+func IsServiceRunning(svcName, procPattern string) bool {
+	if os.Geteuid() == 0 && hasSystemd() {
+		if exec.Command("systemctl", "is-active", "--quiet", svcName).Run() == nil {
+			return true
+		}
+	}
+	if procPattern != "" {
+		if exec.Command("pgrep", "-f", procPattern).Run() == nil {
+			return true
+		}
+	}
+	return false
+}
+
+func hasSystemd() bool {
+	return exec.Command("pidof", "systemd").Run() == nil
+}
+
+func hasOpenRC() bool {
+	_, err := exec.LookPath("rc-service")
+	return err == nil
+}

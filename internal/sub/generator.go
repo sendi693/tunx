@@ -1,0 +1,596 @@
+package sub
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"tunx/internal/config"
+	"tunx/internal/core"
+	"tunx/internal/singbox"
+	"tunx/internal/xray"
+)
+
+// DetectPublicIP queries icanhazip.com for IPv4 or IPv6 based on ippz.
+func DetectPublicIP(ippz string) string {
+	if ip := strings.TrimSpace(os.Getenv("SERVER_IP")); ip != "" {
+		return ip
+	}
+	client := &http.Client{Timeout: 5 * time.Second}
+	if ippz == "6" {
+		if ip := fetchIP(client, "https://6.icanhazip.com"); ip != "" {
+			return ip
+		}
+	}
+	if ip := fetchIP(client, "https://4.icanhazip.com"); ip != "" {
+		return ip
+	}
+	if ip := fetchIP(client, "https://icanhazip.com"); ip != "" {
+		return ip
+	}
+	return "127.0.0.1"
+}
+
+func fetchIP(c *http.Client, endpoint string) string {
+	resp, err := c.Get(endpoint)
+	if err != nil {
+		return ""
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(io.LimitReader(resp.Body, 128))
+	if err != nil {
+		return ""
+	}
+	ip := strings.TrimSpace(string(b))
+	if net.ParseIP(ip) != nil {
+		return ip
+	}
+	return ""
+}
+
+// Generate creates jh.txt and subscription files (Base64, Shadowrocket, Clash/Mihomo YAML, Sing-box JSON).
+func Generate(cfg *config.Config, xrKeys *xray.Keys, sbKeys *singbox.Keys, serverIP string) (string, error) {
+	host := formatHost(serverIP)
+	hostname, _ := os.Hostname()
+	if hostname == "" {
+		hostname = "tunx"
+	}
+	prefix := ""
+	if cfg.NamePrefix != "" {
+		prefix = cfg.NamePrefix + "-"
+	}
+
+	var allLinks []string
+	var srLinks []string
+	var clashProxies []string
+	var clashNames []string
+	var sbOutbounds []map[string]any
+	var sbTags []string
+
+	encVal := "none"
+	if xrKeys != nil && xrKeys.Encryption != "" {
+		encVal = xrKeys.Encryption
+	}
+	hexPin, b64Pin, _ := core.CertPinSHA256(filepath.Join(cfg.BaseDir, "cert.crt"))
+
+	// Xray-core protocols
+	if p := cfg.Ports[config.ProtoVLPT]; p > 0 && xrKeys != nil {
+		name := prefix + "vless-reality-" + hostname
+		link := fmt.Sprintf("vless://%s@%s:%d?encryption=%s&flow=xtls-rprx-vision&security=reality&sni=%s&fp=chrome&pbk=%s&sid=%s&type=tcp#%s",
+			cfg.UUID, host, p, url.QueryEscape(encVal), url.QueryEscape(cfg.RealitySNI),
+			url.QueryEscape(xrKeys.PublicKey), url.QueryEscape(xrKeys.ShortID), url.QueryEscape(name))
+		allLinks = append(allLinks, link)
+		srLinks = append(srLinks, link)
+		clashProxies = append(clashProxies, fmt.Sprintf(`  - name: %q
+    type: vless
+    server: %q
+    port: %d
+    uuid: %q
+    encryption: %q
+    network: tcp
+    tls: true
+    udp: true
+    flow: xtls-rprx-vision
+    packet-encoding: xudp
+    servername: %q
+    client-fingerprint: chrome
+    reality-opts:
+      public-key: %q
+      short-id: %q`, name, serverIP, p, cfg.UUID, encVal, cfg.RealitySNI, xrKeys.PublicKey, xrKeys.ShortID))
+		clashNames = append(clashNames, name)
+		sbOutbounds = append(sbOutbounds, map[string]any{
+			"type":        "vless",
+			"tag":         name,
+			"server":      serverIP,
+			"server_port": p,
+			"uuid":        cfg.UUID,
+			"flow":        "xtls-rprx-vision",
+			"tls": map[string]any{
+				"enabled":     true,
+				"server_name": cfg.RealitySNI,
+				"utls":        map[string]any{"enabled": true, "fingerprint": "chrome"},
+				"reality":     map[string]any{"enabled": true, "public_key": xrKeys.PublicKey, "short_id": xrKeys.ShortID},
+			},
+		})
+		sbTags = append(sbTags, name)
+	}
+
+	if p := cfg.Ports[config.ProtoXHPT]; p > 0 && xrKeys != nil {
+		name := prefix + "vless-xhttp-reality-" + hostname
+		path := "/" + cfg.UUID + "-xh"
+		link := fmt.Sprintf("vless://%s@%s:%d?encryption=%s&security=reality&sni=%s&fp=chrome&pbk=%s&sid=%s&type=xhttp&path=%s&mode=auto#%s",
+			cfg.UUID, host, p, url.QueryEscape(encVal), url.QueryEscape(cfg.RealitySNI),
+			url.QueryEscape(xrKeys.PublicKey), url.QueryEscape(xrKeys.ShortID), url.QueryEscape(path), url.QueryEscape(name))
+		allLinks = append(allLinks, link)
+	}
+
+	if p := cfg.Ports[config.ProtoVXPT]; p > 0 {
+		name := prefix + "vless-xhttp-" + hostname
+		path := "/" + cfg.UUID + "-vx"
+		link := fmt.Sprintf("vless://%s@%s:%d?encryption=%s&security=none&type=xhttp&path=%s&mode=auto#%s",
+			cfg.UUID, host, p, url.QueryEscape(encVal), url.QueryEscape(path), url.QueryEscape(name))
+		allLinks = append(allLinks, link)
+	}
+
+	if p := cfg.Ports[config.ProtoVWPT]; p > 0 {
+		name := prefix + "vless-ws-" + hostname
+		path := "/" + cfg.UUID + "-vw"
+		link := fmt.Sprintf("vless://%s@%s:%d?encryption=%s&security=none&type=ws&path=%s#%s",
+			cfg.UUID, host, p, url.QueryEscape(encVal), url.QueryEscape(path), url.QueryEscape(name))
+		allLinks = append(allLinks, link)
+		srLinks = append(srLinks, link)
+		clashProxies = append(clashProxies, fmt.Sprintf(`  - name: %q
+    type: vless
+    server: %q
+    port: %d
+    uuid: %q
+    encryption: %q
+    network: ws
+    tls: false
+    udp: true
+    ws-opts:
+      path: %q`, name, serverIP, p, cfg.UUID, encVal, path))
+		clashNames = append(clashNames, name)
+	}
+
+	if p := cfg.Ports[config.ProtoXUPT]; p > 0 {
+		name := prefix + "vless-xhttp-h3-" + hostname
+		path := "/" + cfg.UUID + "-xu"
+		tlsQuery := "allowInsecure=1"
+		if hexPin != "" {
+			tlsQuery = "pcs=" + hexPin + "&vcn=www.bing.com"
+		}
+		link := fmt.Sprintf("vless://%s@%s:%d?encryption=none&security=tls&sni=www.bing.com&%s&alpn=h3&type=xhttp&path=%s&mode=auto#%s",
+			cfg.UUID, host, p, tlsQuery, url.QueryEscape(path), url.QueryEscape(name))
+		allLinks = append(allLinks, link)
+	}
+
+	if p := cfg.Ports[config.ProtoXCPT]; p > 0 {
+		name := prefix + "vless-xhttp-h2-" + hostname
+		path := "/" + cfg.UUID + "-xc"
+		tlsQuery := "allowInsecure=1"
+		if hexPin != "" {
+			tlsQuery = "pcs=" + hexPin + "&vcn=www.bing.com"
+		}
+		link := fmt.Sprintf("vless://%s@%s:%d?encryption=none&security=tls&sni=www.bing.com&%s&alpn=h2,http/1.1&type=xhttp&path=%s&mode=auto#%s",
+			cfg.UUID, host, p, tlsQuery, url.QueryEscape(path), url.QueryEscape(name))
+		allLinks = append(allLinks, link)
+	}
+
+	// Sing-box protocols
+	if p := cfg.Ports[config.ProtoVMPT]; p > 0 {
+		name := prefix + "vmess-ws-" + hostname
+		path := "/" + cfg.UUID + "-vm"
+		vmObj := map[string]any{
+			"v":    "2",
+			"ps":   name,
+			"add":  serverIP,
+			"port": fmt.Sprintf("%d", p),
+			"id":   cfg.UUID,
+			"aid":  "0",
+			"scy":  "auto",
+			"net":  "ws",
+			"type": "none",
+			"path": path,
+			"tls":  "",
+		}
+		vmJSON, _ := json.Marshal(vmObj)
+		link := "vmess://" + base64.StdEncoding.EncodeToString(vmJSON)
+		allLinks = append(allLinks, link)
+		srLinks = append(srLinks, link)
+		clashProxies = append(clashProxies, fmt.Sprintf(`  - name: %q
+    type: vmess
+    server: %q
+    port: %d
+    uuid: %q
+    alterId: 0
+    cipher: auto
+    udp: true
+    network: ws
+    ws-opts:
+      path: %q`, name, serverIP, p, cfg.UUID, path))
+		clashNames = append(clashNames, name)
+		sbOutbounds = append(sbOutbounds, map[string]any{
+			"type":        "vmess",
+			"tag":         name,
+			"server":      serverIP,
+			"server_port": p,
+			"uuid":        cfg.UUID,
+			"security":    "auto",
+			"transport":   map[string]any{"type": "ws", "path": path},
+		})
+		sbTags = append(sbTags, name)
+	}
+
+	if p := cfg.Ports[config.ProtoHYPT]; p > 0 {
+		name := prefix + "hy2-" + hostname
+		pass := cred(cfg.Passwords, config.ProtoHYPT, cfg.UUID)
+		mport := ""
+		if cfg.HYJumpPort != "" {
+			mport = "&mport=" + url.QueryEscape(strings.ReplaceAll(cfg.HYJumpPort, " ", ","))
+		}
+		tlsParam := "insecure=1"
+		clashTLS := "skip-cert-verify: true"
+		if hexPin != "" {
+			tlsParam = "pinSHA256=" + hexPin + "&pcs=" + hexPin
+			clashTLS = fmt.Sprintf("fingerprint: %q", hexPin)
+		}
+		link := fmt.Sprintf("hysteria2://%s@%s:%d?%s&sni=www.bing.com%s#%s",
+			url.QueryEscape(pass), host, p, tlsParam, mport, url.QueryEscape(name))
+		allLinks = append(allLinks, link)
+		srLinks = append(srLinks, link)
+		portsLine := ""
+		if cfg.HYJumpPort != "" {
+			mihomoPorts := strings.ReplaceAll(strings.ReplaceAll(cfg.HYJumpPort, ":", "-"), " ", ",")
+			portsLine = fmt.Sprintf("\n    ports: %q", mihomoPorts)
+		}
+		clashProxies = append(clashProxies, fmt.Sprintf(`  - name: %q
+    type: hysteria2
+    server: %q
+    port: %d%s
+    password: %q
+    sni: www.bing.com
+    %s`, name, serverIP, p, portsLine, pass, clashTLS))
+		clashNames = append(clashNames, name)
+		sbOutbounds = append(sbOutbounds, map[string]any{
+			"type":        "hysteria2",
+			"tag":         name,
+			"server":      serverIP,
+			"server_port": p,
+			"password":    pass,
+			"tls":         sbTLS(b64Pin, []string{"h3"}),
+		})
+		sbTags = append(sbTags, name)
+	}
+
+	if p := cfg.Ports[config.ProtoTUPT]; p > 0 {
+		name := prefix + "tuic-" + hostname
+		pass := cred(cfg.Passwords, config.ProtoTUPT, cfg.UUID)
+		tlsParam := "allow_insecure=1"
+		clashTLS := "skip-cert-verify: true"
+		if hexPin != "" {
+			tlsParam = "pcs=" + hexPin
+			clashTLS = fmt.Sprintf("fingerprint: %q", hexPin)
+		}
+		link := fmt.Sprintf("tuic://%s:%s@%s:%d?congestion_control=bbr&alpn=h3&sni=www.bing.com&%s#%s",
+			url.QueryEscape(cfg.UUID), url.QueryEscape(pass), host, p, tlsParam, url.QueryEscape(name))
+		allLinks = append(allLinks, link)
+		srLinks = append(srLinks, link)
+		clashProxies = append(clashProxies, fmt.Sprintf(`  - name: %q
+    type: tuic
+    server: %q
+    port: %d
+    uuid: %q
+    password: %q
+    alpn: [h3]
+    sni: www.bing.com
+    congestion-controller: bbr
+    %s`, name, serverIP, p, cfg.UUID, pass, clashTLS))
+		clashNames = append(clashNames, name)
+		sbOutbounds = append(sbOutbounds, map[string]any{
+			"type":               "tuic",
+			"tag":                name,
+			"server":             serverIP,
+			"server_port":        p,
+			"uuid":               cfg.UUID,
+			"password":           pass,
+			"congestion_control": "bbr",
+			"tls":                sbTLS(b64Pin, []string{"h3"}),
+		})
+		sbTags = append(sbTags, name)
+	}
+
+	if p := cfg.Ports[config.ProtoANPT]; p > 0 {
+		name := prefix + "anytls-" + hostname
+		pass := cred(cfg.Passwords, config.ProtoANPT, cfg.UUID)
+		tlsParam := "insecure=1"
+		clashTLS := "skip-cert-verify: true"
+		if hexPin != "" {
+			tlsParam = "pcs=" + hexPin
+			clashTLS = fmt.Sprintf("fingerprint: %q", hexPin)
+		}
+		link := fmt.Sprintf("anytls://%s@%s:%d?%s&sni=www.bing.com#%s",
+			url.QueryEscape(pass), host, p, tlsParam, url.QueryEscape(name))
+		allLinks = append(allLinks, link)
+		srLinks = append(srLinks, link)
+		clashProxies = append(clashProxies, fmt.Sprintf(`  - name: %q
+    type: anytls
+    server: %q
+    port: %d
+    password: %q
+    client-fingerprint: chrome
+    sni: www.bing.com
+    %s
+    udp: true`, name, serverIP, p, pass, clashTLS))
+		clashNames = append(clashNames, name)
+		sbOutbounds = append(sbOutbounds, map[string]any{
+			"type":        "anytls",
+			"tag":         name,
+			"server":      serverIP,
+			"server_port": p,
+			"password":    pass,
+			"tls":         sbTLS(b64Pin, nil),
+		})
+		sbTags = append(sbTags, name)
+	}
+
+	if p := cfg.Ports[config.ProtoARPT]; p > 0 && sbKeys != nil {
+		name := prefix + "any-reality-" + hostname
+		pass := cred(cfg.Passwords, config.ProtoARPT, cfg.UUID)
+		link := fmt.Sprintf("anytls://%s@%s:%d?security=reality&sni=%s&fp=chrome&pbk=%s&sid=%s#%s",
+			url.QueryEscape(pass), host, p, url.QueryEscape(cfg.RealitySNI),
+			url.QueryEscape(sbKeys.PublicKey), url.QueryEscape(sbKeys.ShortID), url.QueryEscape(name))
+		allLinks = append(allLinks, link)
+		sbOutbounds = append(sbOutbounds, map[string]any{
+			"type":        "anytls",
+			"tag":         name,
+			"server":      serverIP,
+			"server_port": p,
+			"password":    pass,
+			"tls": map[string]any{
+				"enabled":     true,
+				"server_name": cfg.RealitySNI,
+				"utls":        map[string]any{"enabled": true, "fingerprint": "chrome"},
+				"reality":     map[string]any{"enabled": true, "public_key": sbKeys.PublicKey, "short_id": sbKeys.ShortID},
+			},
+		})
+		sbTags = append(sbTags, name)
+	}
+
+	if p := cfg.Ports[config.ProtoNVPT]; p > 0 {
+		name := prefix + "naive-" + hostname
+		user := cred(cfg.Usernames, config.ProtoNVPT, cfg.UUID)
+		pass := cred(cfg.Passwords, config.ProtoNVPT, cfg.UUID)
+		link := fmt.Sprintf("naive+https://%s:%s@%s:%d#%s",
+			url.QueryEscape(user), url.QueryEscape(pass), host, p, url.QueryEscape(name))
+		allLinks = append(allLinks, link)
+	}
+
+	if p := cfg.Ports[config.ProtoSSPT]; p > 0 && sbKeys != nil {
+		name := prefix + "ss2022-" + hostname
+		auth := base64.StdEncoding.EncodeToString([]byte("2022-blake3-aes-128-gcm:" + sbKeys.SS2022Key))
+		link := fmt.Sprintf("ss://%s@%s:%d#%s", auth, host, p, url.QueryEscape(name))
+		allLinks = append(allLinks, link)
+		srLinks = append(srLinks, link)
+		clashProxies = append(clashProxies, fmt.Sprintf(`  - name: %q
+    type: ss
+    server: %q
+    port: %d
+    cipher: 2022-blake3-aes-128-gcm
+    password: %q
+    udp: true`, name, serverIP, p, sbKeys.SS2022Key))
+		clashNames = append(clashNames, name)
+		sbOutbounds = append(sbOutbounds, map[string]any{
+			"type":        "shadowsocks",
+			"tag":         name,
+			"server":      serverIP,
+			"server_port": p,
+			"method":      "2022-blake3-aes-128-gcm",
+			"password":    sbKeys.SS2022Key,
+		})
+		sbTags = append(sbTags, name)
+	}
+
+	if p := cfg.Ports[config.ProtoSOPT]; p > 0 {
+		name := prefix + "socks5-" + hostname
+		user := cred(cfg.Usernames, config.ProtoSOPT, cfg.UUID)
+		pass := cred(cfg.Passwords, config.ProtoSOPT, cfg.UUID)
+		auth := base64.StdEncoding.EncodeToString([]byte(user + ":" + pass))
+		link := fmt.Sprintf("socks://%s@%s:%d#%s", auth, host, p, url.QueryEscape(name))
+		allLinks = append(allLinks, link)
+		srLinks = append(srLinks, link)
+		clashProxies = append(clashProxies, fmt.Sprintf(`  - name: %q
+    type: socks5
+    server: %q
+    port: %d
+    username: %q
+    password: %q
+    udp: true`, name, serverIP, p, user, pass))
+		clashNames = append(clashNames, name)
+		sbOutbounds = append(sbOutbounds, map[string]any{
+			"type":        "socks",
+			"tag":         name,
+			"server":      serverIP,
+			"server_port": p,
+			"username":    user,
+			"password":    pass,
+		})
+		sbTags = append(sbTags, name)
+	}
+
+	var summary strings.Builder
+	summary.WriteString("=== Single Node Links ===\n")
+	for _, l := range allLinks {
+		summary.WriteString(l + "\n")
+	}
+
+	if cfg.SubEnabled {
+		subTokenDir := filepath.Join(cfg.SubDir, cfg.SubID)
+		if err := os.MkdirAll(subTokenDir, 0o755); err != nil {
+			return "", err
+		}
+
+		rawAll := strings.Join(allLinks, "\n") + "\n"
+		b64All := base64.StdEncoding.EncodeToString([]byte(rawAll))
+		if err := os.WriteFile(filepath.Join(subTokenDir, "sub"), []byte(b64All), 0o644); err != nil {
+			return "", err
+		}
+
+		rawSR := strings.Join(srLinks, "\n") + "\n"
+		b64SR := base64.StdEncoding.EncodeToString([]byte(rawSR))
+		if err := os.WriteFile(filepath.Join(subTokenDir, "sr"), []byte(b64SR), 0o644); err != nil {
+			return "", err
+		}
+
+		clashYAML := buildClashYAML(clashProxies, clashNames)
+		if err := os.WriteFile(filepath.Join(subTokenDir, "clash.yaml"), []byte(clashYAML), 0o644); err != nil {
+			return "", err
+		}
+
+		sbJSON, err := buildSingboxClientJSON(sbOutbounds, sbTags)
+		if err != nil {
+			return "", err
+		}
+		if err := os.WriteFile(filepath.Join(subTokenDir, "singbox.json"), sbJSON, 0o644); err != nil {
+			return "", err
+		}
+
+		baseURL := fmt.Sprintf("http://%s:%d/%s", host, cfg.SubPort, cfg.SubID)
+		summary.WriteString("\n=== Subscription URLs ===\n")
+		summary.WriteString("Base64 (v2rayN/Shadowrocket): " + baseURL + "/sub\n")
+		summary.WriteString("Shadowrocket (Filtered):      " + baseURL + "/sr\n")
+		summary.WriteString("Clash / Mihomo (YAML):        " + baseURL + "/clash.yaml\n")
+		summary.WriteString("Sing-box (JSON):              " + baseURL + "/singbox.json\n")
+	}
+
+	jhPath := filepath.Join(cfg.BaseDir, "jh.txt")
+	if err := os.WriteFile(jhPath, []byte(summary.String()), 0o644); err != nil {
+		return "", err
+	}
+	return summary.String(), nil
+}
+
+func buildClashYAML(proxies, names []string) string {
+	var b strings.Builder
+	b.WriteString("mixed-port: 7890\nallow-lan: true\nmode: rule\nlog-level: info\ngeodata-mode: true\ngeo-auto-update: true\ngeo-update-interval: 24\n\nproxies:\n")
+	if len(proxies) == 0 {
+		b.WriteString("  []\n")
+	} else {
+		for _, p := range proxies {
+			b.WriteString(p + "\n")
+		}
+	}
+	b.WriteString("\nproxy-groups:\n  - name: PROXY\n    type: select\n    proxies:\n      - AUTO\n")
+	for _, n := range names {
+		b.WriteString(fmt.Sprintf("      - %q\n", n))
+	}
+	b.WriteString("  - name: AUTO\n    type: url-test\n    url: http://www.gstatic.com/generate_204\n    interval: 300\n    proxies:\n")
+	for _, n := range names {
+		b.WriteString(fmt.Sprintf("      - %q\n", n))
+	}
+	b.WriteString("\nrules:\n  - GEOSITE,private,DIRECT\n  - GEOIP,private,DIRECT,no-resolve\n  - GEOSITE,cn,DIRECT\n  - GEOIP,CN,DIRECT\n  - MATCH,PROXY\n")
+	return b.String()
+}
+
+func buildSingboxClientJSON(outbounds []map[string]any, tags []string) ([]byte, error) {
+	allOuts := make([]any, 0, len(outbounds)+3)
+	if len(tags) > 0 {
+		allOuts = append(allOuts, map[string]any{
+			"type":      "selector",
+			"tag":       "proxy",
+			"outbounds": append([]string{"auto"}, tags...),
+			"default":   "auto",
+		}, map[string]any{
+			"type":      "urltest",
+			"tag":       "auto",
+			"outbounds": tags,
+			"url":       "http://www.gstatic.com/generate_204",
+			"interval":  "3m",
+		})
+	}
+	for _, ob := range outbounds {
+		allOuts = append(allOuts, ob)
+	}
+	allOuts = append(allOuts, map[string]any{"type": "direct", "tag": "direct"})
+
+	finalTag := "direct"
+	if len(tags) > 0 {
+		finalTag = "proxy"
+	}
+
+	doc := map[string]any{
+		"log": map[string]any{"level": "info"},
+		"inbounds": []map[string]any{
+			{"type": "mixed", "tag": "mixed-in", "listen": "127.0.0.1", "listen_port": 2080},
+		},
+		"outbounds": allOuts,
+		"route": map[string]any{
+			"rule_set": []map[string]any{
+				{
+					"tag":             "geosite-cn",
+					"type":            "remote",
+					"format":          "binary",
+					"url":             "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-cn.srs",
+					"download_detour": finalTag,
+				},
+				{
+					"tag":             "geoip-cn",
+					"type":            "remote",
+					"format":          "binary",
+					"url":             "https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-cn.srs",
+					"download_detour": finalTag,
+				},
+			},
+			"rules": []map[string]any{
+				{"action": "sniff"},
+				{"ip_is_private": true, "outbound": "direct"},
+				{"rule_set": []string{"geosite-cn", "geoip-cn"}, "outbound": "direct"},
+			},
+			"final":                 finalTag,
+			"auto_detect_interface": true,
+		},
+	}
+	b, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append(b, '\n'), nil
+}
+
+func sbTLS(b64Pin string, alpn []string) map[string]any {
+	t := map[string]any{
+		"enabled":     true,
+		"server_name": "www.bing.com",
+	}
+	if len(alpn) > 0 {
+		t["alpn"] = alpn
+	}
+	if b64Pin != "" {
+		t["certificate_public_key_sha256"] = []string{b64Pin}
+	} else {
+		t["insecure"] = true
+	}
+	return t
+}
+
+func formatHost(ip string) string {
+	if strings.Contains(ip, ":") && !strings.HasPrefix(ip, "[") {
+		return "[" + ip + "]"
+	}
+	return ip
+}
+
+func cred(m map[config.ProtoKey]string, k config.ProtoKey, fallback string) string {
+	if v := m[k]; v != "" {
+		return v
+	}
+	return fallback
+}

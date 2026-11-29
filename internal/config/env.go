@@ -1,0 +1,405 @@
+package config
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"fmt"
+	"math/big"
+	"net"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+)
+
+// ProtoKey identifies a supported protocol environment variable.
+type ProtoKey string
+
+const (
+	ProtoVLPT ProtoKey = "vlpt" // VLESS-TCP-Reality-ENC
+	ProtoXHPT ProtoKey = "xhpt" // VLESS-XHTTP-Reality-ENC
+	ProtoVXPT ProtoKey = "vxpt" // VLESS-XHTTP-ENC
+	ProtoVWPT ProtoKey = "vwpt" // VLESS-WS-ENC
+	ProtoXUPT ProtoKey = "xupt" // VLESS-XHTTP-TLS-UDP
+	ProtoXCPT ProtoKey = "xcpt" // VLESS-XHTTP-TLS-TCP/UDP
+
+	ProtoVMPT ProtoKey = "vmpt" // VMess-WS
+	ProtoHYPT ProtoKey = "hypt" // Hysteria2
+	ProtoTUPT ProtoKey = "tupt" // TUIC
+	ProtoANPT ProtoKey = "anpt" // AnyTLS
+	ProtoARPT ProtoKey = "arpt" // Any-Reality
+	ProtoNVPT ProtoKey = "nvpt" // NaiveProxy
+	ProtoSSPT ProtoKey = "sspt" // Shadowsocks-2022
+	ProtoSOPT ProtoKey = "sopt" // SOCKS5
+)
+
+// WarpPolicy describes how Sing-box and Xray route outbound traffic.
+type WarpPolicy struct {
+	SingboxEnabled bool
+	SingboxIPs     []string // e.g. ["0.0.0.0/0", "::/0"]
+	SingboxStrat   string   // prefer_ipv4 | prefer_ipv6 | ipv4_only | ipv6_only
+	XrayEnabled    bool
+	XrayIPs        []string
+	XrayStrat      string // ForceIPv4 | ForceIPv6 | ForceIPv6v4
+}
+
+// Config holds all parsed and persisted runtime settings for tunx.
+type Config struct {
+	BaseDir string
+	SubDir  string
+
+	UUID       string
+	RealitySNI string
+	CDNDomain  string
+	CFIPs      []string
+	ALNS       bool
+	HYJumpPort string
+	NamePrefix string
+	IPExport   string // "", "4", "6"
+	OpenPorts  bool
+
+	// Subscription server
+	SubEnabled bool
+	SubID      string
+	SubPort    int
+
+	// Argo tunnel
+	ArgoProto  string // vmpt | vwpt | vxpt
+	ArgoUDP    bool
+	ArgoDomain string
+	ArgoToken  string
+
+	// WARP
+	WarpRaw    string
+	WarpPolicy WarpPolicy
+	WarpPriv   string
+	WarpV6     string
+	WarpRes    []int
+
+	// Enabled protocol ports (0 means disabled; allocated if enabled with empty value)
+	Ports     map[ProtoKey]int
+	Passwords map[ProtoKey]string
+	Usernames map[ProtoKey]string
+}
+
+var allProtos = []ProtoKey{
+	ProtoVLPT, ProtoXHPT, ProtoVXPT, ProtoVWPT, ProtoXUPT, ProtoXCPT,
+	ProtoVMPT, ProtoHYPT, ProtoTUPT, ProtoANPT, ProtoARPT, ProtoNVPT, ProtoSSPT, ProtoSOPT,
+}
+
+// LoadFromEnv reads environment variables, allocates/persists ports and UUIDs under $HOME/.tunx.
+func LoadFromEnv() (*Config, error) {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		if os.Geteuid() == 0 {
+			home = "/root"
+		} else {
+			return nil, fmt.Errorf("resolve home dir: %w", err)
+		}
+	}
+	baseDir := filepath.Join(home, ".tunx")
+	subDir := filepath.Join(baseDir, "sub")
+	if err := os.MkdirAll(baseDir, 0o700); err != nil {
+		return nil, fmt.Errorf("create %s: %w", baseDir, err)
+	}
+	if err := os.Chmod(baseDir, 0o700); err != nil {
+		return nil, fmt.Errorf("secure %s: %w", baseDir, err)
+	}
+
+	cfg := &Config{
+		BaseDir:    baseDir,
+		SubDir:     subDir,
+		RealitySNI: firstNonEmpty(os.Getenv("reym"), readFileTrim(filepath.Join(baseDir, "ym_vl_re")), "apple.com"),
+		CDNDomain:  firstNonEmpty(os.Getenv("cdnym"), readFileTrim(filepath.Join(baseDir, "cdnym"))),
+		ALNS:       os.Getenv("alns") == "y",
+		HYJumpPort: os.Getenv("hyjpt"),
+		NamePrefix: os.Getenv("name"),
+		IPExport:   os.Getenv("ippz"),
+		OpenPorts:  os.Getenv("oap") == "y",
+		SubEnabled: os.Getenv("sub") == "y",
+		ArgoProto:  os.Getenv("argo"),
+		ArgoUDP:    os.Getenv("agqc") == "y",
+		ArgoDomain: os.Getenv("agn"),
+		ArgoToken:  os.Getenv("agk"),
+		WarpRaw:    strings.TrimSpace(os.Getenv("warp")),
+		WarpPriv:   strings.TrimSpace(os.Getenv("warp_priv")),
+		WarpV6:     strings.TrimSpace(os.Getenv("warp_v6")),
+		Ports:      make(map[ProtoKey]int),
+		Passwords:  make(map[ProtoKey]string),
+		Usernames:  make(map[ProtoKey]string),
+	}
+
+	if cfip := strings.TrimSpace(os.Getenv("cfip")); cfip != "" {
+		cfg.CFIPs = strings.Fields(cfip)
+	}
+
+	uuid, err := ensureUUID(baseDir, os.Getenv("uuid"))
+	if err != nil {
+		return nil, err
+	}
+	cfg.UUID = uuid
+	cfg.SubID = firstNonEmpty(os.Getenv("subid"), uuid)
+
+	if cfg.SubEnabled {
+		p, err := ensurePort(baseDir, "subport.log", os.Getenv("subpt"))
+		if err != nil {
+			return nil, err
+		}
+		cfg.SubPort = p
+	}
+
+	for _, k := range allProtos {
+		raw, set := os.LookupEnv(string(k))
+		if !set {
+			continue
+		}
+		p, err := ensurePort(baseDir, "port_"+string(k), raw)
+		if err != nil {
+			return nil, fmt.Errorf("protocol %s port: %w", k, err)
+		}
+		cfg.Ports[k] = p
+	}
+
+	for _, k := range []ProtoKey{ProtoHYPT, ProtoTUPT, ProtoANPT, ProtoARPT, ProtoNVPT, ProtoSOPT} {
+		if cfg.Ports[k] == 0 {
+			continue
+		}
+		pass, err := ensureSecret(baseDir, "pass_"+string(k), string(k)+"_pass", 16)
+		if err != nil {
+			return nil, fmt.Errorf("protocol %s password: %w", k, err)
+		}
+		cfg.Passwords[k] = pass
+	}
+
+	for _, k := range []ProtoKey{ProtoNVPT, ProtoSOPT} {
+		if cfg.Ports[k] == 0 {
+			continue
+		}
+		user, err := ensureSecret(baseDir, "user_"+string(k), string(k)+"_user", 8)
+		if err != nil {
+			return nil, fmt.Errorf("protocol %s username: %w", k, err)
+		}
+		cfg.Usernames[k] = user
+	}
+
+	cfg.WarpPolicy = ParseWarpPolicy(cfg.WarpRaw)
+	if cfg.WarpRaw != "" && !cfg.WarpPolicy.SingboxEnabled && !cfg.WarpPolicy.XrayEnabled {
+		return nil, fmt.Errorf("unsupported warp mode %q", cfg.WarpRaw)
+	}
+	if cfg.WarpPolicy.SingboxEnabled || cfg.WarpPolicy.XrayEnabled {
+		warp_v6 := net.ParseIP(cfg.WarpV6)
+		if cfg.WarpPriv == "" {
+			return nil, fmt.Errorf("warp_priv is required when warp mode %q is enabled", cfg.WarpRaw)
+		}
+		if warp_v6 == nil || warp_v6.To4() != nil {
+			return nil, fmt.Errorf("warp_v6 must be an IPv6 address without a prefix")
+		}
+		cfg.WarpRes, err = parse_warp_reserved(os.Getenv("warp_res"))
+		if err != nil {
+			return nil, err
+		}
+	}
+	if cfg.RealitySNI != "" {
+		_ = os.WriteFile(filepath.Join(baseDir, "ym_vl_re"), []byte(cfg.RealitySNI+"\n"), 0o644)
+	}
+	if cfg.CDNDomain != "" {
+		_ = os.WriteFile(filepath.Join(baseDir, "cdnym"), []byte(cfg.CDNDomain+"\n"), 0o644)
+	}
+
+	return cfg, nil
+}
+
+// HasXray returns true if any Xray-core protocol is enabled.
+func (c *Config) HasXray() bool {
+	for _, k := range []ProtoKey{ProtoVLPT, ProtoXHPT, ProtoVXPT, ProtoVWPT, ProtoXUPT, ProtoXCPT} {
+		if c.Ports[k] > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// HasSingbox returns true if any Sing-box protocol is enabled.
+func (c *Config) HasSingbox() bool {
+	for _, k := range []ProtoKey{ProtoVMPT, ProtoHYPT, ProtoTUPT, ProtoANPT, ProtoARPT, ProtoNVPT, ProtoSSPT, ProtoSOPT} {
+		if c.Ports[k] > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// ParseWarpPolicy maps the 15 WARP routing modes into explicit Sing-box & Xray policies.
+func ParseWarpPolicy(mode string) WarpPolicy {
+	all := []string{"0.0.0.0/0", "::/0"}
+	v4 := []string{"0.0.0.0/0"}
+	v6 := []string{"::/0"}
+
+	p := WarpPolicy{
+		SingboxStrat: "prefer_ipv6",
+		XrayStrat:    "ForceIPv6v4",
+	}
+
+	switch mode {
+	case "sx", "xs":
+		p.SingboxEnabled, p.SingboxIPs = true, all
+		p.XrayEnabled, p.XrayIPs = true, all
+	case "s":
+		p.SingboxEnabled, p.SingboxIPs = true, all
+	case "s4":
+		p.SingboxEnabled, p.SingboxIPs, p.SingboxStrat = true, v4, "prefer_ipv4"
+	case "s6":
+		p.SingboxEnabled, p.SingboxIPs = true, v6
+	case "x":
+		p.XrayEnabled, p.XrayIPs = true, all
+	case "x4":
+		p.XrayEnabled, p.XrayIPs, p.XrayStrat = true, v4, "ForceIPv4"
+	case "x6":
+		p.XrayEnabled, p.XrayIPs, p.XrayStrat = true, v6, "ForceIPv6"
+	case "s4x4", "x4s4":
+		p.SingboxEnabled, p.SingboxIPs, p.SingboxStrat = true, v4, "prefer_ipv4"
+		p.XrayEnabled, p.XrayIPs, p.XrayStrat = true, v4, "ForceIPv4"
+	case "s4x6", "x6s4":
+		p.SingboxEnabled, p.SingboxIPs, p.SingboxStrat = true, v4, "prefer_ipv4"
+		p.XrayEnabled, p.XrayIPs, p.XrayStrat = true, v6, "ForceIPv6"
+	case "s6x4", "x4s6":
+		p.SingboxEnabled, p.SingboxIPs = true, v6
+		p.XrayEnabled, p.XrayIPs, p.XrayStrat = true, v4, "ForceIPv4"
+	case "s6x6", "x6s6":
+		p.SingboxEnabled, p.SingboxIPs = true, v6
+		p.XrayEnabled, p.XrayIPs, p.XrayStrat = true, v6, "ForceIPv6"
+	case "sx4", "x4s":
+		p.SingboxEnabled, p.SingboxIPs = true, all
+		p.XrayEnabled, p.XrayIPs, p.XrayStrat = true, v4, "ForceIPv4"
+	case "sx6", "x6s":
+		p.SingboxEnabled, p.SingboxIPs = true, all
+		p.XrayEnabled, p.XrayIPs, p.XrayStrat = true, v6, "ForceIPv6"
+	case "xs4", "s4x":
+		p.SingboxEnabled, p.SingboxIPs, p.SingboxStrat = true, v4, "prefer_ipv4"
+		p.XrayEnabled, p.XrayIPs = true, all
+	case "xs6", "s6x":
+		p.SingboxEnabled, p.SingboxIPs = true, v6
+		p.XrayEnabled, p.XrayIPs = true, all
+	}
+	return p
+}
+
+func parse_warp_reserved(raw string) ([]int, error) {
+	raw = strings.TrimSpace(raw)
+	raw = strings.TrimPrefix(raw, "[")
+	raw = strings.TrimSuffix(raw, "]")
+	parts := strings.Split(raw, ",")
+	if len(parts) != 3 {
+		return nil, fmt.Errorf("warp_res must contain three comma-separated bytes")
+	}
+
+	reserved := make([]int, len(parts))
+	for index, part := range parts {
+		value, err := strconv.Atoi(strings.TrimSpace(part))
+		if err != nil || value < 0 || value > 255 {
+			return nil, fmt.Errorf("warp_res values must be integers from 0 to 255")
+		}
+		reserved[index] = value
+	}
+	return reserved, nil
+}
+
+func ensureUUID(baseDir, raw string) (string, error) {
+	uuidFile := filepath.Join(baseDir, "uuid")
+	if raw = strings.TrimSpace(raw); raw != "" {
+		if err := os.WriteFile(uuidFile, []byte(raw+"\n"), 0o644); err != nil {
+			return "", err
+		}
+		return raw, nil
+	}
+	if existing := readFileTrim(uuidFile); existing != "" {
+		return existing, nil
+	}
+	u, err := GenerateUUIDv4()
+	if err != nil {
+		return "", err
+	}
+	if err := os.WriteFile(uuidFile, []byte(u+"\n"), 0o644); err != nil {
+		return "", err
+	}
+	return u, nil
+}
+
+func ensurePort(baseDir, fileName, raw string) (int, error) {
+	portFile := filepath.Join(baseDir, fileName)
+	if raw = strings.TrimSpace(raw); raw != "" {
+		p, err := strconv.Atoi(raw)
+		if err != nil || p < 1 || p > 65535 {
+			return 0, fmt.Errorf("invalid port %q", raw)
+		}
+		if err := os.WriteFile(portFile, []byte(strconv.Itoa(p)+"\n"), 0o644); err != nil {
+			return 0, err
+		}
+		return p, nil
+	}
+	if existing := readFileTrim(portFile); existing != "" {
+		if p, err := strconv.Atoi(existing); err == nil && p >= 1 && p <= 65535 {
+			return p, nil
+		}
+	}
+	n, err := rand.Int(rand.Reader, big.NewInt(55535))
+	if err != nil {
+		return 0, err
+	}
+	p := int(n.Int64()) + 10000
+	if err := os.WriteFile(portFile, []byte(strconv.Itoa(p)+"\n"), 0o644); err != nil {
+		return 0, err
+	}
+	return p, nil
+}
+
+func ensureSecret(baseDir, fileName, envKey string, byteLen int) (string, error) {
+	secretFile := filepath.Join(baseDir, fileName)
+	if raw := strings.TrimSpace(os.Getenv(envKey)); raw != "" {
+		if err := os.WriteFile(secretFile, []byte(raw+"\n"), 0o600); err != nil {
+			return "", err
+		}
+		return raw, nil
+	}
+	if existing := readFileTrim(secretFile); existing != "" {
+		return existing, nil
+	}
+	b := make([]byte, byteLen)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	val := hex.EncodeToString(b)
+	if err := os.WriteFile(secretFile, []byte(val+"\n"), 0o600); err != nil {
+		return "", err
+	}
+	return val, nil
+}
+
+// GenerateUUIDv4 creates a random RFC 4122 v4 UUID.
+func GenerateUUIDv4() (string, error) {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", err
+	}
+	b[6] = (b[6] & 0x0f) | 0x40
+	b[8] = (b[8] & 0x3f) | 0x80
+	h := hex.EncodeToString(b[:])
+	return fmt.Sprintf("%s-%s-%s-%s-%s", h[0:8], h[8:12], h[12:16], h[16:20], h[20:32]), nil
+}
+
+func readFileTrim(path string) string {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(b))
+}
+
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if strings.TrimSpace(v) != "" {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
+}

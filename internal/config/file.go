@@ -1,0 +1,192 @@
+package config
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+)
+
+// FriendlyToProtoKey maps human-readable config/CLI names to internal ProtoKey.
+var FriendlyToProtoKey = map[string]ProtoKey{
+	"vless_reality":       ProtoVLPT,
+	"vless_xhttp_reality": ProtoXHPT,
+	"vless_xhttp":         ProtoVXPT,
+	"vless_ws":            ProtoVWPT,
+	"vless_xhttp_h3":      ProtoXUPT,
+	"vless_xhttp_h2":      ProtoXCPT,
+	"vmess_ws":            ProtoVMPT,
+	"hysteria2":           ProtoHYPT,
+	"tuic":                ProtoTUPT,
+	"anytls":              ProtoANPT,
+	"any_reality":         ProtoARPT,
+	"naive":               ProtoNVPT,
+	"ss2022":              ProtoSSPT,
+	"socks5":              ProtoSOPT,
+}
+
+var protoKeyToFriendly = func() map[ProtoKey]string {
+	m := make(map[ProtoKey]string, len(FriendlyToProtoKey))
+	for k, v := range FriendlyToProtoKey {
+		m[v] = k
+	}
+	return m
+}()
+
+// FileConfig represents ~/.tunx/tunx.json.
+type FileConfig struct {
+	Protocols    map[string]int `json:"protocols"`
+	Subscription struct {
+		Enabled bool   `json:"enabled"`
+		Port    int    `json:"port,omitempty"`
+		Token   string `json:"token,omitempty"`
+	} `json:"subscription"`
+	RealitySNI   string `json:"reality_sni,omitempty"`
+	Warp         string `json:"warp,omitempty"`
+	HY2JumpPorts string `json:"hy2_jump_ports,omitempty"`
+	CDNDomain    string `json:"cdn_domain,omitempty"`
+	NamePrefix   string `json:"name_prefix,omitempty"`
+	IPExport     string `json:"ip_export,omitempty"`
+	ALNS         bool   `json:"alns,omitempty"`
+	Argo         struct {
+		Protocol string `json:"protocol,omitempty"`
+		UDP      bool   `json:"udp,omitempty"`
+		Domain   string `json:"domain,omitempty"`
+		Token    string `json:"token,omitempty"`
+	} `json:"argo,omitempty"`
+}
+
+// ConfigFilePath returns ~/.tunx/tunx.json.
+func ConfigFilePath(baseDir string) string {
+	return filepath.Join(baseDir, "tunx.json")
+}
+
+// LoadFileConfig reads ~/.tunx/tunx.json if present.
+func LoadFileConfig(baseDir string) (*FileConfig, error) {
+	b, err := os.ReadFile(ConfigFilePath(baseDir))
+	if err != nil {
+		return nil, err
+	}
+	var fc FileConfig
+	if err := json.Unmarshal(b, &fc); err != nil {
+		return nil, err
+	}
+	if fc.Protocols == nil {
+		fc.Protocols = make(map[string]int)
+	}
+	return &fc, nil
+}
+
+// SaveToFile writes the current Config to ~/.tunx/tunx.json.
+func SaveToFile(c *Config) error {
+	fc := FileConfig{
+		Protocols:    make(map[string]int),
+		RealitySNI:   c.RealitySNI,
+		Warp:         c.WarpRaw,
+		HY2JumpPorts: c.HYJumpPort,
+		CDNDomain:    c.CDNDomain,
+		NamePrefix:   c.NamePrefix,
+		IPExport:     c.IPExport,
+		ALNS:         c.ALNS,
+	}
+	for k, p := range c.Ports {
+		if p > 0 {
+			if name, ok := protoKeyToFriendly[k]; ok {
+				fc.Protocols[name] = p
+			}
+		}
+	}
+	fc.Subscription.Enabled = c.SubEnabled
+	fc.Subscription.Port = c.SubPort
+	if c.SubID != "" && c.SubID != c.UUID {
+		fc.Subscription.Token = c.SubID
+	}
+	fc.Argo.Protocol = c.ArgoProto
+	fc.Argo.UDP = c.ArgoUDP
+	fc.Argo.Domain = c.ArgoDomain
+	fc.Argo.Token = c.ArgoToken
+
+	data, err := json.MarshalIndent(fc, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(ConfigFilePath(c.BaseDir), append(data, '\n'), 0o644)
+}
+
+// ApplyFileConfig merges ~/.tunx/tunx.json into Config for fields not overridden by env.
+func ApplyFileConfig(c *Config, fc *FileConfig) error {
+	if fc == nil {
+		return nil
+	}
+	for name, port := range fc.Protocols {
+		k, ok := FriendlyToProtoKey[name]
+		if !ok || port <= 0 {
+			continue
+		}
+		if c.Ports[k] == 0 {
+			c.Ports[k] = port
+		}
+	}
+	if !c.SubEnabled && fc.Subscription.Enabled {
+		c.SubEnabled = true
+		if fc.Subscription.Port > 0 {
+			c.SubPort = fc.Subscription.Port
+		} else if c.SubPort == 0 {
+			p, err := ensurePort(c.BaseDir, "subport.log", "")
+			if err != nil {
+				return err
+			}
+			c.SubPort = p
+		}
+		if fc.Subscription.Token != "" && os.Getenv("subid") == "" {
+			c.SubID = fc.Subscription.Token
+		}
+	}
+	if os.Getenv("reym") == "" && fc.RealitySNI != "" {
+		c.RealitySNI = fc.RealitySNI
+	}
+	if os.Getenv("warp") == "" && fc.Warp != "" {
+		c.WarpRaw = fc.Warp
+		c.WarpPolicy = ParseWarpPolicy(c.WarpRaw)
+	}
+	if os.Getenv("hyjpt") == "" && fc.HY2JumpPorts != "" {
+		c.HYJumpPort = fc.HY2JumpPorts
+	}
+	if os.Getenv("cdnym") == "" && fc.CDNDomain != "" {
+		c.CDNDomain = fc.CDNDomain
+	}
+	if os.Getenv("name") == "" && fc.NamePrefix != "" {
+		c.NamePrefix = fc.NamePrefix
+	}
+	if os.Getenv("ippz") == "" && fc.IPExport != "" {
+		c.IPExport = fc.IPExport
+	}
+	if err := EnsureCredentials(c); err != nil {
+		return err
+	}
+	return nil
+}
+
+// EnsureCredentials allocates or loads independent passwords/usernames for all enabled Sing-box protocols.
+func EnsureCredentials(c *Config) error {
+	for _, k := range []ProtoKey{ProtoHYPT, ProtoTUPT, ProtoANPT, ProtoARPT, ProtoNVPT, ProtoSOPT} {
+		if c.Ports[k] == 0 || c.Passwords[k] != "" {
+			continue
+		}
+		pass, err := ensureSecret(c.BaseDir, "pass_"+string(k), string(k)+"_pass", 16)
+		if err != nil {
+			return err
+		}
+		c.Passwords[k] = pass
+	}
+	for _, k := range []ProtoKey{ProtoNVPT, ProtoSOPT} {
+		if c.Ports[k] == 0 || c.Usernames[k] != "" {
+			continue
+		}
+		user, err := ensureSecret(c.BaseDir, "user_"+string(k), string(k)+"_user", 8)
+		if err != nil {
+			return err
+		}
+		c.Usernames[k] = user
+	}
+	return nil
+}
