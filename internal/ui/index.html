@@ -1,0 +1,384 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>tunx Web Console</title>
+  <style>
+    :root {
+      --bg: #0b1020; --card: #121831; --ink: #e9edf7; --sub: #9aa7c7;
+      --line: #243054; --acc: #4f7cff; --ok: #22c55e; --warn: #f59e0b; --err: #ef4444;
+      --input: #0d1430;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.5 system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+    .wrap { max-width: 1120px; margin: 24px auto; padding: 0 16px; }
+    .top { display: flex; flex-wrap: wrap; gap: 12px; justify-content: space-between; align-items: center; margin-bottom: 18px; }
+    h1 { margin: 0; font-size: 20px; letter-spacing: .3px; }
+    .pills { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .pill { padding: 4px 10px; border-radius: 999px; font-size: 12px; border: 1px solid var(--line); background: var(--card); color: var(--sub); }
+    .pill.on { border-color: rgba(34,197,94,.45); color: #86efac; background: rgba(34,197,94,.12); }
+    .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin-bottom: 16px; }
+    .card h2 { margin: 0 0 12px; font-size: 15px; color: var(--ink); }
+    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }
+    .proto { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--input); }
+    .proto label { display: flex; align-items: center; gap: 7px; cursor: pointer; font-size: 13px; }
+    input[type="number"], input[type="text"], select {
+      background: var(--input); color: var(--ink); border: 1px solid var(--line);
+      border-radius: 6px; padding: 6px 8px; font-size: 13px;
+    }
+    .proto input[type="number"] { width: 82px; text-align: right; }
+    .row { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+    .field label { display: block; font-size: 12px; color: var(--sub); margin-bottom: 4px; }
+    .field input, .field select { width: 100%; }
+    .inline { display: flex; gap: 8px; align-items: center; }
+    button {
+      border: 1px solid var(--line); background: #1a2448; color: var(--ink);
+      border-radius: 8px; padding: 7px 12px; font-size: 13px; cursor: pointer;
+    }
+    button:hover { border-color: var(--acc); }
+    button.primary { background: var(--acc); border-color: var(--acc); color: #fff; font-weight: 600; }
+    button.danger { border-color: rgba(239,68,68,.5); color: #fca5a5; }
+    button:disabled { opacity: .55; cursor: not-allowed; }
+    .msg { padding: 10px 12px; border-radius: 8px; margin-bottom: 14px; font-size: 13px; display: none; }
+    .msg.ok { display: block; background: rgba(34,197,94,.14); border: 1px solid rgba(34,197,94,.4); color: #bbf7d0; }
+    .msg.err { display: block; background: rgba(239,68,68,.14); border: 1px solid rgba(239,68,68,.4); color: #fecaca; }
+    table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 13px; }
+    th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); }
+    th { color: var(--sub); font-weight: 500; }
+    .item { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--input); margin-bottom: 8px; }
+    .item code { font-size: 12px; color: #cbd5e1; word-break: break-all; }
+    .btns { display: flex; gap: 6px; flex-shrink: 0; }
+    .modal { position: fixed; inset: 0; background: rgba(0,0,0,.72); display: none; align-items: center; justify-content: center; z-index: 99; }
+    .modal.open { display: flex; }
+    .modal-box { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 18px; width: 320px; text-align: center; }
+    .modal-box svg { width: 240px; height: 240px; border-radius: 8px; }
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <div>
+      <h1>tunx Web Console</h1>
+    </div>
+    <div class="pills">
+      <span class="pill" id="svc-xray">xray</span>
+      <span class="pill" id="svc-singbox">sing-box</span>
+      <span class="pill" id="svc-cloudflared">cloudflared</span>
+      <span class="pill" id="svc-sub">sub-server</span>
+      <button onclick="loadState()">Refresh</button>
+      <button onclick="doAction('restart')">Restart</button>
+      <button class="danger" onclick="doAction('stop')">Stop</button>
+    </div>
+  </div>
+
+  <div id="msg" class="msg"></div>
+
+  <div class="card">
+    <h2>Xray-core Protocols</h2>
+    <div class="grid" id="xray-grid"></div>
+    <h2 style="margin-top:16px">Sing-box Protocols</h2>
+    <div class="grid" id="sb-grid"></div>
+  </div>
+
+  <div class="card">
+    <h2>Reality SNI, Tunnel & Security</h2>
+    <div class="row">
+      <div class="field">
+        <label>Reality SNI (Target: &lt;sni&gt;:443)</label>
+        <div class="inline">
+          <input type="text" id="reality_sni" placeholder="example.org" />
+          <button id="scan-btn" onclick="scanSNI()">Scan /24</button>
+        </div>
+      </div>
+      <div class="field">
+        <label>WARP Outbound Routing</label>
+        <select id="warp">
+          <option value="">Disabled (Direct)</option>
+          <option value="sx">Both (IPv4 + IPv6)</option>
+          <option value="s4x6">Sing-box IPv4 + Xray IPv6</option>
+          <option value="s">Sing-box Only</option>
+          <option value="s4">Sing-box IPv4</option>
+          <option value="s6">Sing-box IPv6</option>
+          <option value="x">Xray Only</option>
+          <option value="x4">Xray IPv4</option>
+          <option value="x6">Xray IPv6</option>
+        </select>
+      </div>
+      <div class="field">
+        <label>Subscription HTTP Server</label>
+        <div class="inline">
+          <input type="checkbox" id="sub_enabled" style="width:auto" />
+          <input type="number" id="sub_port" placeholder="18080" min="1" max="65535" />
+        </div>
+      </div>
+      <div class="field">
+        <label>Hysteria2 Port Hopping</label>
+        <input type="text" id="hy2_jump_ports" placeholder="20000:30000" />
+      </div>
+      <div class="field">
+        <label>Hysteria2 Salamander Obfs</label>
+        <input type="text" id="hy2_obfs" placeholder="Optional obfs password" />
+      </div>
+      <div class="field">
+        <label>Node Name Prefix</label>
+        <input type="text" id="name_prefix" placeholder="Optional prefix" />
+      </div>
+      <div class="field">
+        <label>Export IP Stack</label>
+        <select id="ip_export">
+          <option value="">Auto</option>
+          <option value="4">IPv4</option>
+          <option value="6">IPv6</option>
+        </select>
+      </div>
+      <div class="field">
+        <label>Xray VLESS Encryption</label>
+        <div class="inline" style="height:32px">
+          <input type="checkbox" id="vless_enc" style="width:auto" />
+          <span style="font-size:12px;color:var(--sub)">Enable post-quantum vlessenc (off = max compatibility)</span>
+        </div>
+      </div>
+    </div>
+
+    <div id="scan-results"></div>
+
+    <div style="margin-top:14px;display:flex;justify-content:flex-end">
+      <button class="primary" id="apply-btn" onclick="applyConfig()">Save &amp; Apply</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Node Links &amp; Subscriptions</h2>
+    <div id="links-list"></div>
+    <div id="subs-list" style="margin-top:12px"></div>
+  </div>
+</div>
+
+<div class="modal" id="qr-modal" onclick="closeQR()">
+  <div class="modal-box" onclick="event.stopPropagation()">
+    <div id="qr-title" style="font-weight:600;margin-bottom:10px;word-break:break-all"></div>
+    <div id="qr-svg"></div>
+    <div style="margin-top:12px"><button onclick="closeQR()">Close</button></div>
+  </div>
+</div>
+
+<script>
+const XRAY_PROTOS = [
+  ["vless_reality", "VLESS-TCP-Reality", 443],
+  ["vless_xhttp_reality", "VLESS-XHTTP-Reality", 2053],
+  ["vless_grpc_reality", "VLESS-gRPC-Reality", 2083],
+  ["trojan_reality", "Trojan-TCP-Reality", 2052],
+  ["vless_ws_tls", "VLESS-WS-TLS", 2096],
+  ["vless_xhttp_h3", "VLESS-XHTTP-H3", 2088],
+  ["vless_xhttp_h2", "VLESS-XHTTP-H2", 2089],
+  ["vless_xhttp", "VLESS-XHTTP", 2082],
+  ["vless_ws", "VLESS-WS", 2086],
+  ["vless_httpupgrade", "VLESS-HTTPUpgrade", 2087]
+];
+const SB_PROTOS = [
+  ["hysteria2", "Hysteria2", 8443],
+  ["tuic", "TUIC v5", 9443],
+  ["anytls", "AnyTLS", 10443],
+  ["any_reality", "Any-Reality", 11443],
+  ["trojan", "Trojan-TLS", 7443],
+  ["shadowtls", "ShadowTLS v3", 12442],
+  ["ss2022", "Shadowsocks-2022", 12443],
+  ["vmess_ws", "VMess-WS", 2095],
+  ["vmess_ws_tls", "VMess-WS-TLS", 2097],
+  ["naive", "NaiveProxy", 11444],
+  ["socks5", "SOCKS5", 1080],
+  ["mixed", "Mixed (SOCKS+HTTP)", 1081],
+  ["http", "HTTP(S) Proxy", 8080]
+];
+
+function renderProtoGrid(id, list, active) {
+  const el = document.getElementById(id);
+  el.innerHTML = "";
+  for (const [key, label, defPort] of list) {
+    const port = active[key] || 0;
+    const row = document.createElement("div");
+    row.className = "proto";
+    row.innerHTML = `
+      <label><input type="checkbox" data-proto="${key}" ${port > 0 ? "checked" : ""}/> ${label}</label>
+      <input type="number" data-port="${key}" min="1" max="65535" value="${port > 0 ? port : ""}" placeholder="${defPort}" />
+    `;
+    el.appendChild(row);
+  }
+}
+
+function showMsg(text, ok) {
+  const m = document.getElementById("msg");
+  m.textContent = text;
+  m.className = "msg " + (ok ? "ok" : "err");
+}
+
+function setPill(id, name, on) {
+  const el = document.getElementById(id);
+  el.textContent = name + ": " + (on ? "Running" : "Stopped");
+  el.className = "pill" + (on ? " on" : "");
+}
+
+async function loadState() {
+  const res = await fetch("/api/state");
+  const data = await res.json();
+  setPill("svc-xray", "xray", data.services.xray);
+  setPill("svc-singbox", "sing-box", data.services.singbox);
+  setPill("svc-cloudflared", "cloudflared", data.services.cloudflared);
+  setPill("svc-sub", "sub-server", data.services.sub);
+
+  const cfg = data.config || {};
+  renderProtoGrid("xray-grid", XRAY_PROTOS, cfg.protocols || {});
+  renderProtoGrid("sb-grid", SB_PROTOS, cfg.protocols || {});
+
+  document.getElementById("reality_sni").value = cfg.reality_sni || "";
+  document.getElementById("warp").value = cfg.warp || "";
+  document.getElementById("sub_enabled").checked = !!(cfg.subscription && cfg.subscription.enabled);
+  document.getElementById("sub_port").value = (cfg.subscription && cfg.subscription.port) || 18080;
+  document.getElementById("hy2_jump_ports").value = cfg.hy2_jump_ports || "";
+  document.getElementById("hy2_obfs").value = cfg.hy2_obfs || "";
+  document.getElementById("name_prefix").value = cfg.name_prefix || "";
+  document.getElementById("ip_export").value = cfg.ip_export || "";
+  document.getElementById("vless_enc").checked = !!cfg.vless_enc;
+
+  renderLinks(data.links || [], data.subs || []);
+}
+
+function renderLinks(links, subs) {
+  const lEl = document.getElementById("links-list");
+  lEl.innerHTML = links.length ? "" : `<div style="color:var(--sub)">No deployed nodes yet.</div>`;
+  for (const item of links) {
+    const div = document.createElement("div");
+    div.className = "item";
+    div.innerHTML = `
+      <div><div style="font-weight:600;margin-bottom:2px">${esc(item.name)}</div><code>${esc(item.uri)}</code></div>
+      <div class="btns">
+        <button onclick='copyText(${JSON.stringify(item.uri)})'>Copy</button>
+        <button onclick='openQR(${JSON.stringify(item.name)}, ${JSON.stringify(item.uri)})'>QR</button>
+      </div>`;
+    lEl.appendChild(div);
+  }
+  const sEl = document.getElementById("subs-list");
+  sEl.innerHTML = "";
+  for (const s of subs) {
+    const div = document.createElement("div");
+    div.className = "item";
+    div.innerHTML = `
+      <div><div style="font-weight:600;margin-bottom:2px">${esc(s.label)}</div><code>${esc(s.url)}</code></div>
+      <div class="btns">
+        <button onclick='copyText(${JSON.stringify(s.url)})'>Copy</button>
+        <button onclick='openQR(${JSON.stringify(s.label)}, ${JSON.stringify(s.url)})'>QR</button>
+      </div>`;
+    sEl.appendChild(div);
+  }
+}
+
+function esc(s) {
+  return String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));
+}
+
+async function copyText(t) {
+  await navigator.clipboard.writeText(t);
+  showMsg("Copied to clipboard.", true);
+}
+
+async function openQR(title, text) {
+  document.getElementById("qr-title").textContent = title;
+  const res = await fetch("/api/qr?text=" + encodeURIComponent(text));
+  document.getElementById("qr-svg").innerHTML = await res.text();
+  document.getElementById("qr-modal").classList.add("open");
+}
+function closeQR() { document.getElementById("qr-modal").classList.remove("open"); }
+
+async function scanSNI() {
+  const btn = document.getElementById("scan-btn");
+  btn.disabled = true; btn.textContent = "Scanning...";
+  try {
+    const res = await fetch("/api/scan-sni", { method: "POST" });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "Scan failed");
+    const cands = data.candidates || [];
+    const box = document.getElementById("scan-results");
+    if (!cands.length) {
+      box.innerHTML = `<div style="margin-top:10px;color:var(--warn)">No suitable TLS 1.3 + h2 non-CDN neighbor found in local /24.</div>`;
+      return;
+    }
+    let rows = cands.map(c => `<tr>
+      <td>${esc(c.ip)}</td><td><b>${esc(c.domain)}</b></td><td>${c.latency_ms} ms</td><td>${c.http_status}</td><td>${esc(c.issuer)}</td>
+      <td><button onclick="pickSNI('${esc(c.domain)}')">Use</button></td>
+    </tr>`).join("");
+    box.innerHTML = `<table><thead><tr><th>IP</th><th>Domain</th><th>Latency</th><th>HTTP</th><th>Issuer</th><th></th></tr></thead><tbody>${rows}</tbody></table>`;
+  } catch (e) {
+    showMsg(e.message, false);
+  } finally {
+    btn.disabled = false; btn.textContent = "Scan /24";
+  }
+}
+
+function pickSNI(d) {
+  document.getElementById("reality_sni").value = d;
+  showMsg("Selected SNI: " + d + " (click Save & Apply to deploy)", true);
+}
+
+async function applyConfig() {
+  const btn = document.getElementById("apply-btn");
+  btn.disabled = true; btn.textContent = "Applying...";
+  try {
+    const protocols = {};
+    for (const cb of document.querySelectorAll("input[data-proto]")) {
+      if (!cb.checked) continue;
+      const key = cb.getAttribute("data-proto");
+      const inp = document.querySelector(`input[data-port="${key}"]`);
+      const port = parseInt(inp.value || inp.placeholder, 10);
+      if (port > 0 && port <= 65535) protocols[key] = port;
+    }
+    const payload = {
+      protocols,
+      reality_sni: document.getElementById("reality_sni").value.trim(),
+      warp: document.getElementById("warp").value,
+      subscription: {
+        enabled: document.getElementById("sub_enabled").checked,
+        port: parseInt(document.getElementById("sub_port").value || "18080", 10)
+      },
+      hy2_jump_ports: document.getElementById("hy2_jump_ports").value.trim(),
+      hy2_obfs: document.getElementById("hy2_obfs").value.trim(),
+      name_prefix: document.getElementById("name_prefix").value.trim(),
+      ip_export: document.getElementById("ip_export").value,
+      vless_enc: document.getElementById("vless_enc").checked
+    };
+    const res = await fetch("/api/apply", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "Apply failed");
+    showMsg("Configuration saved and services deployed.", true);
+    await loadState();
+  } catch (e) {
+    showMsg(e.message, false);
+  } finally {
+    btn.disabled = false; btn.textContent = "Save & Apply";
+  }
+}
+
+async function doAction(action) {
+  try {
+    const res = await fetch("/api/action", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "Action failed");
+    showMsg("Action '" + action + "' completed.", true);
+    await loadState();
+  } catch (e) {
+    showMsg(e.message, false);
+  }
+}
+
+loadState();
+</script>
+</body>
+</html>

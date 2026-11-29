@@ -12,12 +12,13 @@ import (
 	"time"
 
 	"tunx/internal/config"
-	"tunx/internal/container"
 	"tunx/internal/core"
+	"tunx/internal/qr"
 	"tunx/internal/reality"
-	"tunx/internal/sap"
 	"tunx/internal/singbox"
 	"tunx/internal/sub"
+	"tunx/internal/ui"
+	"tunx/internal/warp"
 	"tunx/internal/xray"
 )
 
@@ -47,7 +48,7 @@ func main() {
 	case "up", "apply", "install", "rep":
 		runUp(args)
 	case "status", "list":
-		runStatus()
+		runStatus(args)
 	case "down":
 		runDown()
 	case "restart", "res":
@@ -64,16 +65,10 @@ func main() {
 		runUninstall(args, cmd == "del")
 	case "serve-sub":
 		runServeSub()
-	case "container":
-		runContainer()
 	case "scan-sni":
 		runScanSNI(args)
-	case "sap":
-		action := "deploy"
-		if len(args) > 0 {
-			action = args[0]
-		}
-		fatalIf(sap.Run(action))
+	case "ui":
+		runUI(args)
 	default:
 		fmt.Fprintf(os.Stderr, "Unknown command: %s\n\n", cmd)
 		printHelp()
@@ -88,14 +83,13 @@ Usage:
   tunx                          Interactive setup wizard (if no env vars set)
   tunx init                     Interactive configuration wizard (~/.tunx/tunx.json)
   tunx up [flags]               Apply ~/.tunx/tunx.json (or flags) and start services
-  tunx status                   Show running services, node links, and subscription URLs
+  tunx status [--qr]            Show running services, node links, and optional QR codes
   tunx restart                  Restart all deployed services
   tunx down                     Stop all running services (keep configs)
   tunx upgrade [core]           Upgrade xray, sing-box, cloudflared (or all if omitted)
   tunx uninstall [--yes]        Stop services and remove ~/.tunx
   tunx scan-sni                 Scan local /24 subnet for Reality SNI candidates
-  tunx container                Run single-port container HTTP + VLESS-WS server
-  tunx sap <deploy|keepalive|delete>
+  tunx ui [--listen addr]       Start embedded Web Console (default 127.0.0.1:18081)
   tunx version                  Print version
 
 Examples:
@@ -112,12 +106,12 @@ func runInit() {
 	fatalIf(err)
 
 	reader := bufio.NewReader(os.Stdin)
-	fmt.Println("=== tunx 交互式配置向导 ===")
-	fmt.Println("提示：直接回车表示使用默认值或跳过；配置文件将保存至", config.ConfigFilePath(cfg.BaseDir))
+	fmt.Println("=== tunx Interactive Setup Wizard ===")
+	fmt.Println("Tip: Press Enter to use the default value or skip; config will be saved to", config.ConfigFilePath(cfg.BaseDir))
 	fmt.Println()
 
 	promptPort := func(label string, key config.ProtoKey, defPort int) {
-		ans := prompt(reader, fmt.Sprintf("%s 端口 (输入 0 跳过) [%d]: ", label, defPort))
+		ans := prompt(reader, fmt.Sprintf("%s port (0 to skip) [%d]: ", label, defPort))
 		if ans == "" {
 			cfg.Ports[key] = defPort
 			return
@@ -136,22 +130,22 @@ func runInit() {
 	promptPort("Shadowsocks-2022", config.ProtoSSPT, 0)
 
 	if cfg.Ports[config.ProtoVLPT] > 0 {
-		sni := prompt(reader, fmt.Sprintf("Reality 伪装域名 (输入 auto 自动扫描同 /24 邻居) [%s]: ", cfg.RealitySNI))
+		sni := prompt(reader, fmt.Sprintf("Reality SNI (enter 'auto' to scan local /24 neighbors) [%s]: ", cfg.RealitySNI))
 		if strings.EqualFold(sni, "auto") {
 			if best, err := autoSelectSNI(); err == nil {
 				cfg.RealitySNI = best
 			} else {
-				fmt.Fprintf(os.Stderr, "[WARN] 自动扫描失败 (%v)，继续使用 %s\n", err, cfg.RealitySNI)
+				fmt.Fprintf(os.Stderr, "[WARN] Auto-scan failed (%v), keeping %s\n", err, cfg.RealitySNI)
 			}
 		} else if sni != "" {
 			cfg.RealitySNI = sni
 		}
 	}
 
-	subAns := prompt(reader, "是否开启内置订阅服务 (Clash/Mihomo, Sing-box, Shadowrocket)? [Y/n]: ")
+	subAns := prompt(reader, "Enable built-in HTTP subscription server (Clash/Mihomo, Sing-box, Shadowrocket)? [Y/n]: ")
 	if subAns == "" || strings.EqualFold(subAns, "y") || strings.EqualFold(subAns, "yes") {
 		cfg.SubEnabled = true
-		sp := prompt(reader, "订阅服务端口 [18080]: ")
+		sp := prompt(reader, "Subscription server port [18080]: ")
 		if sp == "" {
 			cfg.SubPort = 18080
 		} else if p, err := strconv.Atoi(sp); err == nil && p > 0 && p <= 65535 {
@@ -163,14 +157,14 @@ func runInit() {
 
 	fatalIf(config.EnsureCredentials(cfg))
 	fatalIf(config.SaveToFile(cfg))
-	fmt.Println("\n已保存配置到:", config.ConfigFilePath(cfg.BaseDir))
+	fmt.Println("\nSaved config to:", config.ConfigFilePath(cfg.BaseDir))
 
 	if !cfg.HasXray() && !cfg.HasSingbox() {
-		fmt.Println("未启用任何协议，已退出。可随时运行 tunx init 重新配置。")
+		fmt.Println("No protocols enabled, exiting. Run 'tunx init' anytime to reconfigure.")
 		return
 	}
 
-	goAns := prompt(reader, "是否立即部署并启动服务? [Y/n]: ")
+	goAns := prompt(reader, "Deploy and start services now? [Y/n]: ")
 	if goAns == "" || strings.EqualFold(goAns, "y") || strings.EqualFold(goAns, "yes") {
 		deployConfig(cfg)
 	}
@@ -190,20 +184,34 @@ func runUp(args []string) {
 	xhpt := fs.Int("vless-xhttp-reality", 0, "VLESS-XHTTP-Reality port")
 	vxpt := fs.Int("vless-xhttp", 0, "VLESS-XHTTP port")
 	vwpt := fs.Int("vless-ws", 0, "VLESS-WS port")
+	vwst := fs.Int("vless-ws-tls", 0, "VLESS-WS-TLS port")
+	vgrt := fs.Int("vless-grpc-reality", 0, "VLESS-gRPC-Reality port")
+	vhpt := fs.Int("vless-httpupgrade", 0, "VLESS-HTTPUpgrade port")
+	trrp := fs.Int("trojan-reality", 0, "Trojan-TCP-Reality port")
 	vmpt := fs.Int("vmess-ws", 0, "VMess-WS port")
+	vmst := fs.Int("vmess-ws-tls", 0, "VMess-WS-TLS port")
+	trpt := fs.Int("trojan", 0, "Trojan-TCP-TLS port")
 	hypt := fs.Int("hy2", 0, "Hysteria2 port")
 	tupt := fs.Int("tuic", 0, "TUIC v5 port")
 	anpt := fs.Int("anytls", 0, "AnyTLS port")
 	arpt := fs.Int("any-reality", 0, "Any-Reality port")
+	nvpt := fs.Int("naive", 0, "NaiveProxy port")
+	stpt := fs.Int("shadowtls", 0, "ShadowTLS v3 + Shadowsocks-2022 port")
 	sspt := fs.Int("ss2022", 0, "Shadowsocks-2022 port")
 	sopt := fs.Int("socks5", 0, "SOCKS5 port")
+	mxpt := fs.Int("mixed", 0, "Mixed (SOCKS5 + HTTP) port")
+	htpt := fs.Int("http", 0, "HTTP(S) proxy port")
 	subPort := fs.Int("sub", 0, "Enable HTTP subscription server on port")
 	subOff := fs.Bool("sub-off", false, "Disable HTTP subscription server")
 	sni := fs.String("sni", "", "Reality SNI domain")
 	warp := fs.String("warp", "", "WARP routing mode (e.g. s, x, sx, s4x6)")
 	name := fs.String("name", "", "Node name prefix")
 	hyPorts := fs.String("hy2-ports", "", "Hysteria2 port hopping (e.g. '123:456 789')")
+	hyObfs := fs.String("hy2-obfs", "", "Hysteria2 salamander obfs password (or 'auto')")
 	ipExp := fs.String("ip", "", "Export IP stack (4 or 6)")
+	vlessEnc := fs.Bool("vless-enc", false, "Enable Xray VLESS Encryption (disabled by default for client compatibility)")
+	noVlessEnc := fs.Bool("no-vless-enc", false, "Disable Xray VLESS Encryption")
+	showQR := fs.Bool("qr", false, "Print terminal QR codes for generated node links")
 
 	if len(args) > 0 {
 		_ = fs.Parse(args)
@@ -218,13 +226,23 @@ func runUp(args []string) {
 	setPortIfFlag(*xhpt, config.ProtoXHPT)
 	setPortIfFlag(*vxpt, config.ProtoVXPT)
 	setPortIfFlag(*vwpt, config.ProtoVWPT)
+	setPortIfFlag(*vwst, config.ProtoVWST)
+	setPortIfFlag(*vgrt, config.ProtoVGRT)
+	setPortIfFlag(*vhpt, config.ProtoVHPT)
+	setPortIfFlag(*trrp, config.ProtoTRRP)
 	setPortIfFlag(*vmpt, config.ProtoVMPT)
+	setPortIfFlag(*vmst, config.ProtoVMST)
+	setPortIfFlag(*trpt, config.ProtoTRPT)
 	setPortIfFlag(*hypt, config.ProtoHYPT)
 	setPortIfFlag(*tupt, config.ProtoTUPT)
 	setPortIfFlag(*anpt, config.ProtoANPT)
 	setPortIfFlag(*arpt, config.ProtoARPT)
+	setPortIfFlag(*nvpt, config.ProtoNVPT)
+	setPortIfFlag(*stpt, config.ProtoSTPT)
 	setPortIfFlag(*sspt, config.ProtoSSPT)
 	setPortIfFlag(*sopt, config.ProtoSOPT)
+	setPortIfFlag(*mxpt, config.ProtoMXPT)
+	setPortIfFlag(*htpt, config.ProtoHTPT)
 
 	if *subPort > 0 && *subPort <= 65535 {
 		cfg.SubEnabled = true
@@ -252,8 +270,31 @@ func runUp(args []string) {
 	if *hyPorts != "" {
 		cfg.HYJumpPort = *hyPorts
 	}
+	if *hyObfs != "" {
+		if strings.EqualFold(*hyObfs, "auto") {
+			cfg.HY2Obfs = strings.ReplaceAll(cfg.UUID, "-", "")[:16]
+		} else {
+			cfg.HY2Obfs = *hyObfs
+		}
+	}
+	if *sni == "" && cfg.RealitySNI == "apple.com" &&
+		(cfg.Ports[config.ProtoVLPT] > 0 || cfg.Ports[config.ProtoXHPT] > 0 ||
+			cfg.Ports[config.ProtoVGRT] > 0 || cfg.Ports[config.ProtoTRRP] > 0 ||
+			cfg.Ports[config.ProtoARPT] > 0) {
+		if best, err := autoSelectSNI(); err == nil {
+			cfg.RealitySNI = best
+		} else {
+			fmt.Fprintf(os.Stderr, "[WARN] Auto-scan skipped (%v), keeping %s\n", err, cfg.RealitySNI)
+		}
+	}
 	if *ipExp != "" {
 		cfg.IPExport = *ipExp
+	}
+	if *vlessEnc {
+		cfg.VLESSEnc = true
+	}
+	if *noVlessEnc {
+		cfg.VLESSEnc = false
 	}
 
 	if !cfg.HasXray() && !cfg.HasSingbox() {
@@ -264,10 +305,26 @@ func runUp(args []string) {
 	fatalIf(config.EnsureCredentials(cfg))
 	fatalIf(config.SaveToFile(cfg))
 	deployConfig(cfg)
+	if *showQR {
+		printSummaryQR(filepath.Join(cfg.BaseDir, "jh.txt"))
+	}
 }
 
 func deployConfig(cfg *config.Config) {
-	certPath, keyPath, err := core.EnsureSelfSignedCert(cfg.BaseDir)
+	if (cfg.WarpPolicy.SingboxEnabled || cfg.WarpPolicy.XrayEnabled) && cfg.WarpPriv == "" {
+		fmt.Println("Registering free Cloudflare WARP WireGuard account...")
+		wCtx, wCancel := context.WithTimeout(context.Background(), 20*time.Second)
+		creds, err := warp.Register(wCtx)
+		wCancel()
+		fatalIf(err)
+		cfg.WarpPriv = creds.PrivateKey
+		cfg.WarpV6 = creds.IPv6
+		cfg.WarpRes = creds.Reserved
+		fatalIf(config.SaveWarpCredentials(cfg.BaseDir, cfg.WarpPriv, cfg.WarpV6, cfg.WarpRes))
+		fmt.Println("[OK] WARP account registered and saved under", cfg.BaseDir)
+	}
+
+	certPath, keyPath, err := core.EnsureSelfSignedCert(cfg.BaseDir, cfg.RealitySNI)
 	fatalIf(err)
 
 	var xrKeys *xray.Keys
@@ -294,6 +351,13 @@ func deployConfig(cfg *config.Config) {
 		fatalIf(core.ValidateConfig(sbBin, sbCfg, "sing-box"))
 		fatalIf(core.StartService("sb", sbBin, "run -c "+sbCfg))
 		fmt.Println("[OK] Sing-box started:", sbCfg)
+		if p := cfg.Ports[config.ProtoHYPT]; p > 0 && cfg.HYJumpPort != "" {
+			if err := core.ApplyHY2PortHopping(p, cfg.HYJumpPort); err != nil {
+				fmt.Fprintf(os.Stderr, "[WARN] Hysteria2 port hopping firewall setup skipped: %v\n", err)
+			} else {
+				fmt.Printf("[OK] Hysteria2 port hopping rules applied (%s -> %d/udp)\n", cfg.HYJumpPort, p)
+			}
+		}
 	}
 
 	if cfg.ArgoProto != "" {
@@ -318,7 +382,13 @@ func deployConfig(cfg *config.Config) {
 	fmt.Print(summary)
 }
 
-func runStatus() {
+func runStatus(args []string) {
+	fs := flag.NewFlagSet("status", flag.ExitOnError)
+	showQR := fs.Bool("qr", false, "Print terminal QR codes for node links")
+	if len(args) > 0 {
+		_ = fs.Parse(args)
+	}
+
 	home, err := os.UserHomeDir()
 	fatalIf(err)
 	baseDir := filepath.Join(home, ".tunx")
@@ -344,12 +414,41 @@ func runStatus() {
 		return
 	}
 	fmt.Print(string(b))
+	if *showQR {
+		printSummaryQR(jh)
+	}
+}
+
+func printSummaryQR(jhPath string) {
+	b, err := os.ReadFile(jhPath)
+	if err != nil {
+		return
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "vless://") || strings.HasPrefix(line, "vmess://") ||
+			strings.HasPrefix(line, "hysteria2://") || strings.HasPrefix(line, "tuic://") ||
+			strings.HasPrefix(line, "anytls://") || strings.HasPrefix(line, "ss://") ||
+			strings.HasPrefix(line, "socks://") {
+			code, err := qr.RenderTerminal(line)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "[WARN] QR render skipped: %v\n", err)
+				continue
+			}
+			label := line
+			if idx := strings.LastIndex(line, "#"); idx >= 0 && idx+1 < len(line) {
+				label = line[idx+1:]
+			}
+			fmt.Printf("\n=== QR: %s ===\n%s", label, code)
+		}
+	}
 }
 
 func runDown() {
 	home, err := os.UserHomeDir()
 	fatalIf(err)
 	baseDir := filepath.Join(home, ".tunx")
+	core.ClearHY2PortHopping()
 	core.StopAll(baseDir)
 	fmt.Println("[OK] All tunx services stopped.")
 }
@@ -400,12 +499,13 @@ func runUninstall(args []string, force bool) {
 
 	if !force {
 		reader := bufio.NewReader(os.Stdin)
-		ans := prompt(reader, fmt.Sprintf("确认停止所有服务并删除 %s ? [y/N]: ", baseDir))
+		ans := prompt(reader, fmt.Sprintf("Stop all services and delete %s? [y/N]: ", baseDir))
 		if !strings.EqualFold(ans, "y") && !strings.EqualFold(ans, "yes") {
-			fmt.Println("已取消。")
+			fmt.Println("Cancelled.")
 			return
 		}
 	}
+	core.ClearHY2PortHopping()
 	core.StopAll(baseDir)
 	_ = os.RemoveAll(baseDir)
 	fmt.Println("[OK] Uninstalled tunx and removed", baseDir)
@@ -434,18 +534,6 @@ func mustUpgrade(kind string) {
 	}
 }
 
-func runContainer() {
-	fatalIf(container.Serve(func() {
-		cfg, err := config.LoadFromEnv()
-		if err != nil {
-			return
-		}
-		if cfg.HasXray() || cfg.HasSingbox() {
-			deployConfig(cfg)
-		}
-	}))
-}
-
 func runServeSub() {
 	cfg, err := config.LoadFromEnv()
 	fatalIf(err)
@@ -457,6 +545,33 @@ func runServeSub() {
 		port = 18080
 	}
 	fatalIf(sub.Serve(port, cfg.SubDir))
+}
+
+func runUI(args []string) {
+	fs := flag.NewFlagSet("ui", flag.ExitOnError)
+	listen := fs.String("listen", "127.0.0.1:18081", "Web UI listen address")
+	if len(args) > 0 {
+		_ = fs.Parse(args)
+	}
+
+	cfg, err := config.LoadFromEnv()
+	fatalIf(err)
+
+	fatalIf(ui.Serve(*listen, cfg.BaseDir, ui.Hooks{
+		Deploy: func(c *config.Config) error {
+			deployConfig(c)
+			return nil
+		},
+		Restart: func(baseDir string) error {
+			runRestart()
+			return nil
+		},
+		Stop: func(baseDir string) error {
+			core.ClearHY2PortHopping()
+			core.StopAll(baseDir)
+			return nil
+		},
+	}))
 }
 
 func autoSelectSNI() (string, error) {

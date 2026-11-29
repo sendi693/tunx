@@ -14,14 +14,23 @@ var FriendlyToProtoKey = map[string]ProtoKey{
 	"vless_ws":            ProtoVWPT,
 	"vless_xhttp_h3":      ProtoXUPT,
 	"vless_xhttp_h2":      ProtoXCPT,
+	"vless_ws_tls":        ProtoVWST,
+	"vless_grpc_reality":  ProtoVGRT,
+	"vless_httpupgrade":   ProtoVHPT,
+	"trojan_reality":      ProtoTRRP,
 	"vmess_ws":            ProtoVMPT,
+	"vmess_ws_tls":        ProtoVMST,
+	"trojan":              ProtoTRPT,
 	"hysteria2":           ProtoHYPT,
 	"tuic":                ProtoTUPT,
 	"anytls":              ProtoANPT,
 	"any_reality":         ProtoARPT,
 	"naive":               ProtoNVPT,
+	"shadowtls":           ProtoSTPT,
 	"ss2022":              ProtoSSPT,
 	"socks5":              ProtoSOPT,
+	"mixed":               ProtoMXPT,
+	"http":                ProtoHTPT,
 }
 
 var protoKeyToFriendly = func() map[ProtoKey]string {
@@ -43,10 +52,12 @@ type FileConfig struct {
 	RealitySNI   string `json:"reality_sni,omitempty"`
 	Warp         string `json:"warp,omitempty"`
 	HY2JumpPorts string `json:"hy2_jump_ports,omitempty"`
+	HY2Obfs      string `json:"hy2_obfs,omitempty"`
 	CDNDomain    string `json:"cdn_domain,omitempty"`
 	NamePrefix   string `json:"name_prefix,omitempty"`
 	IPExport     string `json:"ip_export,omitempty"`
 	ALNS         bool   `json:"alns,omitempty"`
+	VLESSEnc     bool   `json:"vless_enc,omitempty"`
 	Argo         struct {
 		Protocol string `json:"protocol,omitempty"`
 		UDP      bool   `json:"udp,omitempty"`
@@ -83,10 +94,12 @@ func SaveToFile(c *Config) error {
 		RealitySNI:   c.RealitySNI,
 		Warp:         c.WarpRaw,
 		HY2JumpPorts: c.HYJumpPort,
+		HY2Obfs:      c.HY2Obfs,
 		CDNDomain:    c.CDNDomain,
 		NamePrefix:   c.NamePrefix,
 		IPExport:     c.IPExport,
 		ALNS:         c.ALNS,
+		VLESSEnc:     c.VLESSEnc,
 	}
 	for k, p := range c.Ports {
 		if p > 0 {
@@ -151,6 +164,9 @@ func ApplyFileConfig(c *Config, fc *FileConfig) error {
 	if os.Getenv("hyjpt") == "" && fc.HY2JumpPorts != "" {
 		c.HYJumpPort = fc.HY2JumpPorts
 	}
+	if os.Getenv("hy2_obfs") == "" && fc.HY2Obfs != "" {
+		c.HY2Obfs = fc.HY2Obfs
+	}
 	if os.Getenv("cdnym") == "" && fc.CDNDomain != "" {
 		c.CDNDomain = fc.CDNDomain
 	}
@@ -160,15 +176,18 @@ func ApplyFileConfig(c *Config, fc *FileConfig) error {
 	if os.Getenv("ippz") == "" && fc.IPExport != "" {
 		c.IPExport = fc.IPExport
 	}
+	if os.Getenv("vless_enc") == "" && fc.VLESSEnc {
+		c.VLESSEnc = true
+	}
 	if err := EnsureCredentials(c); err != nil {
 		return err
 	}
 	return nil
 }
 
-// EnsureCredentials allocates or loads independent passwords/usernames for all enabled Sing-box protocols.
+// EnsureCredentials allocates or loads independent passwords/usernames for enabled protocols.
 func EnsureCredentials(c *Config) error {
-	for _, k := range []ProtoKey{ProtoHYPT, ProtoTUPT, ProtoANPT, ProtoARPT, ProtoNVPT, ProtoSOPT} {
+	for _, k := range []ProtoKey{ProtoHYPT, ProtoTUPT, ProtoANPT, ProtoARPT, ProtoNVPT, ProtoSOPT, ProtoTRPT, ProtoTRRP, ProtoSTPT, ProtoMXPT, ProtoHTPT} {
 		if c.Ports[k] == 0 || c.Passwords[k] != "" {
 			continue
 		}
@@ -178,7 +197,7 @@ func EnsureCredentials(c *Config) error {
 		}
 		c.Passwords[k] = pass
 	}
-	for _, k := range []ProtoKey{ProtoNVPT, ProtoSOPT} {
+	for _, k := range []ProtoKey{ProtoNVPT, ProtoSOPT, ProtoMXPT, ProtoHTPT} {
 		if c.Ports[k] == 0 || c.Usernames[k] != "" {
 			continue
 		}

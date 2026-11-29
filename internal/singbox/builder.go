@@ -59,7 +59,7 @@ func EnsureKeys(cfg *config.Config, sbBin string) (*Keys, error) {
 		_ = os.WriteFile(filepath.Join(kdir, "short_id"), []byte(k.ShortID+"\n"), 0o644)
 	}
 
-	if cfg.Ports[config.ProtoSSPT] > 0 && k.SS2022Key == "" {
+	if (cfg.Ports[config.ProtoSSPT] > 0 || cfg.Ports[config.ProtoSTPT] > 0) && k.SS2022Key == "" {
 		var raw [16]byte
 		_, _ = rand.Read(raw[:])
 		k.SS2022Key = base64.StdEncoding.EncodeToString(raw[:])
@@ -90,7 +90,7 @@ func BuildConfig(cfg *config.Config, keys *Keys, certFile, keyFile string) map[s
 	}
 
 	if port := cfg.Ports[config.ProtoHYPT]; port > 0 {
-		inbounds = append(inbounds, map[string]any{
+		hy2 := map[string]any{
 			"type":                    "hysteria2",
 			"tag":                     "hy2-sb",
 			"listen":                  "::",
@@ -103,7 +103,17 @@ func BuildConfig(cfg *config.Config, keys *Keys, certFile, keyFile string) map[s
 				"certificate_path": certFile,
 				"key_path":         keyFile,
 			},
-		})
+		}
+		if cfg.RealitySNI != "" {
+			hy2["masquerade"] = "https://" + cfg.RealitySNI
+		}
+		if cfg.HY2Obfs != "" {
+			hy2["obfs"] = map[string]any{
+				"type":     "salamander",
+				"password": cfg.HY2Obfs,
+			}
+		}
+		inbounds = append(inbounds, hy2)
 	}
 
 	if port := cfg.Ports[config.ProtoTUPT]; port > 0 {
@@ -123,13 +133,26 @@ func BuildConfig(cfg *config.Config, keys *Keys, certFile, keyFile string) map[s
 		})
 	}
 
+	anytlsPadding := []string{
+		"stop=8",
+		"0=30-30",
+		"1=100-400",
+		"2=400-500,c,500-1000,c,500-1000,c,500-1000,c,500-1000",
+		"3=9-9,500-1000",
+		"4=500-1000",
+		"5=500-1000",
+		"6=500-1000",
+		"7=500-1000",
+	}
+
 	if port := cfg.Ports[config.ProtoANPT]; port > 0 {
 		inbounds = append(inbounds, map[string]any{
-			"type":        "anytls",
-			"tag":         "anytls-sb",
-			"listen":      "::",
-			"listen_port": port,
-			"users":       []map[string]any{{"password": credOrFallback(cfg.Passwords, config.ProtoANPT, cfg.UUID)}},
+			"type":           "anytls",
+			"tag":            "anytls-sb",
+			"listen":         "::",
+			"listen_port":    port,
+			"users":          []map[string]any{{"password": credOrFallback(cfg.Passwords, config.ProtoANPT, cfg.UUID)}},
+			"padding_scheme": anytlsPadding,
 			"tls": map[string]any{
 				"enabled":          true,
 				"certificate_path": certFile,
@@ -140,11 +163,12 @@ func BuildConfig(cfg *config.Config, keys *Keys, certFile, keyFile string) map[s
 
 	if port := cfg.Ports[config.ProtoARPT]; port > 0 {
 		inbounds = append(inbounds, map[string]any{
-			"type":        "anytls",
-			"tag":         "anyreality-sb",
-			"listen":      "::",
-			"listen_port": port,
-			"users":       []map[string]any{{"password": credOrFallback(cfg.Passwords, config.ProtoARPT, cfg.UUID)}},
+			"type":           "anytls",
+			"tag":            "anyreality-sb",
+			"listen":         "::",
+			"listen_port":    port,
+			"users":          []map[string]any{{"password": credOrFallback(cfg.Passwords, config.ProtoARPT, cfg.UUID)}},
+			"padding_scheme": anytlsPadding,
 			"tls": map[string]any{
 				"enabled":     true,
 				"server_name": cfg.RealitySNI,
@@ -194,6 +218,94 @@ func BuildConfig(cfg *config.Config, keys *Keys, certFile, keyFile string) map[s
 			"listen":      "::",
 			"listen_port": port,
 			"users":       []map[string]any{{"username": credOrFallback(cfg.Usernames, config.ProtoSOPT, cfg.UUID), "password": credOrFallback(cfg.Passwords, config.ProtoSOPT, cfg.UUID)}},
+		})
+	}
+
+	if port := cfg.Ports[config.ProtoVMST]; port > 0 {
+		inbounds = append(inbounds, map[string]any{
+			"type":        "vmess",
+			"tag":         "vmess-tls-sb",
+			"listen":      "::",
+			"listen_port": port,
+			"users": []map[string]any{
+				{"uuid": cfg.UUID, "alterId": 0},
+			},
+			"transport": map[string]any{
+				"type": "ws",
+				"path": "/" + cfg.UUID + "-vms",
+			},
+			"tls": map[string]any{
+				"enabled":          true,
+				"certificate_path": certFile,
+				"key_path":         keyFile,
+			},
+		})
+	}
+
+	if port := cfg.Ports[config.ProtoTRPT]; port > 0 {
+		inbounds = append(inbounds, map[string]any{
+			"type":        "trojan",
+			"tag":         "trojan-sb",
+			"listen":      "::",
+			"listen_port": port,
+			"users":       []map[string]any{{"password": credOrFallback(cfg.Passwords, config.ProtoTRPT, cfg.UUID)}},
+			"tls": map[string]any{
+				"enabled":          true,
+				"certificate_path": certFile,
+				"key_path":         keyFile,
+			},
+		})
+	}
+
+	if port := cfg.Ports[config.ProtoSTPT]; port > 0 {
+		ssTag := "ss-2022"
+		if cfg.Ports[config.ProtoSSPT] == 0 {
+			ssTag = "ss-2022-st"
+			inbounds = append(inbounds, map[string]any{
+				"type":     "shadowsocks",
+				"tag":      ssTag,
+				"method":   "2022-blake3-aes-128-gcm",
+				"password": keys.SS2022Key,
+			})
+		}
+		inbounds = append(inbounds, map[string]any{
+			"type":        "shadowtls",
+			"tag":         "shadowtls-sb",
+			"listen":      "::",
+			"listen_port": port,
+			"version":     3,
+			"users":       []map[string]any{{"password": credOrFallback(cfg.Passwords, config.ProtoSTPT, cfg.UUID)}},
+			"handshake": map[string]any{
+				"server":      cfg.RealitySNI,
+				"server_port": 443,
+			},
+			"strict_mode": true,
+			"detour":      ssTag,
+		})
+	}
+
+	if port := cfg.Ports[config.ProtoMXPT]; port > 0 {
+		inbounds = append(inbounds, map[string]any{
+			"type":        "mixed",
+			"tag":         "mixed-sb",
+			"listen":      "::",
+			"listen_port": port,
+			"users":       []map[string]any{{"username": credOrFallback(cfg.Usernames, config.ProtoMXPT, cfg.UUID), "password": credOrFallback(cfg.Passwords, config.ProtoMXPT, cfg.UUID)}},
+		})
+	}
+
+	if port := cfg.Ports[config.ProtoHTPT]; port > 0 {
+		inbounds = append(inbounds, map[string]any{
+			"type":        "http",
+			"tag":         "http-sb",
+			"listen":      "::",
+			"listen_port": port,
+			"users":       []map[string]any{{"username": credOrFallback(cfg.Usernames, config.ProtoHTPT, cfg.UUID), "password": credOrFallback(cfg.Passwords, config.ProtoHTPT, cfg.UUID)}},
+			"tls": map[string]any{
+				"enabled":          true,
+				"certificate_path": certFile,
+				"key_path":         keyFile,
+			},
 		})
 	}
 

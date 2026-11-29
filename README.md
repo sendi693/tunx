@@ -1,116 +1,126 @@
 # tunx
 
-[中文](README_ZH.md) | **English**
-
-Minimalist, zero-dependency Go CLI for deploying and managing multi-core proxy nodes (`Xray-core` + `Sing-box` + `Cloudflared`).  
-Supports `linux/amd64` and `linux/arm64`, **root and non-root** execution (`systemd` / `OpenRC` / detached background process), built-in ECDSA self-signed TLS generation, built-in HTTP subscription server, and SAP BTP Cloud Foundry orchestration.
+A minimalist Go CLI for deploying and managing multi-protocol proxy nodes (`Xray-core`, `Sing-box`, and `Cloudflared`) on Linux (`amd64` / `arm64`, root or non-root).
 
 ---
 
-## Quick Start
+## 1. Quick Start
 
-### Build from Source (Go 1.22+)
+### Option A: Interactive Setup
+
+```bash
+tunx init
+```
+
+Follow the prompts to choose protocols, ports, Reality SNI (enter `auto` to scan your local `/24` subnet for a clean TLS 1.3 + `h2` neighbor domain), and whether to enable the built-in HTTP subscription server.
+
+### Option B: One-Line Flag Deployment
+
+```bash
+# Deploy VLESS-Reality (auto-scanned SNI) + Hysteria2 + Subscription server
+tunx up --vless-reality 443 --sni auto --hy2 8443 --sub 18080
+```
+
+### Option C: Build from Source
 
 ```bash
 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o tunx ./cmd/tunx
-vlpt=443 hypt=8443 sub=y ./tunx
+./tunx up --vless-reality 443 --sni auto --hy2 8443 --sub 18080
 ```
 
-### Bootstrapper (`tunx.sh`)
+### Option D: Bootstrapper Script
 
 ```bash
-# If Go is installed locally, builds directly; otherwise downloads release binary via TUNX_REPO or TUNX_BIN_URL
-TUNX_REPO="owner/repo" vlpt=443 hypt=8443 bash tunx.sh
+TUNX_REPO="sendi693/tunx" vlpt=443 hypt=8443 sub=y bash tunx.sh
 ```
 
-> At least one protocol port variable must be set (leaving a port empty, e.g., `vlpt=""`, allocates a random port). Runtime configs, binaries, and persisted credentials are stored under `$HOME/.tunx/`.
+> All configs, keys, core binaries, and subscription files are stored in `~/.tunx/`.
 
 ---
 
-## Repository Structure
+## 2. Common Commands
 
-| Path | Description |
+| Command | Description |
 | :--- | :--- |
-| [cmd/tunx/main.go](cmd/tunx/main.go) | CLI entrypoint (`install`, `rep`, `list`, `res`, `del`, `upx`, `ups`, `upa`, `serve-sub`, `container`, `sap`) |
-| [internal/config/](internal/config/) | Environment variable parsing, port/UUID/per-protocol credential persistence, 15-mode WARP matrix |
-| [internal/xray/](internal/xray/) | Spec-compliant Xray-core `xr.json` builder and key manager |
-| [internal/singbox/](internal/singbox/) | Spec-compliant Sing-box `sb.json` builder and key manager |
-| [internal/core/](internal/core/) | Upstream binary downloader (`XTLS/Xray-core`, `SagerNet/sing-box`, `cloudflare/cloudflared`), config validator (`run -test` / `check`), TLS & daemon manager |
-| [internal/sub/](internal/sub/) | Built-in `net/http` subscription file server |
-| [internal/sap/](internal/sap/) | SAP BTP Cloud Foundry multi-account deploy / keepalive / delete |
-| [tunx.sh](tunx.sh) | Minimal bootstrapper script |
-| [.github/workflows/release.yml](.github/workflows/release.yml) | Static cross-compilation CI (`tunx-linux-amd64` / `tunx-linux-arm64`) |
-| [container/Dockerfile](container/Dockerfile) | Multi-stage Docker image running `tunx container` (pure Go single-port VLESS-WS + HTTP) |
-| [_worker.js](_worker.js) | Cloudflare Workers / Pages reverse-proxy snippet |
-
----
-
-## Cores & Protocol Matrix
-
-### Xray-core Protocols (`$HOME/.tunx/xr.json`)
-
-| Variable | Protocol | Notes |
-| :--- | :--- | :--- |
-| `vlpt` | `Vless-tcp-reality-enc` | TCP + Reality + `xtls-rprx-vision` + VLESS Encryption |
-| `xhpt` | `Vless-xhttp-reality-enc` | XHTTP + Reality + VLESS Encryption |
-| `vxpt` | `Vless-xhttp-enc` | XHTTP + VLESS Encryption (Argo / origin-pull CDN) |
-| `vwpt` | `Vless-ws-enc` | WebSocket + VLESS Encryption (Argo / CDN) |
-| `xupt` | `Vless-xhttp-tls-UDP` | XHTTP + TLS (`h3`) |
-| `xcpt` | `Vless-xhttp-tls-TCP/UDP` | XHTTP + TLS (`h2`, `http/1.1`) |
-
-### Sing-box Protocols (`$HOME/.tunx/sb.json`)
-
-| Variable | Protocol | Password / Auth |
-| :--- | :--- | :--- |
-| `vmpt` | `Vmess-ws` | `uuid` |
-| `hypt` | `Hysteria2` | Independent random password (`hypt_pass` to override) |
-| `tupt` | `Tuic` | `uuid` + independent random password (`tupt_pass` to override) |
-| `anpt` | `AnyTLS` | Independent random password (`anpt_pass` to override) |
-| `arpt` | `Any-reality` | Independent random password (`arpt_pass` to override) |
-| `nvpt` | `Naiveproxy` | Independent random username/password (`nvpt_user` / `nvpt_pass`) |
-| `sspt` | `Shadowsocks-2022` | Independent random 16-byte base64 key (`2022-blake3-aes-128-gcm`) |
-| `sopt` | `Socks5` | Independent random username/password (`sopt_user` / `sopt_pass`) |
-
----
-
-## Global, Tunnel & Mirror Environment Variables
-
-| Variable | Purpose | Default / Notes |
-| :--- | :--- | :--- |
-| `uuid` | Shared UUID | Auto-generated UUIDv4 if omitted (persisted in `$HOME/.tunx/uuid`) |
-| `reym` | Reality SNI / target | Defaults to `apple.com` |
-| `alns` | Domain/IP TLS mode | `y` to enable |
-| `hyjpt` | Hysteria2 port hopping | Space-separated ranges/ports, e.g. `"123:456 789"` |
-| `cdnym` | CF-resolved domain | Used by `vmpt` / `vwpt` / `vxpt` CDN setups |
-| `cfip` | Preferred CDN IP/domain | Space-separated entries |
-| `ippz` | Dual-stack export filter | `4` or `6`; auto by default |
-| `name` | Node name prefix | Optional |
-| `sub` / `subid` / `subpt` | Subscription HTTP server | `sub=y` enables built-in HTTP server on `subpt` |
-| `argo` / `agqc` / `agn` / `agk` | Cloudflared Argo tunnel | `argo=vmpt\|vwpt\|vxpt`, `agqc=y` for UDP |
-| `warp` | 15-mode WARP routing matrix | `s`, `s4`, `s6`, `x`, `x4`, `x6`, `s4x4`, `s4x6`, `s6x4`, `s6x6`, `sx4`, `sx6`, `s4x`, `s6x`, `sx` |
-| `warp_priv` / `warp_v6` / `warp_res` | Go CLI WARP credentials | Required with `warp`; provide the private key, IPv6 address without a prefix, and three reserved bytes (for example, `215,69,233`). |
-| `TUNX_XRAY_URL` / `TUNX_SINGBOX_URL` / `TUNX_CF_URL` | Binary download overrides | Defaults to official upstream GitHub Releases |
-
----
-
-## CLI Commands
-
-| Command | Action |
-| :--- | :--- |
-| `tunx install` / `tunx rep` | Generate/update configs, validate via core, and start services |
-| `tunx list` | Print node summary (`$HOME/.tunx/jh.txt`) |
-| `tunx res` | Restart deployed services |
-| `tunx upx` / `ups` / `upa` | Upgrade `xray` / `sing-box` / `cloudflared` from upstream releases |
-| `tunx del` | Stop services and remove `$HOME/.tunx` |
-| `tunx sap [deploy\|keepalive\|delete]` | Manage SAP BTP Cloud Foundry deployments (see [SAP.md](SAP.md)) |
+| `tunx init` | Interactive configuration wizard (`~/.tunx/tunx.json`) |
+| `tunx up [flags]` | Apply config/flags, validate, and start services |
+| `tunx status [--qr]` | Show running services, node links, subscription URLs, and optional QR codes |
+| `tunx restart` | Restart all deployed services |
+| `tunx down` | Stop all running services (keep configs) |
+| `tunx scan-sni` | Scan local `/24` subnet for Reality SNI candidates (TLS 1.3 + `h2`, non-CDN) |
+| `tunx ui [--listen addr]` | Start built-in Web Console (default `127.0.0.1:18081`; use via `ssh -L 18081:127.0.0.1:18081`) |
+| `tunx upgrade [core]` | Upgrade `xray`, `sing-box`, or `cloudflared` (all if omitted) |
+| `tunx uninstall [--yes]` | Stop services and remove `~/.tunx` |
 | `tunx version` | Print CLI version |
 
 ---
 
-## Client Compatibility
+## 3. `tunx up` Flags
 
-| Platform | Recommended Clients |
+| Flag | Example | Description |
+| :--- | :--- | :--- |
+| `--vless-reality` | `--vless-reality 443` | VLESS-TCP-Reality (Vision + VLESS Encryption) |
+| `--vless-xhttp-reality` | `--vless-xhttp-reality 2053` | VLESS-XHTTP-Reality |
+| `--vless-xhttp` | `--vless-xhttp 2082` | VLESS-XHTTP (for Argo / CDN) |
+| `--vless-ws` | `--vless-ws 2086` | VLESS-WS (for Argo / CDN) |
+| `--vless-ws-tls` | `--vless-ws-tls 2096` | VLESS-WS-TLS |
+| `--vless-grpc-reality` | `--vless-grpc-reality 2083` | VLESS-gRPC-Reality |
+| `--vless-httpupgrade` | `--vless-httpupgrade 2087` | VLESS-HTTPUpgrade (for Argo / CDN) |
+| `--trojan-reality` | `--trojan-reality 2052` | Trojan-TCP-Reality |
+| `--vmess-ws` | `--vmess-ws 2095` | VMess-WS |
+| `--vmess-ws-tls` | `--vmess-ws-tls 2097` | VMess-WS-TLS |
+| `--trojan` | `--trojan 7443` | Trojan-TCP-TLS |
+| `--hy2` | `--hy2 8443` | Hysteria2 |
+| `--tuic` | `--tuic 9443` | TUIC v5 |
+| `--anytls` | `--anytls 10443` | AnyTLS |
+| `--any-reality` | `--any-reality 11443` | Any-Reality |
+| `--naive` | `--naive 11444` | NaiveProxy |
+| `--shadowtls` | `--shadowtls 12442` | ShadowTLS v3 + Shadowsocks-2022 |
+| `--ss2022` | `--ss2022 12443` | Shadowsocks-2022 (`2022-blake3-aes-128-gcm`) |
+| `--socks5` | `--socks5 1080` | SOCKS5 |
+| `--mixed` | `--mixed 1081` | Mixed (SOCKS5 + HTTP) |
+| `--http` | `--http 8080` | HTTP(S) proxy |
+| `--sni` | `--sni auto` | Reality SNI domain, or `auto` to scan `/24` neighbors |
+| `--sub` / `--sub-off` | `--sub 18080` | Enable/disable built-in HTTP subscription server |
+| `--hy2-ports` | `--hy2-ports "20000:30000"` | Hysteria2 port hopping range (auto-configures `iptables` UDP NAT rules as root) |
+| `--hy2-obfs` | `--hy2-obfs auto` | Enable Hysteria2 Salamander UDP obfuscation (`auto` or custom password) |
+| `--warp` | `--warp s4x6` | WARP routing policy (`s`/`x`/`4`/`6` combinations; auto-registers free WARP if credentials omitted) |
+| `--vless-enc` / `--no-vless-enc` | `--vless-enc` | Toggle Xray VLESS Encryption (off by default for client compatibility) |
+| `--qr` | `--qr` | Print terminal QR codes for generated node links |
+| `--name` | `--name us-la` | Node name prefix |
+| `--ip` | `--ip 4` | Force exported IP stack (`4` or `6`) |
+
+---
+
+## 4. Reality SNI Auto-Scan
+
+To avoid using popular CDN/big-tech domains (such as Apple, Microsoft, or Cloudflare) as your Reality `dest`/`serverNames`:
+
+```bash
+# List top candidates in your VPS's /24 subnet
+tunx scan-sni
+
+# Automatically pick the lowest-latency valid neighbor and deploy
+tunx up --sni auto
+```
+
+---
+
+## 5. Subscription Endpoints
+
+When `--sub <port>` is enabled, `tunx status` prints four subscription URLs:
+
+- `/<sub-id>/sub` — Base64 links (`v2rayN` / `v2rayNG` / `Shadowrocket`)
+- `/<sub-id>/sr` — Shadowrocket filtered Base64 links
+- `/<sub-id>/clash.yaml` — Clash / Mihomo YAML profile
+- `/<sub-id>/singbox.json` — Sing-box JSON profile
+
+---
+
+## 6. Recommended Clients
+
+| Platform | Clients |
 | :--- | :--- |
-| **Android** | [Throne](https://github.com/throneproj/ThroneForAndroid/releases) / [v2rayNG](https://github.com/2dust/v2rayNG/releases) / [sing-box](https://github.com/SagerNet/sing-box/releases) / Clash / Mihomo |
-| **Windows** | [Throne](https://github.com/throneproj/Throne/releases) / [v2rayN](https://github.com/2dust/v2rayN/releases) / [sing-box](https://github.com/SagerNet/sing-box/releases) / Clash / Mihomo |
-| **iOS** | Shadowrocket / sing-box / Clash / Mihomo |
+| **Windows** | `v2rayN` / `Clash Verge Rev` / `Mihomo Party` / `sing-box` |
+| **Android** | `v2rayNG` / `sing-box` / `Clash Meta` |
+| **iOS** | `Shadowrocket` / `sing-box` |

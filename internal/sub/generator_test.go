@@ -84,6 +84,9 @@ func TestGenerateAllFormats(t *testing.T) {
 	if !strings.Contains(string(clashYAML), "GEOIP,CN,DIRECT") {
 		t.Fatalf("clash.yaml missing basic CN routing rule")
 	}
+	if strings.Contains(string(clashYAML), "geodata-mode") || strings.Contains(string(clashYAML), "geo-auto-update") || strings.Contains(string(clashYAML), "GEOSITE,") {
+		t.Fatalf("clash.yaml should not require remote geodata download:\n%s", string(clashYAML))
+	}
 
 	sbJSON, err := os.ReadFile(filepath.Join(cfg.SubDir, "secret-sub", "singbox.json"))
 	if err != nil {

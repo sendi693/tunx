@@ -20,13 +20,18 @@ import (
 
 // EnsureSelfSignedCert generates a local ECDSA self-signed certificate using Go crypto/x509
 // (eliminating external openssl dependency).
-func EnsureSelfSignedCert(baseDir string) (certPath, keyPath string, err error) {
+func EnsureSelfSignedCert(baseDir string, commonName ...string) (certPath, keyPath string, err error) {
 	certPath = filepath.Join(baseDir, "cert.crt")
 	keyPath = filepath.Join(baseDir, "private.key")
 	if _, e1 := os.Stat(certPath); e1 == nil {
 		if _, e2 := os.Stat(keyPath); e2 == nil {
 			return certPath, keyPath, nil
 		}
+	}
+
+	cn := "www.apple.com"
+	if len(commonName) > 0 && commonName[0] != "" {
+		cn = commonName[0]
 	}
 
 	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -36,10 +41,10 @@ func EnsureSelfSignedCert(baseDir string) (certPath, keyPath string, err error) 
 	serial, _ := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 62))
 	tmpl := x509.Certificate{
 		SerialNumber: serial,
-		Subject:      pkix.Name{CommonName: "www.bing.com"},
-		DNSNames:     []string{"www.bing.com"},
+		Subject:      pkix.Name{CommonName: cn},
+		DNSNames:     []string{cn},
 		NotBefore:    time.Now().Add(-time.Hour),
-		NotAfter:     time.Now().Add(10 * 365 * 24 * time.Hour),
+		NotAfter:     time.Now().Add(90 * 24 * time.Hour),
 		KeyUsage:     x509.KeyUsageKeyEncipherment | x509.KeyUsageDigitalSignature,
 		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 	}

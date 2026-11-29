@@ -22,15 +22,24 @@ const (
 	ProtoVWPT ProtoKey = "vwpt" // VLESS-WS-ENC
 	ProtoXUPT ProtoKey = "xupt" // VLESS-XHTTP-TLS-UDP
 	ProtoXCPT ProtoKey = "xcpt" // VLESS-XHTTP-TLS-TCP/UDP
+	ProtoVWST ProtoKey = "vwst" // VLESS-WS-TLS
+	ProtoVGRT ProtoKey = "vgrt" // VLESS-gRPC-Reality
+	ProtoVHPT ProtoKey = "vhpt" // VLESS-HTTPUpgrade
+	ProtoTRRP ProtoKey = "trrp" // Trojan-TCP-Reality
 
 	ProtoVMPT ProtoKey = "vmpt" // VMess-WS
+	ProtoVMST ProtoKey = "vmst" // VMess-WS-TLS
+	ProtoTRPT ProtoKey = "trpt" // Trojan-TCP-TLS
 	ProtoHYPT ProtoKey = "hypt" // Hysteria2
 	ProtoTUPT ProtoKey = "tupt" // TUIC
 	ProtoANPT ProtoKey = "anpt" // AnyTLS
 	ProtoARPT ProtoKey = "arpt" // Any-Reality
 	ProtoNVPT ProtoKey = "nvpt" // NaiveProxy
+	ProtoSTPT ProtoKey = "stpt" // ShadowTLS v3 + SS2022
 	ProtoSSPT ProtoKey = "sspt" // Shadowsocks-2022
 	ProtoSOPT ProtoKey = "sopt" // SOCKS5
+	ProtoMXPT ProtoKey = "mxpt" // Mixed (SOCKS5 + HTTP)
+	ProtoHTPT ProtoKey = "htpt" // HTTP Proxy
 )
 
 // WarpPolicy describes how Sing-box and Xray route outbound traffic.
@@ -54,9 +63,11 @@ type Config struct {
 	CFIPs      []string
 	ALNS       bool
 	HYJumpPort string
+	HY2Obfs    string
 	NamePrefix string
 	IPExport   string // "", "4", "6"
 	OpenPorts  bool
+	VLESSEnc   bool
 
 	// Subscription server
 	SubEnabled bool
@@ -83,8 +94,8 @@ type Config struct {
 }
 
 var allProtos = []ProtoKey{
-	ProtoVLPT, ProtoXHPT, ProtoVXPT, ProtoVWPT, ProtoXUPT, ProtoXCPT,
-	ProtoVMPT, ProtoHYPT, ProtoTUPT, ProtoANPT, ProtoARPT, ProtoNVPT, ProtoSSPT, ProtoSOPT,
+	ProtoVLPT, ProtoXHPT, ProtoVXPT, ProtoVWPT, ProtoXUPT, ProtoXCPT, ProtoVWST, ProtoVGRT, ProtoVHPT, ProtoTRRP,
+	ProtoVMPT, ProtoVMST, ProtoTRPT, ProtoHYPT, ProtoTUPT, ProtoANPT, ProtoARPT, ProtoNVPT, ProtoSTPT, ProtoSSPT, ProtoSOPT, ProtoMXPT, ProtoHTPT,
 }
 
 // LoadFromEnv reads environment variables, allocates/persists ports and UUIDs under $HOME/.tunx.
@@ -113,17 +124,19 @@ func LoadFromEnv() (*Config, error) {
 		CDNDomain:  firstNonEmpty(os.Getenv("cdnym"), readFileTrim(filepath.Join(baseDir, "cdnym"))),
 		ALNS:       os.Getenv("alns") == "y",
 		HYJumpPort: os.Getenv("hyjpt"),
+		HY2Obfs:    strings.TrimSpace(os.Getenv("hy2_obfs")),
 		NamePrefix: os.Getenv("name"),
 		IPExport:   os.Getenv("ippz"),
 		OpenPorts:  os.Getenv("oap") == "y",
+		VLESSEnc:   os.Getenv("vless_enc") == "y",
 		SubEnabled: os.Getenv("sub") == "y",
 		ArgoProto:  os.Getenv("argo"),
 		ArgoUDP:    os.Getenv("agqc") == "y",
 		ArgoDomain: os.Getenv("agn"),
 		ArgoToken:  os.Getenv("agk"),
 		WarpRaw:    strings.TrimSpace(os.Getenv("warp")),
-		WarpPriv:   strings.TrimSpace(os.Getenv("warp_priv")),
-		WarpV6:     strings.TrimSpace(os.Getenv("warp_v6")),
+		WarpPriv:   firstNonEmpty(strings.TrimSpace(os.Getenv("warp_priv")), readFileTrim(filepath.Join(baseDir, "warp_priv"))),
+		WarpV6:     firstNonEmpty(strings.TrimSpace(os.Getenv("warp_v6")), readFileTrim(filepath.Join(baseDir, "warp_v6"))),
 		Ports:      make(map[ProtoKey]int),
 		Passwords:  make(map[ProtoKey]string),
 		Usernames:  make(map[ProtoKey]string),
@@ -160,41 +173,21 @@ func LoadFromEnv() (*Config, error) {
 		cfg.Ports[k] = p
 	}
 
-	for _, k := range []ProtoKey{ProtoHYPT, ProtoTUPT, ProtoANPT, ProtoARPT, ProtoNVPT, ProtoSOPT} {
-		if cfg.Ports[k] == 0 {
-			continue
-		}
-		pass, err := ensureSecret(baseDir, "pass_"+string(k), string(k)+"_pass", 16)
-		if err != nil {
-			return nil, fmt.Errorf("protocol %s password: %w", k, err)
-		}
-		cfg.Passwords[k] = pass
-	}
-
-	for _, k := range []ProtoKey{ProtoNVPT, ProtoSOPT} {
-		if cfg.Ports[k] == 0 {
-			continue
-		}
-		user, err := ensureSecret(baseDir, "user_"+string(k), string(k)+"_user", 8)
-		if err != nil {
-			return nil, fmt.Errorf("protocol %s username: %w", k, err)
-		}
-		cfg.Usernames[k] = user
+	if err := EnsureCredentials(cfg); err != nil {
+		return nil, err
 	}
 
 	cfg.WarpPolicy = ParseWarpPolicy(cfg.WarpRaw)
 	if cfg.WarpRaw != "" && !cfg.WarpPolicy.SingboxEnabled && !cfg.WarpPolicy.XrayEnabled {
 		return nil, fmt.Errorf("unsupported warp mode %q", cfg.WarpRaw)
 	}
-	if cfg.WarpPolicy.SingboxEnabled || cfg.WarpPolicy.XrayEnabled {
+	if (cfg.WarpPolicy.SingboxEnabled || cfg.WarpPolicy.XrayEnabled) && cfg.WarpPriv != "" {
 		warp_v6 := net.ParseIP(cfg.WarpV6)
-		if cfg.WarpPriv == "" {
-			return nil, fmt.Errorf("warp_priv is required when warp mode %q is enabled", cfg.WarpRaw)
-		}
 		if warp_v6 == nil || warp_v6.To4() != nil {
 			return nil, fmt.Errorf("warp_v6 must be an IPv6 address without a prefix")
 		}
-		cfg.WarpRes, err = parse_warp_reserved(os.Getenv("warp_res"))
+		rawRes := firstNonEmpty(os.Getenv("warp_res"), readFileTrim(filepath.Join(baseDir, "warp_res")))
+		cfg.WarpRes, err = parse_warp_reserved(rawRes)
 		if err != nil {
 			return nil, err
 		}
@@ -211,7 +204,7 @@ func LoadFromEnv() (*Config, error) {
 
 // HasXray returns true if any Xray-core protocol is enabled.
 func (c *Config) HasXray() bool {
-	for _, k := range []ProtoKey{ProtoVLPT, ProtoXHPT, ProtoVXPT, ProtoVWPT, ProtoXUPT, ProtoXCPT} {
+	for _, k := range []ProtoKey{ProtoVLPT, ProtoXHPT, ProtoVXPT, ProtoVWPT, ProtoXUPT, ProtoXCPT, ProtoVWST, ProtoVGRT, ProtoVHPT, ProtoTRRP} {
 		if c.Ports[k] > 0 {
 			return true
 		}
@@ -221,7 +214,7 @@ func (c *Config) HasXray() bool {
 
 // HasSingbox returns true if any Sing-box protocol is enabled.
 func (c *Config) HasSingbox() bool {
-	for _, k := range []ProtoKey{ProtoVMPT, ProtoHYPT, ProtoTUPT, ProtoANPT, ProtoARPT, ProtoNVPT, ProtoSSPT, ProtoSOPT} {
+	for _, k := range []ProtoKey{ProtoVMPT, ProtoVMST, ProtoTRPT, ProtoHYPT, ProtoTUPT, ProtoANPT, ProtoARPT, ProtoNVPT, ProtoSTPT, ProtoSSPT, ProtoSOPT, ProtoMXPT, ProtoHTPT} {
 		if c.Ports[k] > 0 {
 			return true
 		}
@@ -302,6 +295,21 @@ func parse_warp_reserved(raw string) ([]int, error) {
 		reserved[index] = value
 	}
 	return reserved, nil
+}
+
+// SaveWarpCredentials persists WARP WireGuard credentials under baseDir with 0600 permissions.
+func SaveWarpCredentials(baseDir, priv, v6 string, res []int) error {
+	if err := os.WriteFile(filepath.Join(baseDir, "warp_priv"), []byte(strings.TrimSpace(priv)+"\n"), 0o600); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(baseDir, "warp_v6"), []byte(strings.TrimSpace(v6)+"\n"), 0o600); err != nil {
+		return err
+	}
+	parts := make([]string, len(res))
+	for i, v := range res {
+		parts[i] = strconv.Itoa(v)
+	}
+	return os.WriteFile(filepath.Join(baseDir, "warp_res"), []byte(strings.Join(parts, ",")+"\n"), 0o600)
 }
 
 func ensureUUID(baseDir, raw string) (string, error) {
