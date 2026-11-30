@@ -74,12 +74,17 @@ func EnsureKeys(cfg *config.Config, sbBin string) (*Keys, error) {
 // BuildConfig constructs a spec-compliant Sing-box configuration.
 func BuildConfig(cfg *config.Config, keys *Keys, certFile, keyFile string) map[string]any {
 	inbounds := []any{}
+	argoProto, _ := config.NormalizeArgoProto(cfg.ArgoProto)
 
 	if port := cfg.Ports[config.ProtoVMPT]; port > 0 {
+		listen := "::"
+		if argoProto == string(config.ProtoVMPT) {
+			listen = "127.0.0.1"
+		}
 		inbounds = append(inbounds, map[string]any{
 			"type":        "vmess",
 			"tag":         "vmess-sb",
-			"listen":      "::",
+			"listen":      listen,
 			"listen_port": port,
 			"users": []map[string]any{
 				{"uuid": cfg.UUID, "alterId": 0},

@@ -331,6 +331,9 @@ func TestGenerateArgoNodes(t *testing.T) {
 	if !strings.Contains(summary, "security=tls&sni=ws.example.com") || !strings.Contains(summary, "host=ws.example.com") {
 		t.Fatalf("missing Argo TLS/SNI/Host params:\n%s", summary)
 	}
+	if strings.Contains(summary, "1.2.3.4:2086") {
+		t.Fatalf("plaintext direct vless-ws node should not be exported when Argo handles it:\n%s", summary)
+	}
 
 	clashYAML, err := os.ReadFile(filepath.Join(cfg.SubDir, "argo-sub", "clash.yaml"))
 	if err != nil {
@@ -338,6 +341,9 @@ func TestGenerateArgoNodes(t *testing.T) {
 	}
 	if !strings.Contains(string(clashYAML), `servername: "ws.example.com"`) || !strings.Contains(string(clashYAML), `Host: "ws.example.com"`) {
 		t.Fatalf("clash.yaml missing Argo TLS/Host config:\n%s", string(clashYAML))
+	}
+	if strings.Contains(string(clashYAML), "port: 2086") {
+		t.Fatalf("clash.yaml should not export plaintext port 2086 when Argo handles vless-ws:\n%s", string(clashYAML))
 	}
 
 	sbJSON, err := os.ReadFile(filepath.Join(cfg.SubDir, "argo-sub", "singbox.json"))

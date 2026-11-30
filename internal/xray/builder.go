@@ -116,6 +116,7 @@ func EnsureKeys(cfg *config.Config, xrayBin string) (*Keys, error) {
 // BuildConfig constructs a spec-compliant Xray-core configuration.
 func BuildConfig(cfg *config.Config, keys *Keys, certFile, keyFile string) map[string]any {
 	inbounds := []any{}
+	argoProto, _ := config.NormalizeArgoProto(cfg.ArgoProto)
 	sniff := map[string]any{
 		"enabled":      true,
 		"destOverride": []string{"http", "tls", "quic"},
@@ -202,9 +203,13 @@ func BuildConfig(cfg *config.Config, keys *Keys, certFile, keyFile string) map[s
 	}
 
 	if port := cfg.Ports[config.ProtoVXPT]; port > 0 {
+		listen := "::"
+		if argoProto == string(config.ProtoVXPT) {
+			listen = "127.0.0.1"
+		}
 		inbounds = append(inbounds, map[string]any{
 			"tag":      "vless-xhttp",
-			"listen":   "::",
+			"listen":   listen,
 			"port":     port,
 			"protocol": "vless",
 			"settings": map[string]any{
@@ -224,9 +229,13 @@ func BuildConfig(cfg *config.Config, keys *Keys, certFile, keyFile string) map[s
 	}
 
 	if port := cfg.Ports[config.ProtoVWPT]; port > 0 {
+		listen := "::"
+		if argoProto == string(config.ProtoVWPT) {
+			listen = "127.0.0.1"
+		}
 		inbounds = append(inbounds, map[string]any{
 			"tag":      "vless-ws",
-			"listen":   "::",
+			"listen":   listen,
 			"port":     port,
 			"protocol": "vless",
 			"settings": map[string]any{

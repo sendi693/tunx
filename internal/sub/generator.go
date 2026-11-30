@@ -85,6 +85,7 @@ func Generate(cfg *config.Config, xrKeys *xray.Keys, sbKeys *singbox.Keys, serve
 	certPath := filepath.Join(cfg.BaseDir, "cert.crt")
 	hexPin, b64Pin, _ := core.CertPinSHA256(certPath)
 	tlsSNI := certSNI(certPath, cfg.RealitySNI)
+	argoProto, _ := config.NormalizeArgoProto(cfg.ArgoProto)
 
 	// Xray-core protocols
 	if p := cfg.Ports[config.ProtoVLPT]; p > 0 && xrKeys != nil {
@@ -137,7 +138,7 @@ func Generate(cfg *config.Config, xrKeys *xray.Keys, sbKeys *singbox.Keys, serve
 		allLinks = append(allLinks, link)
 	}
 
-	if p := cfg.Ports[config.ProtoVXPT]; p > 0 {
+	if p := cfg.Ports[config.ProtoVXPT]; p > 0 && argoProto != string(config.ProtoVXPT) {
 		name := prefix + "vless-xhttp-" + hostname
 		path := "/" + cfg.UUID + "-vx"
 		link := fmt.Sprintf("vless://%s@%s:%d?encryption=%s&security=none&type=xhttp&path=%s&mode=auto#%s",
@@ -145,7 +146,7 @@ func Generate(cfg *config.Config, xrKeys *xray.Keys, sbKeys *singbox.Keys, serve
 		allLinks = append(allLinks, link)
 	}
 
-	if p := cfg.Ports[config.ProtoVWPT]; p > 0 {
+	if p := cfg.Ports[config.ProtoVWPT]; p > 0 && argoProto != string(config.ProtoVWPT) {
 		name := prefix + "vless-ws-" + hostname
 		path := "/" + cfg.UUID + "-vw"
 		link := fmt.Sprintf("vless://%s@%s:%d?encryption=%s&security=none&type=ws&path=%s#%s",
@@ -279,7 +280,7 @@ func Generate(cfg *config.Config, xrKeys *xray.Keys, sbKeys *singbox.Keys, serve
 	}
 
 	// Sing-box protocols
-	if p := cfg.Ports[config.ProtoVMPT]; p > 0 {
+	if p := cfg.Ports[config.ProtoVMPT]; p > 0 && argoProto != string(config.ProtoVMPT) {
 		name := prefix + "vmess-ws-" + hostname
 		path := "/" + cfg.UUID + "-vm"
 		vmObj := map[string]any{

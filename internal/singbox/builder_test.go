@@ -62,3 +62,35 @@ func TestBuildConfigSpecCompliance(t *testing.T) {
 		t.Fatalf("expected private destination rejection after resolution for Hysteria2, got %v", rules)
 	}
 }
+
+func TestArgoInboundBindsLoopback(t *testing.T) {
+	u, err := config.GenerateUUIDv4()
+	if err != nil {
+		t.Fatalf("generate uuid: %v", err)
+	}
+	cfg := &config.Config{
+		UUID:       u,
+		RealitySNI: "apple.com",
+		ArgoProto:  "vmess-ws",
+		WarpPolicy: config.ParseWarpPolicy(""),
+		Ports: map[config.ProtoKey]int{
+			config.ProtoVMPT: 2095,
+			config.ProtoHYPT: 8443,
+		},
+		Passwords: map[config.ProtoKey]string{config.ProtoHYPT: "pw"},
+	}
+	doc := BuildConfig(cfg, &Keys{}, "/tmp/cert.crt", "/tmp/private.key")
+	for _, ib := range doc["inbounds"].([]any) {
+		m := ib.(map[string]any)
+		switch m["tag"] {
+		case "vmess-sb":
+			if m["listen"] != "127.0.0.1" {
+				t.Fatalf("expected Argo-backed vmess-sb to bind 127.0.0.1, got %v", m["listen"])
+			}
+		case hy2_inbound_tag:
+			if m["listen"] != "::" {
+				t.Fatalf("expected non-Argo hy2-sb to bind ::, got %v", m["listen"])
+			}
+		}
+	}
+}
