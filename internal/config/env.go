@@ -57,17 +57,18 @@ type Config struct {
 	BaseDir string
 	SubDir  string
 
-	UUID       string
-	RealitySNI string
-	CDNDomain  string
-	CFIPs      []string
-	ALNS       bool
-	HYJumpPort string
-	HY2Obfs    string
-	NamePrefix string
-	IPExport   string // "", "4", "6"
-	OpenPorts  bool
-	VLESSEnc   bool
+	UUID              string
+	RealitySNI        string
+	CDNDomain         string
+	CFIPs             []string
+	ALNS              bool
+	HYJumpPort        string
+	HY2Obfs           string
+	NamePrefix        string
+	IPExport          string // "", "4", "6"
+	OpenPorts         bool
+	VLESSEnc          bool
+	Hy2_block_private bool
 
 	// Subscription server
 	SubEnabled bool

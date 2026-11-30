@@ -10,6 +10,39 @@ import (
 
 const hy2HopComment = "tunx-hy2-hop"
 
+// Manage_tcp_rate_limit manages a dedicated runtime-only nftables table.
+func Manage_tcp_rate_limit(action string, port int) error {
+	table := fmt.Sprintf("tunx_tcp_%d", port)
+	var cmd *exec.Cmd
+	switch action {
+	case "add":
+		cmd = exec.Command("nft", "-f", "-")
+		cmd.Stdin = strings.NewReader(fmt.Sprintf(`create table inet %[1]s
+add set inet %[1]s sources4 { type ipv4_addr; flags dynamic,timeout; timeout 60s; size 65536; }
+add set inet %[1]s sources6 { type ipv6_addr; flags dynamic,timeout; timeout 60s; size 65536; }
+add chain inet %[1]s input { type filter hook input priority -5; policy accept; }
+add rule inet %[1]s input tcp dport %[2]d tcp flags & (fin | syn | rst | ack) == syn update @sources4 { ip saddr limit rate over 10/second burst 20 packets } counter drop
+add rule inet %[1]s input tcp dport %[2]d tcp flags & (fin | syn | rst | ack) == syn update @sources6 { ip6 saddr limit rate over 10/second burst 20 packets } counter drop
+`, table, port))
+	case "status":
+		cmd = exec.Command("nft", "list", "table", "inet", table)
+	case "remove":
+		cmd = exec.Command("nft", "delete", "table", "inet", table)
+	default:
+		return fmt.Errorf("unknown firewall action %q (use add, status, or remove)", action)
+	}
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("nftables %s %s: %w: %s", action, table, err, strings.TrimSpace(string(out)))
+	}
+	if len(out) > 0 {
+		fmt.Print(string(out))
+	} else {
+		fmt.Printf("[OK] nftables %s: %s\n", action, table)
+	}
+	return nil
+}
+
 // ParsePortHoppingSpecs parses space/comma-separated port or port-range specs
 // (e.g. "20000:30000 35000" or "20000-30000,35000") into iptables dport strings ("start:end" or "port").
 func ParsePortHoppingSpecs(raw string) ([]string, error) {

@@ -2,14 +2,20 @@ package ui
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/subtle"
 	"embed"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"mime"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"tunx/internal/config"
@@ -53,24 +59,97 @@ type scanCandidate struct {
 	Issuer     string `json:"issuer"`
 }
 
+const sessionCookieName = "tunx_ui_token"
+
+func generateToken() (string, error) {
+	var buf [32]byte
+	if _, err := rand.Read(buf[:]); err != nil {
+		return "", fmt.Errorf("generate ui auth token: %w", err)
+	}
+	return hex.EncodeToString(buf[:]), nil
+}
+
 // Serve starts the embedded Web UI HTTP server on listenAddr (e.g. "127.0.0.1:18081").
 func Serve(listenAddr, baseDir string, hooks Hooks) error {
-	mux := NewHandler(baseDir, hooks)
-	fmt.Printf("tunx Web UI listening on http://%s\n", listenAddr)
+	token, err := generateToken()
+	if err != nil {
+		return err
+	}
+	var allowedHosts []string
+	if h, _, err := net.SplitHostPort(listenAddr); err == nil {
+		h = strings.TrimSpace(h)
+		if h != "" && h != "0.0.0.0" && h != "::" && h != "*" {
+			allowedHosts = append(allowedHosts, h)
+		}
+	}
+	handler := NewHandlerWithToken(baseDir, hooks, token, allowedHosts...)
+	fmt.Printf("tunx Web UI listening on http://%s/?token=%s\n", listenAddr, token)
 	if strings.HasPrefix(listenAddr, "127.0.0.1:") || strings.HasPrefix(listenAddr, "localhost:") {
 		port := strings.SplitN(listenAddr, ":", 2)[1]
 		fmt.Printf("SSH tunnel tip: ssh -L %s:%s root@<your-vps-ip>\n", port, listenAddr)
 	}
-	return http.ListenAndServe(listenAddr, mux)
+	srv := &http.Server{
+		Addr:              listenAddr,
+		Handler:           handler,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      60 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    1 << 20,
+	}
+	return srv.ListenAndServe()
 }
 
-// NewHandler constructs the HTTP handler for the Web UI and JSON APIs.
+// NewHandler constructs the HTTP handler for the Web UI and JSON APIs with a random auth token.
 func NewHandler(baseDir string, hooks Hooks) http.Handler {
+	token, err := generateToken()
+	if err != nil {
+		panic(err)
+	}
+	return NewHandlerWithToken(baseDir, hooks, token)
+}
+
+// NewHandlerWithToken constructs the HTTP handler secured with token and Host/CSRF defenses.
+func NewHandlerWithToken(baseDir string, hooks Hooks, token string, extraAllowedHosts ...string) http.Handler {
+	if token == "" {
+		var err error
+		token, err = generateToken()
+		if err != nil {
+			panic(err)
+		}
+	}
+	allowedHosts := map[string]bool{
+		"localhost": true,
+		"127.0.0.1": true,
+		"::1":       true,
+	}
+	for _, h := range extraAllowedHosts {
+		if norm, ok := normalizeHost(h); ok {
+			allowedHosts[norm] = true
+		}
+	}
+
+	var opMu sync.Mutex
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/" {
 			http.NotFound(w, r)
+			return
+		}
+		if qTok := r.URL.Query().Get("token"); qTok != "" {
+			if !tokensEqual(qTok, token) {
+				http.Error(w, "unauthorized", http.StatusUnauthorized)
+				return
+			}
+			http.SetCookie(w, &http.Cookie{
+				Name:     sessionCookieName,
+				Value:    token,
+				Path:     "/",
+				HttpOnly: true,
+				SameSite: http.SameSiteStrictMode,
+			})
+			http.Redirect(w, r, "/", http.StatusSeeOther)
 			return
 		}
 		data, err := webAssets.ReadFile("index.html")
@@ -79,6 +158,8 @@ func NewHandler(baseDir string, hooks Hooks) http.Handler {
 			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
 		_, _ = w.Write(data)
 	})
 
@@ -91,6 +172,10 @@ func NewHandler(baseDir string, hooks Hooks) http.Handler {
 	})
 
 	mux.HandleFunc("/api/qr", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
 		text := r.URL.Query().Get("text")
 		if text == "" {
 			http.Error(w, "missing text", http.StatusBadRequest)
@@ -102,6 +187,8 @@ func NewHandler(baseDir string, hooks Hooks) http.Handler {
 			return
 		}
 		w.Header().Set("Content-Type", "image/svg+xml; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
 		_, _ = w.Write([]byte(svg))
 	})
 
@@ -143,6 +230,9 @@ func NewHandler(baseDir string, hooks Hooks) http.Handler {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
+
+		opMu.Lock()
+		defer opMu.Unlock()
 
 		cfg, err := config.LoadFromEnv()
 		if err != nil {
@@ -200,6 +290,10 @@ func NewHandler(baseDir string, hooks Hooks) http.Handler {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
+
+		opMu.Lock()
+		defer opMu.Unlock()
+
 		switch body.Action {
 		case "restart":
 			if hooks.Restart != nil {
@@ -222,7 +316,112 @@ func NewHandler(baseDir string, hooks Hooks) http.Handler {
 		writeJSON(w, http.StatusOK, buildState(baseDir))
 	})
 
-	return mux
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		host, ok := normalizeHost(r.Host)
+		if !ok || !allowedHosts[host] {
+			http.Error(w, "forbidden host", http.StatusForbidden)
+			return
+		}
+
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			if !isAuthorized(r, token) {
+				writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+				return
+			}
+			if r.Method == http.MethodPost {
+				if !isSameOrigin(r) {
+					writeJSON(w, http.StatusForbidden, map[string]string{"error": "cross-origin request blocked"})
+					return
+				}
+				if !isJSONContentType(r.Header.Get("Content-Type")) {
+					writeJSON(w, http.StatusUnsupportedMediaType, map[string]string{"error": "Content-Type must be application/json"})
+					return
+				}
+			}
+		}
+
+		mux.ServeHTTP(w, r)
+	})
+}
+
+func tokensEqual(a, b string) bool {
+	if len(b) == 0 || len(a) != len(b) {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
+}
+
+func isAuthorized(r *http.Request, token string) bool {
+	if auth := r.Header.Get("Authorization"); auth != "" {
+		parts := strings.SplitN(strings.TrimSpace(auth), " ", 2)
+		if len(parts) == 2 && strings.EqualFold(parts[0], "Bearer") {
+			if tokensEqual(strings.TrimSpace(parts[1]), token) {
+				return true
+			}
+		}
+	}
+	if c, err := r.Cookie(sessionCookieName); err == nil {
+		if tokensEqual(c.Value, token) {
+			return true
+		}
+	}
+	return false
+}
+
+func normalizeHost(hostHeader string) (string, bool) {
+	hostHeader = strings.TrimSpace(hostHeader)
+	if hostHeader == "" {
+		return "", false
+	}
+	if h, _, err := net.SplitHostPort(hostHeader); err == nil {
+		if h == "" {
+			return "", false
+		}
+		return strings.ToLower(h), true
+	}
+	if strings.HasPrefix(hostHeader, "[") && strings.HasSuffix(hostHeader, "]") {
+		inner := hostHeader[1 : len(hostHeader)-1]
+		if net.ParseIP(inner) == nil {
+			return "", false
+		}
+		return strings.ToLower(inner), true
+	}
+	if strings.Contains(hostHeader, ":") {
+		if net.ParseIP(hostHeader) == nil {
+			return "", false
+		}
+		return strings.ToLower(hostHeader), true
+	}
+	return strings.ToLower(hostHeader), true
+}
+
+func isSameOrigin(r *http.Request) bool {
+	if sfs := strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")); sfs != "" {
+		if !strings.EqualFold(sfs, "same-origin") {
+			return false
+		}
+	}
+	if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" {
+		u, err := url.Parse(origin)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+			return false
+		}
+		if !strings.EqualFold(u.Host, r.Host) {
+			return false
+		}
+	}
+	return true
+}
+
+func isJSONContentType(ct string) bool {
+	if strings.TrimSpace(ct) == "" {
+		return false
+	}
+	mediaType, _, err := mime.ParseMediaType(ct)
+	if err != nil {
+		return false
+	}
+	return strings.EqualFold(mediaType, "application/json")
 }
 
 func buildState(baseDir string) stateResponse {
@@ -285,6 +484,8 @@ func parseSummary(jhPath string) ([]linkItem, []subItem) {
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
 }

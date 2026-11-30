@@ -14,6 +14,8 @@ import (
 	"tunx/internal/config"
 )
 
+const hy2_inbound_tag = "hy2-sb"
+
 type Keys struct {
 	PrivateKey string
 	PublicKey  string
@@ -92,7 +94,7 @@ func BuildConfig(cfg *config.Config, keys *Keys, certFile, keyFile string) map[s
 	if port := cfg.Ports[config.ProtoHYPT]; port > 0 {
 		hy2 := map[string]any{
 			"type":                    "hysteria2",
-			"tag":                     "hy2-sb",
+			"tag":                     hy2_inbound_tag,
 			"listen":                  "::",
 			"listen_port":             port,
 			"users":                   []map[string]any{{"password": credOrFallback(cfg.Passwords, config.ProtoHYPT, cfg.UUID)}},
@@ -310,8 +312,20 @@ func BuildConfig(cfg *config.Config, keys *Keys, certFile, keyFile string) map[s
 	}
 
 	rules := []any{
-		map[string]any{"action": "sniff"},
+		map[string]any{"action": "sniff", "inbound": []string{hy2_inbound_tag}, "invert": true},
 		map[string]any{"action": "resolve", "strategy": cfg.WarpPolicy.SingboxStrat},
+		map[string]any{
+			"ip_cidr": []string{"127.0.0.0/8", "::1/128", "169.254.0.0/16", "fe80::/10"},
+			"action":  "reject",
+		},
+	}
+	if cfg.Hy2_block_private && cfg.Ports[config.ProtoHYPT] > 0 {
+		rules = append(rules, map[string]any{
+			"inbound": []string{hy2_inbound_tag},
+			"ip_cidr": []string{"127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16",
+				"169.254.0.0/16", "100.64.0.0/10", "::1/128", "fc00::/7", "fe80::/10"},
+			"action": "reject",
+		})
 	}
 
 	doc := map[string]any{
@@ -344,11 +358,11 @@ func BuildConfig(cfg *config.Config, keys *Keys, certFile, keyFile string) map[s
 				"private_key": cfg.WarpPriv,
 				"peers": []map[string]any{
 					{
-						"address":      "engage.cloudflareclient.com",
-						"port":         2408,
-						"public_key":   "bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=",
-						"allowed_ips":  []string{"0.0.0.0/0", "::/0"},
-						"reserved":     cfg.WarpRes,
+						"address":     "engage.cloudflareclient.com",
+						"port":        2408,
+						"public_key":  "bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=",
+						"allowed_ips": []string{"0.0.0.0/0", "::/0"},
+						"reserved":    cfg.WarpRes,
 					},
 				},
 			},

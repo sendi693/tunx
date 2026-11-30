@@ -1,0 +1,121 @@
+package core
+
+import (
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/pem"
+	"os"
+	"path/filepath"
+	"reflect"
+	"sort"
+	"testing"
+)
+
+func TestCertPinSHA256(t *testing.T) {
+	dir := t.TempDir()
+	certPath, _, err := EnsureSelfSignedCert(dir, "example.com")
+	if err != nil {
+		t.Fatalf("EnsureSelfSignedCert: %v", err)
+	}
+
+	raw, err := os.ReadFile(certPath)
+	if err != nil {
+		t.Fatalf("read cert: %v", err)
+	}
+	block, _ := pem.Decode(raw)
+	if block == nil {
+		t.Fatal("expected valid PEM block")
+	}
+	cert, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		t.Fatalf("parse cert: %v", err)
+	}
+
+	wantCertSum := sha256.Sum256(block.Bytes)
+	wantHex := hex.EncodeToString(wantCertSum[:])
+	wantCertB64 := base64.StdEncoding.EncodeToString(wantCertSum[:])
+
+	wantSPKISum := sha256.Sum256(cert.RawSubjectPublicKeyInfo)
+	wantSPKIB64 := base64.StdEncoding.EncodeToString(wantSPKISum[:])
+
+	gotHex, gotB64, err := CertPinSHA256(certPath)
+	if err != nil {
+		t.Fatalf("CertPinSHA256: %v", err)
+	}
+	if gotHex != wantHex {
+		t.Errorf("hexPin = %q, want %q", gotHex, wantHex)
+	}
+	if gotB64 != wantSPKIB64 {
+		t.Errorf("b64Pin = %q, want SPKI sha256 %q", gotB64, wantSPKIB64)
+	}
+	if gotB64 == wantCertB64 {
+		t.Errorf("b64Pin unexpectedly equals full cert DER sha256 instead of SPKI sha256")
+	}
+}
+
+func TestCertPinSHA256InvalidInputs(t *testing.T) {
+	dir := t.TempDir()
+
+	badPEM := filepath.Join(dir, "bad.pem")
+	if err := os.WriteFile(badPEM, []byte("not a pem"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := CertPinSHA256(badPEM); err == nil {
+		t.Error("expected error for invalid PEM")
+	}
+
+	badDER := filepath.Join(dir, "bad_der.pem")
+	pemBytes := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: []byte("not-der")})
+	if err := os.WriteFile(badDER, pemBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := CertPinSHA256(badDER); err == nil {
+		t.Error("expected error for invalid x509 DER")
+	}
+}
+
+func TestStopAllProcessMatchingExcludesSelfAndTunx(t *testing.T) {
+	procRoot := t.TempDir()
+	baseDir := "/home/user/.tunx"
+
+	writeProc := func(pid, cmdline string) {
+		t.Helper()
+		pdir := filepath.Join(procRoot, pid)
+		if err := os.MkdirAll(pdir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(pdir, "cmdline"), []byte(cmdline), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	writeProc("101", baseDir+"/xray\x00run\x00-c\x00"+baseDir+"/xr.json\x00")
+	writeProc("102", baseDir+"/sing-box\x00run\x00-c\x00"+baseDir+"/sb.json\x00")
+	writeProc("103", baseDir+"/cloudflared\x00tunnel\x00run\x00")
+	writeProc("104", baseDir+"/tunx\x00serve-sub\x00")
+	writeProc("105", baseDir+"/tunx\x00ui\x00--listen\x00127.0.0.1:18081\x00")
+	writeProc("106", baseDir+"/tunx\x00down\x00")
+	writeProc("107", baseDir+"/xray\x00run\x00-c\x00"+baseDir+"/xr.json\x00") // selfPID
+
+	var matched []int
+	for _, pat := range stopProcessPatterns(baseDir) {
+		pids, err := findMatchingPIDs(procRoot, pat, 107)
+		if err != nil {
+			t.Fatalf("findMatchingPIDs(%q): %v", pat, err)
+		}
+		matched = append(matched, pids...)
+	}
+	sort.Ints(matched)
+
+	want := []int{101, 102, 103, 104}
+	if !reflect.DeepEqual(matched, want) {
+		t.Fatalf("matched PIDs = %v, want %v", matched, want)
+	}
+
+	wantServices := []string{"xr", "sb", "argo", "tunx-sub"}
+	if !reflect.DeepEqual(managedServices, wantServices) {
+		t.Fatalf("managedServices = %v, want %v", managedServices, wantServices)
+	}
+}

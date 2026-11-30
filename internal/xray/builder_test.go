@@ -38,7 +38,7 @@ func TestBuildConfigSpecCompliance(t *testing.T) {
 		t.Fatalf("expected 3 inbounds, got %d", len(inbounds))
 	}
 
-	// Ensure ws & xhttp do NOT have flow: xtls-rprx-vision
+	// Ensure ws & xhttp do NOT have flow: xtls-rprx-vision, and REALITY sets minClientVer for Mihomo compatibility.
 	for _, ib := range inbounds {
 		m := ib.(map[string]any)
 		tag := m["tag"].(string)
@@ -48,5 +48,19 @@ func TestBuildConfigSpecCompliance(t *testing.T) {
 				t.Fatalf("inbound %s must not set flow", tag)
 			}
 		}
+		ss := m["streamSettings"].(map[string]any)
+		if ss["security"] == "reality" {
+			rs := ss["realitySettings"].(map[string]any)
+			if rs["minClientVer"] != "1.8.2" {
+				t.Fatalf("inbound %s expected minClientVer=1.8.2, got %v", tag, rs["minClientVer"])
+			}
+		}
+	}
+
+	routing := doc["routing"].(map[string]any)
+	rules := routing["rules"].([]any)
+	firstRule := rules[0].(map[string]any)
+	if firstRule["outboundTag"] != "block" {
+		t.Fatalf("expected first routing rule to block loopback/metadata, got %v", firstRule)
 	}
 }

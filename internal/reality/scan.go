@@ -162,16 +162,28 @@ func probeNeighbor(ctx context.Context, ip string, port int, timeout time.Durati
 	}
 
 	cert := state.PeerCertificates[0]
-	domain, ok := validateCertAndPickDomain(cert, time.Now())
+	domains, ok := validateCertAndPickDomains(cert, time.Now())
 	if !ok {
-		return Candidate{}, false
-	}
-	if !domainResolvesToIP(ctx, domain, ip, timeout) {
 		return Candidate{}, false
 	}
 
-	status, ok := checkDirectHTTPS(ctx, ip, port, domain, timeout)
-	if !ok {
+	var (
+		domain string
+		status int
+	)
+	for _, d := range domains {
+		if !domainResolvesToIP(ctx, d, ip, timeout) {
+			continue
+		}
+		st, ok := checkDirectHTTPS(ctx, ip, port, d, timeout)
+		if !ok {
+			continue
+		}
+		domain = d
+		status = st
+		break
+	}
+	if domain == "" {
 		return Candidate{}, false
 	}
 
@@ -189,18 +201,18 @@ func probeNeighbor(ctx context.Context, ip string, port int, timeout time.Durati
 	}, true
 }
 
-func validateCertAndPickDomain(cert *x509.Certificate, now time.Time) (string, bool) {
+func validateCertAndPickDomains(cert *x509.Certificate, now time.Time) ([]string, bool) {
 	if now.Before(cert.NotBefore) || now.After(cert.NotAfter) {
-		return "", false
+		return nil, false
 	}
 	if cert.Issuer.String() == cert.Subject.String() {
-		return "", false
+		return nil, false
 	}
 
-	meta := strings.ToLower(cert.Subject.String() + " " + cert.Issuer.String() + " " + strings.Join(cert.DNSNames, " "))
+	meta := strings.ToLower(cert.Subject.String() + " " + strings.Join(cert.DNSNames, " "))
 	for _, kw := range excludedKeywords {
 		if strings.Contains(meta, kw) {
-			return "", false
+			return nil, false
 		}
 	}
 
@@ -208,14 +220,23 @@ func validateCertAndPickDomain(cert *x509.Certificate, now time.Time) (string, b
 	if cert.Subject.CommonName != "" {
 		candidates = append(candidates, cert.Subject.CommonName)
 	}
+	seen := make(map[string]struct{}, len(candidates))
+	var domains []string
 	for _, d := range candidates {
 		d = strings.TrimSpace(strings.ToLower(d))
 		if d == "" || strings.HasPrefix(d, "*") || !strings.Contains(d, ".") || net.ParseIP(d) != nil {
 			continue
 		}
-		return d, true
+		if _, dup := seen[d]; dup {
+			continue
+		}
+		seen[d] = struct{}{}
+		domains = append(domains, d)
 	}
-	return "", false
+	if len(domains) == 0 {
+		return nil, false
+	}
+	return domains, true
 }
 
 func domainResolvesToIP(ctx context.Context, domain, expectedIP string, timeout time.Duration) bool {
@@ -265,13 +286,20 @@ func checkDirectHTTPS(ctx context.Context, ip string, port int, domain string, t
 	}
 	_ = resp.Body.Close()
 
-	if isCDNResponse(resp.Header) {
-		return 0, false
-	}
-	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusMovedPermanently && resp.StatusCode != http.StatusFound {
+	if !isValidDirectHTTPSResponse(resp) {
 		return 0, false
 	}
 	return resp.StatusCode, true
+}
+
+func isValidDirectHTTPSResponse(resp *http.Response) bool {
+	if resp == nil || resp.ProtoMajor != 2 || resp.TLS == nil || resp.TLS.Version != tls.VersionTLS13 {
+		return false
+	}
+	if isCDNResponse(resp.Header) {
+		return false
+	}
+	return resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusMovedPermanently || resp.StatusCode == http.StatusFound
 }
 
 func isCDNResponse(h http.Header) bool {

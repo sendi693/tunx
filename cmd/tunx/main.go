@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
@@ -55,6 +56,22 @@ func main() {
 		runRestart()
 	case "upgrade":
 		runUpgrade(args)
+	case "firewall":
+		fatalIf(run_firewall(args))
+	case "rollback":
+		if len(args) != 1 {
+			fatalIf(fmt.Errorf("usage: tunx rollback <xray|sing-box>"))
+		}
+		home, err := os.UserHomeDir()
+		fatalIf(err)
+		fatalIf(core.RestorePreviousCore(filepath.Join(home, ".tunx"), args[0]))
+		fmt.Printf("[OK] Restored %s on disk. Restart to activate it.\n", args[0])
+	case "self-update":
+		runSelfUpdate()
+	case "self-rollback":
+		runSelfRollback()
+	case "backup":
+		runBackup(args)
 	case "upx":
 		mustUpgrade("xray")
 	case "ups":
@@ -87,6 +104,11 @@ Usage:
   tunx restart                  Restart all deployed services
   tunx down                     Stop all running services (keep configs)
   tunx upgrade [core]           Upgrade xray, sing-box, cloudflared (or all if omitted)
+  tunx firewall <action> <port> Manage a per-IP TCP connection rate limit (add, status, remove)
+  tunx rollback <core>          Restore previous xray or sing-box binary
+  tunx self-update              Download and atomically update the tunx binary
+  tunx self-rollback            Restore previous tunx binary
+  tunx backup [out-dir]         Archive ~/.tunx deployment to a .tar.gz snapshot
   tunx uninstall [--yes]        Stop services and remove ~/.tunx
   tunx scan-sni                 Scan local /24 subnet for Reality SNI candidates
   tunx ui [--listen addr]       Start embedded Web Console (default 127.0.0.1:18081)
@@ -166,7 +188,7 @@ func runInit() {
 
 	goAns := prompt(reader, "Deploy and start services now? [Y/n]: ")
 	if goAns == "" || strings.EqualFold(goAns, "y") || strings.EqualFold(goAns, "yes") {
-		deployConfig(cfg)
+		fatalIf(deployConfig(cfg))
 	}
 }
 
@@ -211,6 +233,7 @@ func runUp(args []string) {
 	ipExp := fs.String("ip", "", "Export IP stack (4 or 6)")
 	vlessEnc := fs.Bool("vless-enc", false, "Enable Xray VLESS Encryption (disabled by default for client compatibility)")
 	noVlessEnc := fs.Bool("no-vless-enc", false, "Disable Xray VLESS Encryption")
+	hy2_block_private := fs.Bool("hy2-block-private", cfg.Hy2_block_private, "Reject private Hysteria2 destinations")
 	showQR := fs.Bool("qr", false, "Print terminal QR codes for generated node links")
 
 	if len(args) > 0 {
@@ -296,6 +319,7 @@ func runUp(args []string) {
 	if *noVlessEnc {
 		cfg.VLESSEnc = false
 	}
+	cfg.Hy2_block_private = *hy2_block_private
 
 	if !cfg.HasXray() && !cfg.HasSingbox() {
 		fmt.Fprintln(os.Stderr, "Error: no protocols enabled. Run 'tunx init' or pass flags like 'tunx up --vless-reality 443 --hy2 8443 --sub 18080'.")
@@ -304,52 +328,81 @@ func runUp(args []string) {
 
 	fatalIf(config.EnsureCredentials(cfg))
 	fatalIf(config.SaveToFile(cfg))
-	deployConfig(cfg)
+	fatalIf(deployConfig(cfg))
 	if *showQR {
 		printSummaryQR(filepath.Join(cfg.BaseDir, "jh.txt"))
 	}
 }
 
-func deployConfig(cfg *config.Config) {
+func deployConfig(cfg *config.Config) error {
 	if (cfg.WarpPolicy.SingboxEnabled || cfg.WarpPolicy.XrayEnabled) && cfg.WarpPriv == "" {
 		fmt.Println("Registering free Cloudflare WARP WireGuard account...")
 		wCtx, wCancel := context.WithTimeout(context.Background(), 20*time.Second)
 		creds, err := warp.Register(wCtx)
 		wCancel()
-		fatalIf(err)
+		if err != nil {
+			return err
+		}
 		cfg.WarpPriv = creds.PrivateKey
 		cfg.WarpV6 = creds.IPv6
 		cfg.WarpRes = creds.Reserved
-		fatalIf(config.SaveWarpCredentials(cfg.BaseDir, cfg.WarpPriv, cfg.WarpV6, cfg.WarpRes))
+		if err := config.SaveWarpCredentials(cfg.BaseDir, cfg.WarpPriv, cfg.WarpV6, cfg.WarpRes); err != nil {
+			return err
+		}
 		fmt.Println("[OK] WARP account registered and saved under", cfg.BaseDir)
 	}
 
 	certPath, keyPath, err := core.EnsureSelfSignedCert(cfg.BaseDir, cfg.RealitySNI)
-	fatalIf(err)
+	if err != nil {
+		return err
+	}
 
 	var xrKeys *xray.Keys
 	if cfg.HasXray() {
 		xrBin, err := core.EnsureXray(cfg.BaseDir, false)
-		fatalIf(err)
+		if err != nil {
+			return err
+		}
 		xrKeys, err = xray.EnsureKeys(cfg, xrBin)
-		fatalIf(err)
-		xrCfg, err := xray.WriteConfig(cfg, xrKeys, certPath, keyPath)
-		fatalIf(err)
-		fatalIf(core.ValidateConfig(xrBin, xrCfg, "xray"))
-		fatalIf(core.StartService("xr", xrBin, "run -c "+xrCfg))
+		if err != nil {
+			return err
+		}
+		xrDoc := xray.BuildConfig(cfg, xrKeys, certPath, keyPath)
+		xrCfg, err := writeValidatedConfig(cfg.BaseDir, "xr.json", xrDoc, func(tmpPath string) error {
+			return core.ValidateConfig(xrBin, tmpPath, "xray")
+		})
+		if err != nil {
+			return err
+		}
+		if err := core.StartService("xr", xrBin, "run -c "+xrCfg); err != nil {
+			return err
+		}
 		fmt.Println("[OK] Xray-core started:", xrCfg)
+	} else {
+		core.StopService("xr", filepath.Join(cfg.BaseDir, "xray"))
+		_ = os.Remove(filepath.Join(cfg.BaseDir, "xr.json"))
 	}
 
 	var sbKeys *singbox.Keys
 	if cfg.HasSingbox() {
 		sbBin, err := core.EnsureSingbox(cfg.BaseDir, false)
-		fatalIf(err)
+		if err != nil {
+			return err
+		}
 		sbKeys, err = singbox.EnsureKeys(cfg, sbBin)
-		fatalIf(err)
-		sbCfg, err := singbox.WriteConfig(cfg, sbKeys, certPath, keyPath)
-		fatalIf(err)
-		fatalIf(core.ValidateConfig(sbBin, sbCfg, "sing-box"))
-		fatalIf(core.StartService("sb", sbBin, "run -c "+sbCfg))
+		if err != nil {
+			return err
+		}
+		sbDoc := singbox.BuildConfig(cfg, sbKeys, certPath, keyPath)
+		sbCfg, err := writeValidatedConfig(cfg.BaseDir, "sb.json", sbDoc, func(tmpPath string) error {
+			return core.ValidateConfig(sbBin, tmpPath, "sing-box")
+		})
+		if err != nil {
+			return err
+		}
+		if err := core.StartService("sb", sbBin, "run -c "+sbCfg); err != nil {
+			return err
+		}
 		fmt.Println("[OK] Sing-box started:", sbCfg)
 		if p := cfg.Ports[config.ProtoHYPT]; p > 0 && cfg.HYJumpPort != "" {
 			if err := core.ApplyHY2PortHopping(p, cfg.HYJumpPort); err != nil {
@@ -357,29 +410,96 @@ func deployConfig(cfg *config.Config) {
 			} else {
 				fmt.Printf("[OK] Hysteria2 port hopping rules applied (%s -> %d/udp)\n", cfg.HYJumpPort, p)
 			}
+		} else {
+			core.ClearHY2PortHopping()
 		}
+	} else {
+		core.StopService("sb", filepath.Join(cfg.BaseDir, "sing-box"))
+		_ = os.Remove(filepath.Join(cfg.BaseDir, "sb.json"))
+		core.ClearHY2PortHopping()
 	}
 
 	if cfg.ArgoProto != "" {
 		cfBin, err := core.EnsureCloudflared(cfg.BaseDir, false)
-		fatalIf(err)
+		if err != nil {
+			return err
+		}
 		fmt.Println("[OK] Cloudflared ready:", cfBin)
 	}
 
 	serverIP := sub.DetectPublicIP(cfg.IPExport)
 	summary, err := sub.Generate(cfg, xrKeys, sbKeys, serverIP)
-	fatalIf(err)
+	if err != nil {
+		return err
+	}
 
 	if cfg.SubEnabled {
 		_ = os.MkdirAll(cfg.SubDir, 0o755)
 		exe, _ := os.Executable()
 		if exe != "" {
-			_ = core.StartService("tunx-sub", exe, "serve-sub")
+			if err := core.StartService("tunx-sub", exe, "serve-sub"); err != nil {
+				return err
+			}
 			fmt.Printf("[OK] Subscription server started on :%d (%s)\n", cfg.SubPort, cfg.SubDir)
 		}
+	} else {
+		core.StopService("tunx-sub", "serve-sub")
 	}
 	fmt.Println()
 	fmt.Print(summary)
+	return nil
+}
+
+func writeValidatedConfig(baseDir, fileName string, doc any, validate func(tmpPath string) error) (string, error) {
+	data, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return "", err
+	}
+	data = append(data, '\n')
+
+	if err := os.MkdirAll(baseDir, 0o755); err != nil {
+		return "", err
+	}
+	tmp, err := os.CreateTemp(baseDir, fileName+".tmp.*")
+	if err != nil {
+		return "", err
+	}
+	tmpPath := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		return "", err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return "", err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return "", err
+	}
+	if err := tmp.Close(); err != nil {
+		return "", err
+	}
+
+	if validate != nil {
+		if err := validate(tmpPath); err != nil {
+			return "", err
+		}
+	}
+
+	dstPath := filepath.Join(baseDir, fileName)
+	if err := os.Rename(tmpPath, dstPath); err != nil {
+		return "", err
+	}
+	cleanup = false
+	return dstPath, nil
 }
 
 func runStatus(args []string) {
@@ -457,24 +577,35 @@ func runRestart() {
 	home, err := os.UserHomeDir()
 	fatalIf(err)
 	baseDir := filepath.Join(home, ".tunx")
+	fatalIf(restartServices(baseDir))
+	fmt.Println("[OK] Services restarted.")
+}
+
+func restartServices(baseDir string) error {
 	core.StopAll(baseDir)
 
 	xrBin := filepath.Join(baseDir, "xray")
 	xrCfg := filepath.Join(baseDir, "xr.json")
 	if _, err := os.Stat(xrCfg); err == nil {
-		fatalIf(core.StartService("xr", xrBin, "run -c "+xrCfg))
+		if err := core.StartService("xr", xrBin, "run -c "+xrCfg); err != nil {
+			return err
+		}
 	}
 	sbBin := filepath.Join(baseDir, "sing-box")
 	sbCfg := filepath.Join(baseDir, "sb.json")
 	if _, err := os.Stat(sbCfg); err == nil {
-		fatalIf(core.StartService("sb", sbBin, "run -c "+sbCfg))
+		if err := core.StartService("sb", sbBin, "run -c "+sbCfg); err != nil {
+			return err
+		}
 	}
 	if fc, err := config.LoadFileConfig(baseDir); err == nil && fc.Subscription.Enabled {
 		if exe, err := os.Executable(); err == nil && exe != "" {
-			_ = core.StartService("tunx-sub", exe, "serve-sub")
+			if err := core.StartService("tunx-sub", exe, "serve-sub"); err != nil {
+				return err
+			}
 		}
 	}
-	fmt.Println("[OK] Services restarted.")
+	return nil
 }
 
 func runUpgrade(args []string) {
@@ -485,6 +616,63 @@ func runUpgrade(args []string) {
 	for _, t := range targets {
 		mustUpgrade(t)
 	}
+}
+
+func resolveSelfBin(baseDir string) string {
+	if exe, err := os.Executable(); err == nil && exe != "" {
+		return exe
+	}
+	return filepath.Join(baseDir, "tunx")
+}
+
+func runSelfUpdate() {
+	home, err := os.UserHomeDir()
+	fatalIf(err)
+	baseDir := filepath.Join(home, ".tunx")
+	targetBin := resolveSelfBin(baseDir)
+	updated, err := core.SelfUpdate(baseDir, targetBin)
+	fatalIf(err)
+	if updated {
+		fmt.Println("[OK] Updated tunx binary:", targetBin)
+	} else {
+		fmt.Println("tunx is already up to date.")
+	}
+}
+
+func runSelfRollback() {
+	home, err := os.UserHomeDir()
+	fatalIf(err)
+	baseDir := filepath.Join(home, ".tunx")
+	targetBin := resolveSelfBin(baseDir)
+	fatalIf(core.SelfRollback(baseDir, targetBin))
+	fmt.Println("[OK] Restored previous tunx binary")
+}
+
+func runBackup(args []string) {
+	if len(args) > 1 {
+		fatalIf(fmt.Errorf("usage: tunx backup [out-dir]"))
+	}
+	home, err := os.UserHomeDir()
+	fatalIf(err)
+	baseDir := filepath.Join(home, ".tunx")
+	outDir := ""
+	if len(args) == 1 {
+		outDir = args[0]
+	}
+	archivePath, err := core.BackupDeployment(baseDir, outDir)
+	fatalIf(err)
+	fmt.Printf("Deployment backup: %s\n", archivePath)
+}
+
+func run_firewall(args []string) error {
+	if len(args) != 2 {
+		return fmt.Errorf("usage: tunx firewall <add|status|remove> <tcp-port>")
+	}
+	port, err := strconv.Atoi(args[1])
+	if err != nil || port < 1 || port > 65535 {
+		return fmt.Errorf("invalid TCP port %q", args[1])
+	}
+	return core.Manage_tcp_rate_limit(args[0], port)
 }
 
 func runUninstall(args []string, force bool) {
@@ -519,11 +707,11 @@ func mustUpgrade(kind string) {
 	case "xray":
 		p, err := core.EnsureXray(baseDir, true)
 		fatalIf(err)
-		fmt.Println("[OK] Upgraded xray:", p)
+		fmt.Println("[OK] Xray binary ready on disk. Restart to activate:", p)
 	case "sing-box":
 		p, err := core.EnsureSingbox(baseDir, true)
 		fatalIf(err)
-		fmt.Println("[OK] Upgraded sing-box:", p)
+		fmt.Println("[OK] Sing-box binary ready on disk. Restart to activate:", p)
 	case "cloudflared":
 		p, err := core.EnsureCloudflared(baseDir, true)
 		fatalIf(err)
@@ -559,12 +747,10 @@ func runUI(args []string) {
 
 	fatalIf(ui.Serve(*listen, cfg.BaseDir, ui.Hooks{
 		Deploy: func(c *config.Config) error {
-			deployConfig(c)
-			return nil
+			return deployConfig(c)
 		},
 		Restart: func(baseDir string) error {
-			runRestart()
-			return nil
+			return restartServices(baseDir)
 		},
 		Stop: func(baseDir string) error {
 			core.ClearHY2PortHopping()

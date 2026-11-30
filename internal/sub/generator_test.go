@@ -16,7 +16,7 @@ import (
 
 func TestGenerateAllFormats(t *testing.T) {
 	tmp := t.TempDir()
-	if _, _, err := core.EnsureSelfSignedCert(tmp); err != nil {
+	if _, _, err := core.EnsureSelfSignedCert(tmp, "custom.example.org"); err != nil {
 		t.Fatalf("cert: %v", err)
 	}
 	u, err := config.GenerateUUIDv4()
@@ -28,20 +28,42 @@ func TestGenerateAllFormats(t *testing.T) {
 		BaseDir:    tmp,
 		SubDir:     filepath.Join(tmp, "sub"),
 		UUID:       u,
+		NamePrefix: "my node",
 		RealitySNI: "apple.com",
 		SubEnabled: true,
 		SubID:      "secret-sub",
 		SubPort:    18080,
 		Ports: map[config.ProtoKey]int{
 			config.ProtoVLPT: 443,
+			config.ProtoVWST: 2053,
+			config.ProtoXUPT: 2083,
 			config.ProtoHYPT: 8443,
+			config.ProtoTUPT: 8444,
+			config.ProtoANPT: 8445,
+			config.ProtoVMST: 8446,
+			config.ProtoTRPT: 8447,
+			config.ProtoSSPT: 8448,
+			config.ProtoSOPT: 8449,
+			config.ProtoSTPT: 8450,
+			config.ProtoMXPT: 8451,
+		},
+		Usernames: map[config.ProtoKey]string{
+			config.ProtoSOPT: "user?/",
+			config.ProtoMXPT: "mix?/",
 		},
 		Passwords: map[config.ProtoKey]string{
-			config.ProtoHYPT: "hy2-pass",
+			config.ProtoHYPT: "hy2 pass/word",
+			config.ProtoTUPT: "tuic pass",
+			config.ProtoANPT: "any pass",
+			config.ProtoTRPT: "trojan pass",
+			config.ProtoSOPT: "???pass",
+			config.ProtoSTPT: "st pass",
+			config.ProtoMXPT: "???mix",
 		},
 	}
 	xrKeys := &xray.Keys{PublicKey: "pub", ShortID: "12345678", Encryption: "none"}
-	sbKeys := &singbox.Keys{}
+	// Key chosen so StdEncoding of "2022-blake3-aes-128-gcm:<key>" would contain '/'.
+	sbKeys := &singbox.Keys{SS2022Key: "???/+++/==="}
 
 	summary, err := Generate(cfg, xrKeys, sbKeys, "1.2.3.4")
 	if err != nil {
@@ -50,11 +72,14 @@ func TestGenerateAllFormats(t *testing.T) {
 	if !strings.Contains(summary, "vless://") || !strings.Contains(summary, "hysteria2://") {
 		t.Fatalf("missing expected links in summary:\n%s", summary)
 	}
-	if !strings.Contains(summary, "pinSHA256=") || !strings.Contains(summary, "pcs=") {
-		t.Fatalf("expected certificate pinSHA256/pcs instead of insecure=1:\n%s", summary)
+	if strings.Contains(summary, "www.bing.com") {
+		t.Fatalf("unexpected hardcoded www.bing.com when cert has custom.example.org:\n%s", summary)
 	}
-	if strings.Contains(summary, "insecure=1") {
-		t.Fatalf("unexpected insecure=1 when cert.crt exists:\n%s", summary)
+	if !strings.Contains(summary, "vcn=custom.example.org") || !strings.Contains(summary, "sni=custom.example.org") {
+		t.Fatalf("expected cert-derived SNI/vcn custom.example.org:\n%s", summary)
+	}
+	if !strings.Contains(summary, "pinSHA256=") || !strings.Contains(summary, "pcs=") {
+		t.Fatalf("expected certificate pinSHA256 on hy2 and pcs on xray vless:\n%s", summary)
 	}
 
 	subRaw, err := os.ReadFile(filepath.Join(cfg.SubDir, "secret-sub", "sub"))
@@ -65,8 +90,64 @@ func TestGenerateAllFormats(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decode base64 sub: %v", err)
 	}
-	if !strings.Contains(string(decoded), "vless://") {
-		t.Fatalf("decoded sub missing vless link")
+	allLines := strings.Split(strings.TrimSpace(string(decoded)), "\n")
+	for _, line := range allLines {
+		if strings.HasPrefix(line, "hysteria2://") {
+			if strings.Contains(line, "pcs=") {
+				t.Fatalf("hysteria2 link should not contain pcs=: %s", line)
+			}
+			if !strings.Contains(line, "pinSHA256=") {
+				t.Fatalf("hysteria2 link should contain pinSHA256=: %s", line)
+			}
+		}
+		if strings.HasPrefix(line, "tuic://") {
+			if strings.Contains(line, "pcs=") || !strings.Contains(line, "allow_insecure=1") {
+				t.Fatalf("tuic link should use allow_insecure=1 without pcs=: %s", line)
+			}
+		}
+		if strings.HasPrefix(line, "anytls://") {
+			if strings.Contains(line, "pcs=") || !strings.Contains(line, "insecure=1") {
+				t.Fatalf("anytls link should use insecure=1 without pcs=: %s", line)
+			}
+		}
+		if strings.HasPrefix(line, "trojan://") {
+			if strings.Contains(line, "pcs=") || !strings.Contains(line, "allowInsecure=1") {
+				t.Fatalf("trojan link should use allowInsecure=1 without pcs=: %s", line)
+			}
+		}
+		if strings.HasPrefix(line, "vmess://") {
+			rawJSON, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(line, "vmess://"))
+			if err != nil {
+				t.Fatalf("decode vmess: %v", err)
+			}
+			var vm map[string]any
+			if err := json.Unmarshal(rawJSON, &vm); err != nil {
+				t.Fatalf("unmarshal vmess: %v", err)
+			}
+			if vm["sni"] != "custom.example.org" {
+				t.Fatalf("vmess sni = %v, want custom.example.org", vm["sni"])
+			}
+			if vm["allowInsecure"] != float64(1) {
+				t.Fatalf("vmess allowInsecure = %v, want 1", vm["allowInsecure"])
+			}
+		}
+		if strings.HasPrefix(line, "ss://") || strings.HasPrefix(line, "socks://") {
+			atIdx := strings.Index(line, "@")
+			schemeEnd := strings.Index(line, "://") + 3
+			userinfo := line[schemeEnd:atIdx]
+			if strings.ContainsAny(userinfo, "/+=") {
+				t.Fatalf("ss/socks userinfo should use RawURLEncoding without /+=: %s", line)
+			}
+		}
+		if idx := strings.Index(line, "#"); idx != -1 {
+			frag := line[idx+1:]
+			if strings.Contains(frag, "+") {
+				t.Fatalf("fragment should use PathEscape (%%20), not QueryEscape (+): %s", line)
+			}
+			if !strings.Contains(frag, "my%20node-") {
+				t.Fatalf("expected %%20-escaped prefix in fragment: %s", line)
+			}
+		}
 	}
 
 	srRaw, err := os.ReadFile(filepath.Join(cfg.SubDir, "secret-sub", "sr"))
@@ -76,10 +157,23 @@ func TestGenerateAllFormats(t *testing.T) {
 	if len(srRaw) == 0 {
 		t.Fatal("empty sr subscription")
 	}
+	srDecoded, err := base64.StdEncoding.DecodeString(string(srRaw))
+	if err != nil {
+		t.Fatalf("decode sr: %v", err)
+	}
+	if strings.Contains(string(srDecoded), "pcs=") {
+		t.Fatalf("sr subscription must not contain Xray pcs=:\n%s", string(srDecoded))
+	}
+	if !strings.Contains(string(srDecoded), "allowInsecure=1") || !strings.Contains(string(srDecoded), "insecure=1") {
+		t.Fatalf("sr subscription missing standard insecure flags:\n%s", string(srDecoded))
+	}
 
 	clashYAML, err := os.ReadFile(filepath.Join(cfg.SubDir, "secret-sub", "clash.yaml"))
 	if err != nil {
 		t.Fatalf("read clash.yaml: %v", err)
+	}
+	if strings.Contains(string(clashYAML), "www.bing.com") {
+		t.Fatalf("clash.yaml should not hardcode www.bing.com:\n%s", string(clashYAML))
 	}
 	if !strings.Contains(string(clashYAML), "GEOIP,CN,DIRECT") {
 		t.Fatalf("clash.yaml missing basic CN routing rule")
@@ -96,7 +190,40 @@ func TestGenerateAllFormats(t *testing.T) {
 	if err := json.Unmarshal(sbJSON, &parsed); err != nil {
 		t.Fatalf("invalid singbox.json: %v", err)
 	}
+	if strings.Contains(string(sbJSON), "www.bing.com") {
+		t.Fatalf("singbox.json should not hardcode www.bing.com:\n%s", string(sbJSON))
+	}
 	if !strings.Contains(string(sbJSON), "geosite-cn") {
 		t.Fatalf("singbox.json missing geosite-cn rule_set")
+	}
+	// Verify vmess-ws-tls and trojan-tls use sbTLS (certificate_public_key_sha256, not insecure: true).
+	for _, rawOut := range parsed["outbounds"].([]any) {
+		ob := rawOut.(map[string]any)
+		obType, _ := ob["type"].(string)
+		if obType == "vmess" || obType == "trojan" {
+			tlsObj, ok := ob["tls"].(map[string]any)
+			if !ok {
+				t.Fatalf("%s outbound missing tls object", obType)
+			}
+			if tlsObj["server_name"] != "custom.example.org" {
+				t.Fatalf("%s tls.server_name = %v, want custom.example.org", obType, tlsObj["server_name"])
+			}
+			if _, hasPin := tlsObj["certificate_public_key_sha256"]; !hasPin {
+				t.Fatalf("%s tls missing certificate_public_key_sha256", obType)
+			}
+			if _, hasInsecure := tlsObj["insecure"]; hasInsecure {
+				t.Fatalf("%s tls should not set insecure when cert.crt exists", obType)
+			}
+		}
+	}
+}
+
+func TestCertSNIFallback(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "missing.crt")
+	if got := certSNI(missing, "fallback.example.net"); got != "fallback.example.net" {
+		t.Fatalf("got %q, want fallback.example.net", got)
+	}
+	if got := certSNI(missing, ""); got != "www.bing.com" {
+		t.Fatalf("got %q, want www.bing.com", got)
 	}
 }

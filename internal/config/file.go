@@ -49,16 +49,17 @@ type FileConfig struct {
 		Port    int    `json:"port,omitempty"`
 		Token   string `json:"token,omitempty"`
 	} `json:"subscription"`
-	RealitySNI   string `json:"reality_sni,omitempty"`
-	Warp         string `json:"warp,omitempty"`
-	HY2JumpPorts string `json:"hy2_jump_ports,omitempty"`
-	HY2Obfs      string `json:"hy2_obfs,omitempty"`
-	CDNDomain    string `json:"cdn_domain,omitempty"`
-	NamePrefix   string `json:"name_prefix,omitempty"`
-	IPExport     string `json:"ip_export,omitempty"`
-	ALNS         bool   `json:"alns,omitempty"`
-	VLESSEnc     bool   `json:"vless_enc,omitempty"`
-	Argo         struct {
+	RealitySNI        string `json:"reality_sni,omitempty"`
+	Warp              string `json:"warp,omitempty"`
+	HY2JumpPorts      string `json:"hy2_jump_ports,omitempty"`
+	HY2Obfs           string `json:"hy2_obfs,omitempty"`
+	CDNDomain         string `json:"cdn_domain,omitempty"`
+	NamePrefix        string `json:"name_prefix,omitempty"`
+	IPExport          string `json:"ip_export,omitempty"`
+	ALNS              bool   `json:"alns,omitempty"`
+	VLESSEnc          bool   `json:"vless_enc,omitempty"`
+	Hy2_block_private bool   `json:"hy2_block_private,omitempty"`
+	Argo              struct {
 		Protocol string `json:"protocol,omitempty"`
 		UDP      bool   `json:"udp,omitempty"`
 		Domain   string `json:"domain,omitempty"`
@@ -90,16 +91,17 @@ func LoadFileConfig(baseDir string) (*FileConfig, error) {
 // SaveToFile writes the current Config to ~/.tunx/tunx.json.
 func SaveToFile(c *Config) error {
 	fc := FileConfig{
-		Protocols:    make(map[string]int),
-		RealitySNI:   c.RealitySNI,
-		Warp:         c.WarpRaw,
-		HY2JumpPorts: c.HYJumpPort,
-		HY2Obfs:      c.HY2Obfs,
-		CDNDomain:    c.CDNDomain,
-		NamePrefix:   c.NamePrefix,
-		IPExport:     c.IPExport,
-		ALNS:         c.ALNS,
-		VLESSEnc:     c.VLESSEnc,
+		Protocols:         make(map[string]int),
+		RealitySNI:        c.RealitySNI,
+		Warp:              c.WarpRaw,
+		HY2JumpPorts:      c.HYJumpPort,
+		HY2Obfs:           c.HY2Obfs,
+		CDNDomain:         c.CDNDomain,
+		NamePrefix:        c.NamePrefix,
+		IPExport:          c.IPExport,
+		ALNS:              c.ALNS,
+		VLESSEnc:          c.VLESSEnc,
+		Hy2_block_private: c.Hy2_block_private,
 	}
 	for k, p := range c.Ports {
 		if p > 0 {
@@ -122,7 +124,41 @@ func SaveToFile(c *Config) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(ConfigFilePath(c.BaseDir), append(data, '\n'), 0o644)
+	data = append(data, '\n')
+	if err := os.MkdirAll(c.BaseDir, 0o755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(c.BaseDir, "tunx.json.tmp.*")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpPath, ConfigFilePath(c.BaseDir)); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
 }
 
 // ApplyFileConfig merges ~/.tunx/tunx.json into Config for fields not overridden by env.
@@ -179,6 +215,7 @@ func ApplyFileConfig(c *Config, fc *FileConfig) error {
 	if os.Getenv("vless_enc") == "" && fc.VLESSEnc {
 		c.VLESSEnc = true
 	}
+	c.Hy2_block_private = fc.Hy2_block_private
 	if err := EnsureCredentials(c); err != nil {
 		return err
 	}

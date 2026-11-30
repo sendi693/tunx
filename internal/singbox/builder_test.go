@@ -36,7 +36,29 @@ func TestBuildConfigSpecCompliance(t *testing.T) {
 	if hyUsers[0]["password"] != "hy2-secret-pass" {
 		t.Fatalf("expected independent hy2 password, got %v", hyUsers[0]["password"])
 	}
+	route := doc["route"].(map[string]any)
+	sniff_rule := route["rules"].([]any)[0].(map[string]any)
+	sniff_inbounds, ok := sniff_rule["inbound"].([]string)
+	if sniff_rule["action"] != "sniff" || sniff_rule["invert"] != true ||
+		!ok || len(sniff_inbounds) != 1 || sniff_inbounds[0] != inbounds[0].(map[string]any)["tag"] {
+		t.Fatalf("expected the sniff rule to exclude only the Hysteria2 inbound, got %v", sniff_rule)
+	}
 	if _, err := json.Marshal(doc); err != nil {
 		t.Fatalf("marshal failed: %v", err)
+	}
+	if len(route["rules"].([]any)) != 3 {
+		t.Fatal("expected sniff, resolve, and default loopback/metadata reject rules only when hy2_block_private is false")
+	}
+	loopbackRule := route["rules"].([]any)[2].(map[string]any)
+	if loopbackRule["action"] != "reject" {
+		t.Fatalf("expected default loopback/metadata reject rule, got %v", loopbackRule)
+	}
+	cfg.Hy2_block_private = true
+	doc = BuildConfig(cfg, keys, "/tmp/cert.crt", "/tmp/private.key")
+	rules := doc["route"].(map[string]any)["rules"].([]any)
+	reject_rule := rules[3].(map[string]any)
+	if rules[1].(map[string]any)["action"] != "resolve" ||
+		reject_rule["action"] != "reject" || reject_rule["inbound"].([]string)[0] != hy2_inbound_tag {
+		t.Fatalf("expected private destination rejection after resolution for Hysteria2, got %v", rules)
 	}
 }

@@ -138,11 +138,12 @@ func BuildConfig(cfg *config.Config, keys *Keys, certFile, keyFile string) map[s
 				"network":  "tcp",
 				"security": "reality",
 				"realitySettings": map[string]any{
-					"target":      cfg.RealitySNI + ":443",
-					"serverNames": []string{cfg.RealitySNI},
-					"privateKey":  keys.PrivateKey,
-					"shortIds":    []string{keys.ShortID},
-					"maxTimeDiff": 60000,
+					"target":       cfg.RealitySNI + ":443",
+					"serverNames":  []string{cfg.RealitySNI},
+					"privateKey":   keys.PrivateKey,
+					"shortIds":     []string{keys.ShortID},
+					"minClientVer": "1.8.2",
+					"maxTimeDiff":  60000,
 					"limitFallbackUpload": map[string]any{
 						"afterBytes":       0,
 						"bytesPerSec":      65536,
@@ -173,11 +174,12 @@ func BuildConfig(cfg *config.Config, keys *Keys, certFile, keyFile string) map[s
 				"network":  "xhttp",
 				"security": "reality",
 				"realitySettings": map[string]any{
-					"target":      cfg.RealitySNI + ":443",
-					"serverNames": []string{cfg.RealitySNI},
-					"privateKey":  keys.PrivateKey,
-					"shortIds":    []string{keys.ShortID},
-					"maxTimeDiff": 60000,
+					"target":       cfg.RealitySNI + ":443",
+					"serverNames":  []string{cfg.RealitySNI},
+					"privateKey":   keys.PrivateKey,
+					"shortIds":     []string{keys.ShortID},
+					"minClientVer": "1.8.2",
+					"maxTimeDiff":  60000,
 					"limitFallbackUpload": map[string]any{
 						"afterBytes":       0,
 						"bytesPerSec":      65536,
@@ -289,11 +291,12 @@ func BuildConfig(cfg *config.Config, keys *Keys, certFile, keyFile string) map[s
 				"network":  "grpc",
 				"security": "reality",
 				"realitySettings": map[string]any{
-					"target":      cfg.RealitySNI + ":443",
-					"serverNames": []string{cfg.RealitySNI},
-					"privateKey":  keys.PrivateKey,
-					"shortIds":    []string{keys.ShortID},
-					"maxTimeDiff": 60000,
+					"target":       cfg.RealitySNI + ":443",
+					"serverNames":  []string{cfg.RealitySNI},
+					"privateKey":   keys.PrivateKey,
+					"shortIds":     []string{keys.ShortID},
+					"minClientVer": "1.8.2",
+					"maxTimeDiff":  60000,
 					"limitFallbackUpload": map[string]any{
 						"afterBytes":       0,
 						"bytesPerSec":      65536,
@@ -350,11 +353,12 @@ func BuildConfig(cfg *config.Config, keys *Keys, certFile, keyFile string) map[s
 				"network":  "tcp",
 				"security": "reality",
 				"realitySettings": map[string]any{
-					"target":      cfg.RealitySNI + ":443",
-					"serverNames": []string{cfg.RealitySNI},
-					"privateKey":  keys.PrivateKey,
-					"shortIds":    []string{keys.ShortID},
-					"maxTimeDiff": 60000,
+					"target":       cfg.RealitySNI + ":443",
+					"serverNames":  []string{cfg.RealitySNI},
+					"privateKey":   keys.PrivateKey,
+					"shortIds":     []string{keys.ShortID},
+					"minClientVer": "1.8.2",
+					"maxTimeDiff":  60000,
 					"limitFallbackUpload": map[string]any{
 						"afterBytes":       0,
 						"bytesPerSec":      65536,
@@ -381,9 +385,19 @@ func BuildConfig(cfg *config.Config, keys *Keys, certFile, keyFile string) map[s
 				},
 			},
 		},
+		map[string]any{
+			"tag":      "block",
+			"protocol": "blackhole",
+		},
 	}
 
-	rules := []any{}
+	rules := []any{
+		map[string]any{
+			"type":        "field",
+			"ip":          []string{"127.0.0.0/8", "::1/128", "169.254.0.0/16", "fe80::/10"},
+			"outboundTag": "block",
+		},
+	}
 	if cfg.WarpPolicy.XrayEnabled && cfg.WarpPriv != "" {
 		outbounds = append(outbounds,
 			map[string]any{

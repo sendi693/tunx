@@ -121,6 +121,9 @@
         <input type="text" id="hy2_obfs" placeholder="Optional obfs password" />
       </div>
       <div class="field">
+        <label><input type="checkbox" id="hy2_block_private" style="width:auto" /> Block private Hysteria2 destinations</label>
+      </div>
+      <div class="field">
         <label>Node Name Prefix</label>
         <input type="text" id="name_prefix" placeholder="Optional prefix" />
       </div>
@@ -221,7 +224,11 @@ function setPill(id, name, on) {
 
 async function loadState() {
   const res = await fetch("/api/state");
-  const data = await res.json();
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    showMsg(data.error || ("Failed to load state (HTTP " + res.status + ")"), false);
+    return;
+  }
   setPill("svc-xray", "xray", data.services.xray);
   setPill("svc-singbox", "sing-box", data.services.singbox);
   setPill("svc-cloudflared", "cloudflared", data.services.cloudflared);
@@ -237,6 +244,7 @@ async function loadState() {
   document.getElementById("sub_port").value = (cfg.subscription && cfg.subscription.port) || 18080;
   document.getElementById("hy2_jump_ports").value = cfg.hy2_jump_ports || "";
   document.getElementById("hy2_obfs").value = cfg.hy2_obfs || "";
+  document.getElementById("hy2_block_private").checked = !!cfg.hy2_block_private;
   document.getElementById("name_prefix").value = cfg.name_prefix || "";
   document.getElementById("ip_export").value = cfg.ip_export || "";
   document.getElementById("vless_enc").checked = !!cfg.vless_enc;
@@ -244,37 +252,59 @@ async function loadState() {
   renderLinks(data.links || [], data.subs || []);
 }
 
-function renderLinks(links, subs) {
-  const lEl = document.getElementById("links-list");
-  lEl.innerHTML = links.length ? "" : `<div style="color:var(--sub)">No deployed nodes yet.</div>`;
-  for (const item of links) {
-    const div = document.createElement("div");
-    div.className = "item";
-    div.innerHTML = `
-      <div><div style="font-weight:600;margin-bottom:2px">${esc(item.name)}</div><code>${esc(item.uri)}</code></div>
-      <div class="btns">
-        <button onclick='copyText(${JSON.stringify(item.uri)})'>Copy</button>
-        <button onclick='openQR(${JSON.stringify(item.name)}, ${JSON.stringify(item.uri)})'>QR</button>
-      </div>`;
-    lEl.appendChild(div);
-  }
-  const sEl = document.getElementById("subs-list");
-  sEl.innerHTML = "";
-  for (const s of subs) {
-    const div = document.createElement("div");
-    div.className = "item";
-    div.innerHTML = `
-      <div><div style="font-weight:600;margin-bottom:2px">${esc(s.label)}</div><code>${esc(s.url)}</code></div>
-      <div class="btns">
-        <button onclick='copyText(${JSON.stringify(s.url)})'>Copy</button>
-        <button onclick='openQR(${JSON.stringify(s.label)}, ${JSON.stringify(s.url)})'>QR</button>
-      </div>`;
-    sEl.appendChild(div);
-  }
+function createCopyQRItem(title, value) {
+  const div = document.createElement("div");
+  div.className = "item";
+
+  const info = document.createElement("div");
+  const titleEl = document.createElement("div");
+  titleEl.style.fontWeight = "600";
+  titleEl.style.marginBottom = "2px";
+  titleEl.textContent = title;
+  const codeEl = document.createElement("code");
+  codeEl.textContent = value;
+  info.appendChild(titleEl);
+  info.appendChild(codeEl);
+
+  const btns = document.createElement("div");
+  btns.className = "btns";
+
+  const copyBtn = document.createElement("button");
+  copyBtn.type = "button";
+  copyBtn.textContent = "Copy";
+  copyBtn.addEventListener("click", () => copyText(value));
+
+  const qrBtn = document.createElement("button");
+  qrBtn.type = "button";
+  qrBtn.textContent = "QR";
+  qrBtn.addEventListener("click", () => openQR(title, value));
+
+  btns.appendChild(copyBtn);
+  btns.appendChild(qrBtn);
+
+  div.appendChild(info);
+  div.appendChild(btns);
+  return div;
 }
 
-function esc(s) {
-  return String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));
+function renderLinks(links, subs) {
+  const lEl = document.getElementById("links-list");
+  lEl.textContent = "";
+  if (!links.length) {
+    const empty = document.createElement("div");
+    empty.style.color = "var(--sub)";
+    empty.textContent = "No deployed nodes yet.";
+    lEl.appendChild(empty);
+  } else {
+    for (const item of links) {
+      lEl.appendChild(createCopyQRItem(item.name || "", item.uri || ""));
+    }
+  }
+  const sEl = document.getElementById("subs-list");
+  sEl.textContent = "";
+  for (const s of subs) {
+    sEl.appendChild(createCopyQRItem(s.label || "", s.url || ""));
+  }
 }
 
 async function copyText(t) {
@@ -285,6 +315,10 @@ async function copyText(t) {
 async function openQR(title, text) {
   document.getElementById("qr-title").textContent = title;
   const res = await fetch("/api/qr?text=" + encodeURIComponent(text));
+  if (!res.ok) {
+    showMsg("Failed to render QR (HTTP " + res.status + ")", false);
+    return;
+  }
   document.getElementById("qr-svg").innerHTML = await res.text();
   document.getElementById("qr-modal").classList.add("open");
 }
@@ -294,20 +328,74 @@ async function scanSNI() {
   const btn = document.getElementById("scan-btn");
   btn.disabled = true; btn.textContent = "Scanning...";
   try {
-    const res = await fetch("/api/scan-sni", { method: "POST" });
+    const res = await fetch("/api/scan-sni", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}"
+    });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || "Scan failed");
     const cands = data.candidates || [];
     const box = document.getElementById("scan-results");
+    box.textContent = "";
     if (!cands.length) {
-      box.innerHTML = `<div style="margin-top:10px;color:var(--warn)">No suitable TLS 1.3 + h2 non-CDN neighbor found in local /24.</div>`;
+      const empty = document.createElement("div");
+      empty.style.marginTop = "10px";
+      empty.style.color = "var(--warn)";
+      empty.textContent = "No suitable TLS 1.3 + h2 non-CDN neighbor found in local /24.";
+      box.appendChild(empty);
       return;
     }
-    let rows = cands.map(c => `<tr>
-      <td>${esc(c.ip)}</td><td><b>${esc(c.domain)}</b></td><td>${c.latency_ms} ms</td><td>${c.http_status}</td><td>${esc(c.issuer)}</td>
-      <td><button onclick="pickSNI('${esc(c.domain)}')">Use</button></td>
-    </tr>`).join("");
-    box.innerHTML = `<table><thead><tr><th>IP</th><th>Domain</th><th>Latency</th><th>HTTP</th><th>Issuer</th><th></th></tr></thead><tbody>${rows}</tbody></table>`;
+    const table = document.createElement("table");
+    const thead = document.createElement("thead");
+    const headRow = document.createElement("tr");
+    for (const col of ["IP", "Domain", "Latency", "HTTP", "Issuer", ""]) {
+      const th = document.createElement("th");
+      th.textContent = col;
+      headRow.appendChild(th);
+    }
+    thead.appendChild(headRow);
+    table.appendChild(thead);
+
+    const tbody = document.createElement("tbody");
+    for (const c of cands) {
+      const tr = document.createElement("tr");
+
+      const tdIP = document.createElement("td");
+      tdIP.textContent = c.ip || "";
+      tr.appendChild(tdIP);
+
+      const tdDomain = document.createElement("td");
+      const bold = document.createElement("b");
+      bold.textContent = c.domain || "";
+      tdDomain.appendChild(bold);
+      tr.appendChild(tdDomain);
+
+      const tdLat = document.createElement("td");
+      tdLat.textContent = c.latency_ms + " ms";
+      tr.appendChild(tdLat);
+
+      const tdHTTP = document.createElement("td");
+      tdHTTP.textContent = String(c.http_status);
+      tr.appendChild(tdHTTP);
+
+      const tdIssuer = document.createElement("td");
+      tdIssuer.textContent = c.issuer || "";
+      tr.appendChild(tdIssuer);
+
+      const tdBtn = document.createElement("td");
+      const useBtn = document.createElement("button");
+      useBtn.type = "button";
+      useBtn.textContent = "Use";
+      const domain = c.domain || "";
+      useBtn.addEventListener("click", () => pickSNI(domain));
+      tdBtn.appendChild(useBtn);
+      tr.appendChild(tdBtn);
+
+      tbody.appendChild(tr);
+    }
+    table.appendChild(tbody);
+    box.appendChild(table);
   } catch (e) {
     showMsg(e.message, false);
   } finally {
@@ -342,6 +430,7 @@ async function applyConfig() {
       },
       hy2_jump_ports: document.getElementById("hy2_jump_ports").value.trim(),
       hy2_obfs: document.getElementById("hy2_obfs").value.trim(),
+      hy2_block_private: document.getElementById("hy2_block_private").checked,
       name_prefix: document.getElementById("name_prefix").value.trim(),
       ip_export: document.getElementById("ip_export").value,
       vless_enc: document.getElementById("vless_enc").checked

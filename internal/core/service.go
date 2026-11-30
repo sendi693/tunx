@@ -15,6 +15,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
 	"time"
 )
 
@@ -68,8 +71,9 @@ func EnsureSelfSignedCert(baseDir string, commonName ...string) (certPath, keyPa
 	return certPath, keyPath, nil
 }
 
-// CertPinSHA256 computes the leaf certificate's SHA-256 fingerprint in both
-// lowercase hex (for Hysteria2 pinSHA256 / Mihomo fingerprint) and base64 (for Xray pcs).
+// CertPinSHA256 computes the leaf certificate's SHA-256 fingerprint as lowercase hex
+// (for Hysteria2 pinSHA256 / Mihomo fingerprint) and the leaf certificate's SPKI
+// SHA-256 as standard base64 (for sing-box certificate_public_key_sha256).
 func CertPinSHA256(certPath string) (hexPin, b64Pin string, err error) {
 	raw, err := os.ReadFile(certPath)
 	if err != nil {
@@ -79,8 +83,13 @@ func CertPinSHA256(certPath string) (hexPin, b64Pin string, err error) {
 	if block == nil {
 		return "", "", fmt.Errorf("invalid PEM in %s", certPath)
 	}
-	sum := sha256.Sum256(block.Bytes)
-	return hex.EncodeToString(sum[:]), base64.StdEncoding.EncodeToString(sum[:]), nil
+	cert, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		return "", "", fmt.Errorf("parse certificate %s: %w", certPath, err)
+	}
+	certSum := sha256.Sum256(block.Bytes)
+	spkiSum := sha256.Sum256(cert.RawSubjectPublicKeyInfo)
+	return hex.EncodeToString(certSum[:]), base64.StdEncoding.EncodeToString(spkiSum[:]), nil
 }
 
 // ValidateConfig checks xray / sing-box configs before launching services.
@@ -158,18 +167,109 @@ depend() {
 	return cmd.Start()
 }
 
-// StopAll stops running tunx services and background processes.
+var managedServices = []string{"xr", "sb", "argo", "tunx-sub"}
+
+// StopService stops a single managed service across systemd, OpenRC, and background processes.
+func StopService(svcName, procPattern string) {
+	if svcName != "" {
+		stopSystemdUnit(svcName)
+		_ = exec.Command("systemctl", "daemon-reload").Run()
+		stopOpenRCService(svcName)
+	}
+	if procPattern != "" {
+		killProcessesByPattern(procPattern, os.Getpid())
+	}
+}
+
+// StopAll stops running tunx services and background processes without self-killing tunx.
 func StopAll(baseDir string) {
-	for _, svc := range []string{"xr", "sb", "argo"} {
-		_ = exec.Command("systemctl", "stop", svc).Run()
-		_ = exec.Command("systemctl", "disable", svc).Run()
-		_ = os.Remove(fmt.Sprintf("/etc/systemd/system/%s.service", svc))
+	for _, svc := range managedServices {
+		stopSystemdUnit(svc)
 	}
-	for _, rc := range []string{"xray", "sing-box", "argo"} {
-		_ = exec.Command("rc-service", rc, "stop").Run()
-		_ = os.Remove(fmt.Sprintf("/etc/init.d/%s", rc))
+	_ = exec.Command("systemctl", "daemon-reload").Run()
+	for _, svc := range managedServices {
+		stopOpenRCService(svc)
 	}
-	_ = exec.Command("pkill", "-f", baseDir+"/").Run()
+	selfPID := os.Getpid()
+	for _, pattern := range stopProcessPatterns(baseDir) {
+		killProcessesByPattern(pattern, selfPID)
+	}
+}
+
+func stopSystemdUnit(svc string) {
+	_ = exec.Command("systemctl", "stop", svc).Run()
+	_ = exec.Command("systemctl", "disable", svc).Run()
+	_ = os.Remove(fmt.Sprintf("/etc/systemd/system/%s.service", svc))
+}
+
+func stopOpenRCService(svc string) {
+	_ = exec.Command("rc-service", svc, "stop").Run()
+	_ = exec.Command("rc-update", "del", svc, "default").Run()
+	_ = os.Remove(fmt.Sprintf("/etc/init.d/%s", svc))
+}
+
+func stopProcessPatterns(baseDir string) []string {
+	return []string{
+		filepath.Join(baseDir, "xray"),
+		filepath.Join(baseDir, "sing-box"),
+		filepath.Join(baseDir, "cloudflared"),
+		"serve-sub",
+	}
+}
+
+func killProcessesByPattern(pattern string, selfPID int) {
+	if pattern == "" {
+		return
+	}
+	pids, err := findMatchingPIDs("/proc", pattern, selfPID)
+	if err != nil {
+		pids = findMatchingPIDsViaPgrep(pattern, selfPID)
+	}
+	for _, pid := range pids {
+		_ = syscall.Kill(pid, syscall.SIGTERM)
+	}
+}
+
+func findMatchingPIDs(procRoot, pattern string, selfPID int) ([]int, error) {
+	entries, err := os.ReadDir(procRoot)
+	if err != nil {
+		return nil, err
+	}
+	var pids []int
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		pid, err := strconv.Atoi(entry.Name())
+		if err != nil || pid <= 0 || pid == selfPID {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(procRoot, entry.Name(), "cmdline"))
+		if err != nil || len(raw) == 0 {
+			continue
+		}
+		cmdline := strings.TrimSpace(strings.ReplaceAll(string(raw), "\x00", " "))
+		if strings.Contains(cmdline, pattern) {
+			pids = append(pids, pid)
+		}
+	}
+	return pids, nil
+}
+
+func findMatchingPIDsViaPgrep(pattern string, selfPID int) []int {
+	out, err := exec.Command("pgrep", "-f", pattern).Output()
+	if err != nil {
+		return nil
+	}
+	var pids []int
+	for _, field := range strings.Fields(string(out)) {
+		pid, err := strconv.Atoi(field)
+		if err != nil || pid <= 0 || pid == selfPID {
+			continue
+		}
+		pids = append(pids, pid)
+	}
+	return pids
 }
 
 // IsServiceRunning checks whether a service or process is currently active.
