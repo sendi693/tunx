@@ -686,6 +686,8 @@ func Generate(cfg *config.Config, xrKeys *xray.Keys, sbKeys *singbox.Keys, serve
 		clashNames = append(clashNames, name)
 	}
 
+	appendArgoNodes(cfg, encVal, clashEnc, prefix, hostname, &allLinks, &srLinks, &clashProxies, &clashNames, &sbOutbounds, &sbTags)
+
 	var summary strings.Builder
 	summary.WriteString("=== Single Node Links ===\n")
 	for _, l := range allLinks {
@@ -964,4 +966,148 @@ func writePrivateFile(path string, data []byte) error {
 		return err
 	}
 	return os.WriteFile(path, data, 0o600)
+}
+
+func appendArgoNodes(cfg *config.Config, encVal, clashEnc, prefix, hostname string, allLinks, srLinks, clashProxies, clashNames *[]string, sbOutbounds *[]map[string]any, sbTags *[]string) {
+	if cfg == nil {
+		return
+	}
+	argoProto, err := config.NormalizeArgoProto(cfg.ArgoProto)
+	argoDomain := strings.TrimSpace(cfg.ArgoDomain)
+	if err != nil || argoProto == "" || argoDomain == "" {
+		return
+	}
+	if cfg.Ports[config.ProtoKey(argoProto)] <= 0 {
+		return
+	}
+
+	endpoints := cfg.CFIPs
+	if len(endpoints) == 0 {
+		endpoints = []string{argoDomain}
+	}
+	useIPSuffix := len(cfg.CFIPs) > 0
+
+	for _, ep := range endpoints {
+		ep = strings.TrimSpace(ep)
+		if ep == "" {
+			continue
+		}
+		epHost := formatHost(ep)
+		suffix := hostname
+		if useIPSuffix {
+			suffix = ep + "-" + hostname
+		}
+
+		switch config.ProtoKey(argoProto) {
+		case config.ProtoVWPT:
+			name := prefix + "argo-vless-ws-" + suffix
+			path := "/" + cfg.UUID + "-vw"
+			link := fmt.Sprintf("vless://%s@%s:443?encryption=%s&security=tls&sni=%s&fp=chrome&alpn=http%%2F1.1&type=ws&host=%s&path=%s#%s",
+				cfg.UUID, epHost, url.QueryEscape(encVal), url.QueryEscape(argoDomain), url.QueryEscape(argoDomain), url.QueryEscape(path), url.PathEscape(name))
+			*allLinks = append(*allLinks, link)
+			*srLinks = append(*srLinks, link)
+			*clashProxies = append(*clashProxies, fmt.Sprintf(`  - name: %q
+    type: vless
+    server: %q
+    port: 443
+    uuid: %q%s
+    network: ws
+    tls: true
+    udp: true
+    servername: %q
+    client-fingerprint: chrome
+    ws-opts:
+      path: %q
+      headers:
+        Host: %q`, name, ep, cfg.UUID, clashEnc, argoDomain, path, argoDomain))
+			*clashNames = append(*clashNames, name)
+			*sbOutbounds = append(*sbOutbounds, map[string]any{
+				"type":        "vless",
+				"tag":         name,
+				"server":      ep,
+				"server_port": 443,
+				"uuid":        cfg.UUID,
+				"tls": map[string]any{
+					"enabled":     true,
+					"server_name": argoDomain,
+					"alpn":        []string{"http/1.1"},
+					"utls":        map[string]any{"enabled": true, "fingerprint": "chrome"},
+				},
+				"transport": map[string]any{
+					"type":    "ws",
+					"path":    path,
+					"headers": map[string]any{"Host": argoDomain},
+				},
+			})
+			*sbTags = append(*sbTags, name)
+
+		case config.ProtoVMPT:
+			name := prefix + "argo-vmess-ws-" + suffix
+			path := "/" + cfg.UUID + "-vm"
+			vmObj := map[string]any{
+				"v":    "2",
+				"ps":   name,
+				"add":  ep,
+				"port": "443",
+				"id":   cfg.UUID,
+				"aid":  "0",
+				"scy":  "auto",
+				"net":  "ws",
+				"type": "none",
+				"host": argoDomain,
+				"path": path,
+				"tls":  "tls",
+				"sni":  argoDomain,
+				"fp":   "chrome",
+			}
+			vmJSON, _ := json.Marshal(vmObj)
+			link := "vmess://" + base64.StdEncoding.EncodeToString(vmJSON)
+			*allLinks = append(*allLinks, link)
+			*srLinks = append(*srLinks, link)
+			*clashProxies = append(*clashProxies, fmt.Sprintf(`  - name: %q
+    type: vmess
+    server: %q
+    port: 443
+    uuid: %q
+    alterId: 0
+    cipher: auto
+    udp: true
+    tls: true
+    servername: %q
+    client-fingerprint: chrome
+    network: ws
+    ws-opts:
+      path: %q
+      headers:
+        Host: %q`, name, ep, cfg.UUID, argoDomain, path, argoDomain))
+			*clashNames = append(*clashNames, name)
+			*sbOutbounds = append(*sbOutbounds, map[string]any{
+				"type":        "vmess",
+				"tag":         name,
+				"server":      ep,
+				"server_port": 443,
+				"uuid":        cfg.UUID,
+				"security":    "auto",
+				"tls": map[string]any{
+					"enabled":     true,
+					"server_name": argoDomain,
+					"alpn":        []string{"http/1.1"},
+					"utls":        map[string]any{"enabled": true, "fingerprint": "chrome"},
+				},
+				"transport": map[string]any{
+					"type":    "ws",
+					"path":    path,
+					"headers": map[string]any{"Host": argoDomain},
+				},
+			})
+			*sbTags = append(*sbTags, name)
+
+		case config.ProtoVXPT:
+			name := prefix + "argo-vless-xhttp-" + suffix
+			path := "/" + cfg.UUID + "-vx"
+			link := fmt.Sprintf("vless://%s@%s:443?encryption=%s&security=tls&sni=%s&fp=chrome&type=xhttp&host=%s&path=%s&mode=auto#%s",
+				cfg.UUID, epHost, url.QueryEscape(encVal), url.QueryEscape(argoDomain), url.QueryEscape(argoDomain), url.QueryEscape(path), url.PathEscape(name))
+			*allLinks = append(*allLinks, link)
+		}
+	}
 }

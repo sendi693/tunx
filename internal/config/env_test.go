@@ -67,3 +67,29 @@ func TestFormatSingboxPortRanges(t *testing.T) {
 		}
 	}
 }
+
+func TestNormalizeArgoProto(t *testing.T) {
+	cases := map[string]string{
+		"":            "",
+		"off":         "",
+		"none":        "",
+		"vless-ws":    "vwpt",
+		"vwpt":        "vwpt",
+		"vmess-ws":    "vmpt",
+		"vmpt":        "vmpt",
+		"vless-xhttp": "vxpt",
+		"vxpt":        "vxpt",
+	}
+	for in, want := range cases {
+		got, err := NormalizeArgoProto(in)
+		if err != nil {
+			t.Fatalf("NormalizeArgoProto(%q) error: %v", in, err)
+		}
+		if got != want {
+			t.Fatalf("NormalizeArgoProto(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if _, err := NormalizeArgoProto("bad"); err == nil {
+		t.Fatal("expected error for unsupported argo target")
+	}
+}

@@ -169,7 +169,7 @@ StandardError=journal
 WantedBy=multi-user.target
 `, name, homeDir, binPath, args)
 		unitPath := fmt.Sprintf("/etc/systemd/system/%s.service", name)
-		if err := os.WriteFile(unitPath, []byte(unit), 0o644); err != nil {
+		if err := os.WriteFile(unitPath, []byte(unit), 0o600); err != nil {
 			return err
 		}
 		_ = exec.Command("systemctl", "daemon-reload").Run()

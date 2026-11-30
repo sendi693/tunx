@@ -134,6 +134,24 @@ func FormatSingboxPortRanges(raw string) []string {
 	return out
 }
 
+// NormalizeArgoProto maps CLI/env Argo target names to internal ProtoKey values ("vwpt", "vmpt", "vxpt"),
+// returning "" when disabled ("off", "none", "-") or empty, or an error for unsupported targets.
+func NormalizeArgoProto(raw string) (string, error) {
+	v := strings.ToLower(strings.TrimSpace(raw))
+	switch v {
+	case "", "off", "none", "-", "false", "0":
+		return "", nil
+	case "vwpt", "vless-ws", "vless_ws":
+		return string(ProtoVWPT), nil
+	case "vmpt", "vmess-ws", "vmess_ws":
+		return string(ProtoVMPT), nil
+	case "vxpt", "vless-xhttp", "vless_xhttp":
+		return string(ProtoVXPT), nil
+	default:
+		return "", fmt.Errorf("unsupported argo target %q (use vless-ws, vmess-ws, vless-xhttp, or off)", raw)
+	}
+}
+
 // LoadFromEnv reads environment variables, allocates/persists ports and UUIDs under $HOME/.tunx.
 func LoadFromEnv() (*Config, error) {
 	home, err := os.UserHomeDir()

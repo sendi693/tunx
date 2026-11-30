@@ -56,9 +56,10 @@ type FileConfig struct {
 	CDNDomain         string `json:"cdn_domain,omitempty"`
 	NamePrefix        string `json:"name_prefix,omitempty"`
 	IPExport          string `json:"ip_export,omitempty"`
-	ALNS              bool   `json:"alns,omitempty"`
-	VLESSEnc          bool   `json:"vless_enc,omitempty"`
-	Hy2_block_private bool   `json:"hy2_block_private,omitempty"`
+	ALNS              bool     `json:"alns,omitempty"`
+	VLESSEnc          bool     `json:"vless_enc,omitempty"`
+	Hy2_block_private bool     `json:"hy2_block_private,omitempty"`
+	CFIPs             []string `json:"cf_ips,omitempty"`
 	Argo              struct {
 		Protocol string `json:"protocol,omitempty"`
 		UDP      bool   `json:"udp,omitempty"`
@@ -102,6 +103,7 @@ func SaveToFile(c *Config) error {
 		ALNS:              c.ALNS,
 		VLESSEnc:          c.VLESSEnc,
 		Hy2_block_private: c.Hy2_block_private,
+		CFIPs:             c.CFIPs,
 	}
 	for k, p := range c.Ports {
 		if p > 0 {
@@ -216,6 +218,21 @@ func ApplyFileConfig(c *Config, fc *FileConfig) error {
 		c.VLESSEnc = true
 	}
 	c.Hy2_block_private = fc.Hy2_block_private
+	if os.Getenv("cfip") == "" && len(fc.CFIPs) > 0 {
+		c.CFIPs = append([]string(nil), fc.CFIPs...)
+	}
+	if os.Getenv("argo") == "" && fc.Argo.Protocol != "" {
+		c.ArgoProto = fc.Argo.Protocol
+	}
+	if os.Getenv("agqc") == "" && fc.Argo.UDP {
+		c.ArgoUDP = true
+	}
+	if os.Getenv("agn") == "" && fc.Argo.Domain != "" {
+		c.ArgoDomain = fc.Argo.Domain
+	}
+	if os.Getenv("agk") == "" && fc.Argo.Token != "" {
+		c.ArgoToken = fc.Argo.Token
+	}
 	if err := EnsureCredentials(c); err != nil {
 		return err
 	}

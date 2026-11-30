@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -247,6 +248,11 @@ func runUp(args []string) {
 	vlessEnc := fs.Bool("vless-enc", false, "Enable Xray VLESS Encryption (disabled by default for client compatibility)")
 	noVlessEnc := fs.Bool("no-vless-enc", false, "Disable Xray VLESS Encryption")
 	hy2_block_private := fs.Bool("hy2-block-private", cfg.Hy2_block_private, "Reject private Hysteria2 destinations")
+	argo := fs.String("argo", "", "Cloudflare Argo target (vless-ws, vmess-ws, vless-xhttp, or off)")
+	argoDomain := fs.String("argo-domain", "", "Cloudflare Argo fixed tunnel domain")
+	argoToken := fs.String("argo-token", "", "Cloudflare Argo fixed tunnel token")
+	argoUDP := fs.Bool("argo-udp", cfg.ArgoUDP, "Use QUIC transport for cloudflared tunnel")
+	cfip := fs.String("cfip", "", "Cloudflare preferred IPs/hosts for Argo export (comma/space separated, or 'off')")
 	showQR := fs.Bool("qr", false, "Print terminal QR codes for generated node links")
 
 	if len(args) > 0 {
@@ -332,6 +338,47 @@ func runUp(args []string) {
 		cfg.VLESSEnc = false
 	}
 	cfg.Hy2_block_private = *hy2_block_private
+	if *argo != "" {
+		norm, err := config.NormalizeArgoProto(*argo)
+		fatalIf(err)
+		cfg.ArgoProto = norm
+		if norm == "" {
+			cfg.ArgoDomain = ""
+			cfg.ArgoToken = ""
+			cfg.ArgoUDP = false
+		}
+	} else if cfg.ArgoProto != "" {
+		norm, err := config.NormalizeArgoProto(cfg.ArgoProto)
+		fatalIf(err)
+		cfg.ArgoProto = norm
+	}
+	if cfg.ArgoProto != "" {
+		k := config.ProtoKey(cfg.ArgoProto)
+		if cfg.Ports[k] == 0 {
+			switch k {
+			case config.ProtoVWPT:
+				cfg.Ports[k] = 2086
+			case config.ProtoVMPT:
+				cfg.Ports[k] = 2095
+			case config.ProtoVXPT:
+				cfg.Ports[k] = 2082
+			}
+		}
+	}
+	if *argoDomain != "" {
+		cfg.ArgoDomain = strings.TrimSpace(*argoDomain)
+	}
+	if *argoToken != "" {
+		cfg.ArgoToken = strings.TrimSpace(*argoToken)
+	}
+	cfg.ArgoUDP = *argoUDP
+	if *cfip != "" {
+		if strings.EqualFold(strings.TrimSpace(*cfip), "off") || strings.EqualFold(strings.TrimSpace(*cfip), "none") || strings.TrimSpace(*cfip) == "-" {
+			cfg.CFIPs = nil
+		} else {
+			cfg.CFIPs = strings.Fields(strings.ReplaceAll(*cfip, ",", " "))
+		}
+	}
 
 	if !cfg.HasXray() && !cfg.HasSingbox() {
 		fmt.Fprintln(os.Stderr, "Error: no protocols enabled. Run 'tunx init' or pass flags like 'tunx up --vless-reality 443 --hy2 8443 --sub 18080'.")
@@ -466,11 +513,45 @@ func deployConfig(cfg *config.Config) error {
 	}
 
 	if cfg.ArgoProto != "" {
+		localPort := cfg.Ports[config.ProtoKey(cfg.ArgoProto)]
+		if localPort <= 0 {
+			return fmt.Errorf("argo target protocol %q is not enabled", cfg.ArgoProto)
+		}
 		cfBin, err := core.EnsureCloudflared(cfg.BaseDir, false)
 		if err != nil {
 			return err
 		}
-		fmt.Println("[OK] Cloudflared ready:", cfBin)
+		argoLog := filepath.Join(cfg.BaseDir, "argo.log")
+		protoFlag := ""
+		if cfg.ArgoUDP {
+			protoFlag = " --protocol quic"
+		}
+		if cfg.ArgoToken != "" {
+			args := fmt.Sprintf("tunnel --no-autoupdate --logfile %s%s run --token %s", argoLog, protoFlag, cfg.ArgoToken)
+			if err := core.StartService("argo", cfBin, args); err != nil {
+				return err
+			}
+			fmt.Printf("[OK] Cloudflared fixed tunnel started (%s -> 127.0.0.1:%d)\n", cfg.ArgoProto, localPort)
+			if cfg.ArgoDomain == "" {
+				fmt.Fprintln(os.Stderr, "[WARN] Argo token set without --argo-domain; pass --argo-domain to export Argo TLS nodes.")
+			}
+		} else {
+			_ = os.Remove(argoLog)
+			args := fmt.Sprintf("tunnel --url http://127.0.0.1:%d --no-autoupdate --logfile %s%s", localPort, argoLog, protoFlag)
+			if err := core.StartService("argo", cfBin, args); err != nil {
+				return err
+			}
+			fmt.Printf("Waiting for Cloudflare quick tunnel domain (target 127.0.0.1:%d)...\n", localPort)
+			if domain := waitQuickTunnelDomain(argoLog, 15*time.Second); domain != "" {
+				cfg.ArgoDomain = domain
+				_ = config.SaveToFile(cfg)
+				fmt.Println("[OK] Cloudflared quick tunnel domain:", domain)
+			} else {
+				fmt.Fprintln(os.Stderr, "[WARN] Timed out waiting for trycloudflare.com domain in", argoLog)
+			}
+		}
+	} else {
+		core.StopService("argo", filepath.Join(cfg.BaseDir, "cloudflared"))
 	}
 
 	serverIP := sub.DetectPublicIP(cfg.IPExport)
@@ -876,4 +957,27 @@ func fatalIf(err error) {
 		fmt.Fprintln(os.Stderr, "Error:", err)
 		os.Exit(1)
 	}
+}
+
+var quickTunnelRe = regexp.MustCompile(`https://([a-z0-9-]+\.trycloudflare\.com)`)
+
+func extractQuickTunnelDomain(logText string) string {
+	m := quickTunnelRe.FindStringSubmatch(logText)
+	if len(m) == 2 {
+		return m[1]
+	}
+	return ""
+}
+
+func waitQuickTunnelDomain(logPath string, timeout time.Duration) string {
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if b, err := os.ReadFile(logPath); err == nil {
+			if domain := extractQuickTunnelDomain(string(b)); domain != "" {
+				return domain
+			}
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	return ""
 }

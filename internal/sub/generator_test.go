@@ -301,3 +301,50 @@ func TestGenerateHY2PortHoppingOptOut(t *testing.T) {
 		t.Fatalf("expected server_port 8443 when HYJumpPort=off:\n%s", string(sbJSON))
 	}
 }
+
+func TestGenerateArgoNodes(t *testing.T) {
+	tmp := t.TempDir()
+	u, err := config.GenerateUUIDv4()
+	if err != nil {
+		t.Fatalf("generate uuid: %v", err)
+	}
+	cfg := &config.Config{
+		BaseDir:    tmp,
+		SubDir:     filepath.Join(tmp, "sub"),
+		UUID:       u,
+		RealitySNI: "example.org",
+		SubEnabled: true,
+		SubID:      "argo-sub",
+		SubPort:    18080,
+		ArgoProto:  "vless-ws",
+		ArgoDomain: "ws.example.com",
+		CFIPs:      []string{"104.16.1.1", "visa.com"},
+		Ports:      map[config.ProtoKey]int{config.ProtoVWPT: 2086},
+	}
+	summary, err := Generate(cfg, &xray.Keys{Encryption: "none"}, nil, "1.2.3.4")
+	if err != nil {
+		t.Fatalf("Generate failed: %v", err)
+	}
+	if !strings.Contains(summary, "@104.16.1.1:443?") || !strings.Contains(summary, "@visa.com:443?") {
+		t.Fatalf("missing Argo CFIP 443 links in summary:\n%s", summary)
+	}
+	if !strings.Contains(summary, "security=tls&sni=ws.example.com") || !strings.Contains(summary, "host=ws.example.com") {
+		t.Fatalf("missing Argo TLS/SNI/Host params:\n%s", summary)
+	}
+
+	clashYAML, err := os.ReadFile(filepath.Join(cfg.SubDir, "argo-sub", "clash.yaml"))
+	if err != nil {
+		t.Fatalf("read clash.yaml: %v", err)
+	}
+	if !strings.Contains(string(clashYAML), `servername: "ws.example.com"`) || !strings.Contains(string(clashYAML), `Host: "ws.example.com"`) {
+		t.Fatalf("clash.yaml missing Argo TLS/Host config:\n%s", string(clashYAML))
+	}
+
+	sbJSON, err := os.ReadFile(filepath.Join(cfg.SubDir, "argo-sub", "singbox.json"))
+	if err != nil {
+		t.Fatalf("read singbox.json: %v", err)
+	}
+	if !strings.Contains(string(sbJSON), `"server_port": 443`) || !strings.Contains(string(sbJSON), `"server_name": "ws.example.com"`) {
+		t.Fatalf("singbox.json missing Argo TLS outbound:\n%s", string(sbJSON))
+	}
+}

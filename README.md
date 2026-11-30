@@ -85,6 +85,10 @@ TUNX_REPO="sendi693/tunx" vlpt=443 hypt=8443 sub=y bash tunx.sh
 | `--hy2-ports` | `--hy2-ports "20000:30000"` | Hysteria2 port hopping range (enabled by default as `20000:30000` with `60s` hop interval; pass `off` to disable) |
 | `--hy2-obfs` | `--hy2-obfs auto` | Enable Hysteria2 Salamander UDP obfuscation (`auto` or custom password) |
 | `--warp` | `--warp s4x6` | WARP routing policy (`s`/`x`/`4`/`6` combinations; auto-registers free WARP if credentials omitted) |
+| `--argo` | `--argo vless-ws` | Start Cloudflare Argo tunnel (`vless-ws`, `vmess-ws`, `vless-xhttp`, or `off`) and export 443 TLS nodes |
+| `--argo-domain` / `--argo-token` | `--argo-domain ws.example.com` | Fixed Cloudflare Tunnel domain & token (omit token for automatic quick tunnel) |
+| `--argo-udp` | `--argo-udp` | Use QUIC transport for `cloudflared` |
+| `--cfip` | `--cfip "104.16.1.1,visa.com"` | Cloudflare preferred IPs/hosts for exported Argo nodes (or `off`) |
 | `--vless-enc` / `--no-vless-enc` | `--vless-enc` | Toggle Xray VLESS Encryption (off by default for client compatibility) |
 | `--qr` | `--qr` | Print terminal QR codes for generated node links |
 | `--name` | `--name us-la` | Node name prefix |

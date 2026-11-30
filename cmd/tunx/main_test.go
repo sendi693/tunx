@@ -70,3 +70,16 @@ func TestNeedsAutoSNI(t *testing.T) {
 		}
 	}
 }
+
+func TestExtractQuickTunnelDomain(t *testing.T) {
+	sample := `2026-12-01T00:00:01Z INF +--------------------------------------------------------------------------------------------+
+2026-12-01T00:00:01Z INF |  Your quick Tunnel has been created! Visit it at (it may take some time to be reachable):  |
+2026-12-01T00:00:01Z INF |  https://bright-forest-1234.trycloudflare.com                                               |
+2026-12-01T00:00:01Z INF +--------------------------------------------------------------------------------------------+`
+	if got := extractQuickTunnelDomain(sample); got != "bright-forest-1234.trycloudflare.com" {
+		t.Fatalf("got %q, want bright-forest-1234.trycloudflare.com", got)
+	}
+	if got := extractQuickTunnelDomain("no tunnel here"); got != "" {
+		t.Fatalf("expected empty domain, got %q", got)
+	}
+}
