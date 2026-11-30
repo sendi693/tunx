@@ -460,7 +460,9 @@ func writeValidatedConfig(baseDir, fileName string, doc any, validate func(tmpPa
 	if err := os.MkdirAll(baseDir, 0o755); err != nil {
 		return "", err
 	}
-	tmp, err := os.CreateTemp(baseDir, fileName+".tmp.*")
+	ext := filepath.Ext(fileName)
+	stem := strings.TrimSuffix(fileName, ext)
+	tmp, err := os.CreateTemp(baseDir, stem+".tmp.*"+ext)
 	if err != nil {
 		return "", err
 	}
