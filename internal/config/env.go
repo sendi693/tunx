@@ -230,8 +230,8 @@ func ParseWarpPolicy(mode string) WarpPolicy {
 	v6 := []string{"::/0"}
 
 	p := WarpPolicy{
-		SingboxStrat: "prefer_ipv6",
-		XrayStrat:    "ForceIPv6v4",
+		SingboxStrat: "ipv4_only",
+		XrayStrat:    "ForceIPv4",
 	}
 
 	switch mode {
@@ -243,7 +243,7 @@ func ParseWarpPolicy(mode string) WarpPolicy {
 	case "s4":
 		p.SingboxEnabled, p.SingboxIPs, p.SingboxStrat = true, v4, "prefer_ipv4"
 	case "s6":
-		p.SingboxEnabled, p.SingboxIPs = true, v6
+		p.SingboxEnabled, p.SingboxIPs, p.SingboxStrat = true, v6, "prefer_ipv6"
 	case "x":
 		p.XrayEnabled, p.XrayIPs = true, all
 	case "x4":
@@ -257,10 +257,10 @@ func ParseWarpPolicy(mode string) WarpPolicy {
 		p.SingboxEnabled, p.SingboxIPs, p.SingboxStrat = true, v4, "prefer_ipv4"
 		p.XrayEnabled, p.XrayIPs, p.XrayStrat = true, v6, "ForceIPv6"
 	case "s6x4", "x4s6":
-		p.SingboxEnabled, p.SingboxIPs = true, v6
+		p.SingboxEnabled, p.SingboxIPs, p.SingboxStrat = true, v6, "prefer_ipv6"
 		p.XrayEnabled, p.XrayIPs, p.XrayStrat = true, v4, "ForceIPv4"
 	case "s6x6", "x6s6":
-		p.SingboxEnabled, p.SingboxIPs = true, v6
+		p.SingboxEnabled, p.SingboxIPs, p.SingboxStrat = true, v6, "prefer_ipv6"
 		p.XrayEnabled, p.XrayIPs, p.XrayStrat = true, v6, "ForceIPv6"
 	case "sx4", "x4s":
 		p.SingboxEnabled, p.SingboxIPs = true, all
@@ -272,7 +272,7 @@ func ParseWarpPolicy(mode string) WarpPolicy {
 		p.SingboxEnabled, p.SingboxIPs, p.SingboxStrat = true, v4, "prefer_ipv4"
 		p.XrayEnabled, p.XrayIPs = true, all
 	case "xs6", "s6x":
-		p.SingboxEnabled, p.SingboxIPs = true, v6
+		p.SingboxEnabled, p.SingboxIPs, p.SingboxStrat = true, v6, "prefer_ipv6"
 		p.XrayEnabled, p.XrayIPs = true, all
 	}
 	return p

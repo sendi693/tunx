@@ -178,6 +178,15 @@ func TestGenerateAllFormats(t *testing.T) {
 	if !strings.Contains(string(clashYAML), "GEOIP,CN,DIRECT") {
 		t.Fatalf("clash.yaml missing basic CN routing rule")
 	}
+	if !strings.Contains(string(clashYAML), "enhanced-mode: fake-ip") || !strings.Contains(string(clashYAML), "respect-rules: true") {
+		t.Fatalf("clash.yaml missing TUN-compatible split DNS block:\n%s", string(clashYAML))
+	}
+	if !strings.Contains(string(clashYAML), "DOMAIN,dns.google,PROXY") || !strings.Contains(string(clashYAML), "DOMAIN,dns.alidns.com,DIRECT") {
+		t.Fatalf("clash.yaml missing split DNS routing rules:\n%s", string(clashYAML))
+	}
+	if strings.Contains(string(clashYAML), `encryption: "none"`) {
+		t.Fatalf("clash.yaml should omit encryption when VLESS encryption is disabled:\n%s", string(clashYAML))
+	}
 	if strings.Contains(string(clashYAML), "geodata-mode") || strings.Contains(string(clashYAML), "geo-auto-update") || strings.Contains(string(clashYAML), "GEOSITE,") {
 		t.Fatalf("clash.yaml should not require remote geodata download:\n%s", string(clashYAML))
 	}
@@ -195,6 +204,9 @@ func TestGenerateAllFormats(t *testing.T) {
 	}
 	if !strings.Contains(string(sbJSON), "geosite-cn") {
 		t.Fatalf("singbox.json missing geosite-cn rule_set")
+	}
+	if !strings.Contains(string(sbJSON), `"dns-direct"`) || !strings.Contains(string(sbJSON), `"dns-remote"`) || !strings.Contains(string(sbJSON), `"hijack-dns"`) {
+		t.Fatalf("singbox.json missing split DNS config:\n%s", string(sbJSON))
 	}
 	// Verify vmess-ws-tls and trojan-tls use sbTLS (certificate_public_key_sha256, not insecure: true).
 	for _, rawOut := range parsed["outbounds"].([]any) {

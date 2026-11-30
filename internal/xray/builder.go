@@ -142,8 +142,8 @@ func BuildConfig(cfg *config.Config, keys *Keys, certFile, keyFile string) map[s
 					"serverNames":  []string{cfg.RealitySNI},
 					"privateKey":   keys.PrivateKey,
 					"shortIds":     []string{keys.ShortID},
-					"minClientVer": "1.8.2",
-					"maxTimeDiff":  60000,
+					"minClientVer": "1.8.0",
+					"maxTimeDiff":  300000,
 					"limitFallbackUpload": map[string]any{
 						"afterBytes":       0,
 						"bytesPerSec":      65536,
@@ -178,8 +178,8 @@ func BuildConfig(cfg *config.Config, keys *Keys, certFile, keyFile string) map[s
 					"serverNames":  []string{cfg.RealitySNI},
 					"privateKey":   keys.PrivateKey,
 					"shortIds":     []string{keys.ShortID},
-					"minClientVer": "1.8.2",
-					"maxTimeDiff":  60000,
+					"minClientVer": "1.8.0",
+					"maxTimeDiff":  300000,
 					"limitFallbackUpload": map[string]any{
 						"afterBytes":       0,
 						"bytesPerSec":      65536,
@@ -295,8 +295,8 @@ func BuildConfig(cfg *config.Config, keys *Keys, certFile, keyFile string) map[s
 					"serverNames":  []string{cfg.RealitySNI},
 					"privateKey":   keys.PrivateKey,
 					"shortIds":     []string{keys.ShortID},
-					"minClientVer": "1.8.2",
-					"maxTimeDiff":  60000,
+					"minClientVer": "1.8.0",
+					"maxTimeDiff":  300000,
 					"limitFallbackUpload": map[string]any{
 						"afterBytes":       0,
 						"bytesPerSec":      65536,
@@ -357,8 +357,8 @@ func BuildConfig(cfg *config.Config, keys *Keys, certFile, keyFile string) map[s
 					"serverNames":  []string{cfg.RealitySNI},
 					"privateKey":   keys.PrivateKey,
 					"shortIds":     []string{keys.ShortID},
-					"minClientVer": "1.8.2",
-					"maxTimeDiff":  60000,
+					"minClientVer": "1.8.0",
+					"maxTimeDiff":  300000,
 					"limitFallbackUpload": map[string]any{
 						"afterBytes":       0,
 						"bytesPerSec":      65536,

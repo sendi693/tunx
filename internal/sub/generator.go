@@ -81,6 +81,7 @@ func Generate(cfg *config.Config, xrKeys *xray.Keys, sbKeys *singbox.Keys, serve
 	if xrKeys != nil && xrKeys.Encryption != "" {
 		encVal = xrKeys.Encryption
 	}
+	clashEnc := clashEncLine(encVal)
 	certPath := filepath.Join(cfg.BaseDir, "cert.crt")
 	hexPin, b64Pin, _ := core.CertPinSHA256(certPath)
 	tlsSNI := certSNI(certPath, cfg.RealitySNI)
@@ -97,8 +98,7 @@ func Generate(cfg *config.Config, xrKeys *xray.Keys, sbKeys *singbox.Keys, serve
     type: vless
     server: %q
     port: %d
-    uuid: %q
-    encryption: %q
+    uuid: %q%s
     network: tcp
     tls: true
     udp: true
@@ -108,7 +108,7 @@ func Generate(cfg *config.Config, xrKeys *xray.Keys, sbKeys *singbox.Keys, serve
     client-fingerprint: chrome
     reality-opts:
       public-key: %q
-      short-id: %q`, name, serverIP, p, cfg.UUID, encVal, cfg.RealitySNI, xrKeys.PublicKey, xrKeys.ShortID))
+      short-id: %q`, name, serverIP, p, cfg.UUID, clashEnc, cfg.RealitySNI, xrKeys.PublicKey, xrKeys.ShortID))
 		clashNames = append(clashNames, name)
 		sbOutbounds = append(sbOutbounds, map[string]any{
 			"type":        "vless",
@@ -155,13 +155,12 @@ func Generate(cfg *config.Config, xrKeys *xray.Keys, sbKeys *singbox.Keys, serve
     type: vless
     server: %q
     port: %d
-    uuid: %q
-    encryption: %q
+    uuid: %q%s
     network: ws
     tls: false
     udp: true
     ws-opts:
-      path: %q`, name, serverIP, p, cfg.UUID, encVal, path))
+      path: %q`, name, serverIP, p, cfg.UUID, clashEnc, path))
 		clashNames = append(clashNames, name)
 	}
 
@@ -208,15 +207,14 @@ func Generate(cfg *config.Config, xrKeys *xray.Keys, sbKeys *singbox.Keys, serve
     type: vless
     server: %q
     port: %d
-    uuid: %q
-    encryption: %q
+    uuid: %q%s
     network: ws
     tls: true
     udp: true
     servername: %q
     %s
     ws-opts:
-      path: %q`, name, serverIP, p, cfg.UUID, encVal, tlsSNI, clashTLS, path))
+      path: %q`, name, serverIP, p, cfg.UUID, clashEnc, tlsSNI, clashTLS, path))
 		clashNames = append(clashNames, name)
 	}
 
@@ -232,8 +230,7 @@ func Generate(cfg *config.Config, xrKeys *xray.Keys, sbKeys *singbox.Keys, serve
     type: vless
     server: %q
     port: %d
-    uuid: %q
-    encryption: %q
+    uuid: %q%s
     network: grpc
     tls: true
     udp: true
@@ -243,7 +240,7 @@ func Generate(cfg *config.Config, xrKeys *xray.Keys, sbKeys *singbox.Keys, serve
       grpc-service-name: %q
     reality-opts:
       public-key: %q
-      short-id: %q`, name, serverIP, p, cfg.UUID, encVal, cfg.RealitySNI, svc, xrKeys.PublicKey, xrKeys.ShortID))
+      short-id: %q`, name, serverIP, p, cfg.UUID, clashEnc, cfg.RealitySNI, svc, xrKeys.PublicKey, xrKeys.ShortID))
 		clashNames = append(clashNames, name)
 	}
 
@@ -733,7 +730,40 @@ func Generate(cfg *config.Config, xrKeys *xray.Keys, sbKeys *singbox.Keys, serve
 
 func buildClashYAML(proxies, names []string) string {
 	var b strings.Builder
-	b.WriteString("mixed-port: 7890\nallow-lan: true\nmode: rule\nlog-level: info\n\nproxies:\n")
+	b.WriteString(`mixed-port: 7890
+allow-lan: true
+mode: rule
+log-level: info
+ipv6: false
+
+dns:
+  enable: true
+  ipv6: false
+  respect-rules: true
+  enhanced-mode: fake-ip
+  fake-ip-range: 198.18.0.1/16
+  fake-ip-filter:
+    - "*.lan"
+    - "*.local"
+    - "localhost.ptlogin2.qq.com"
+  default-nameserver:
+    - 223.5.5.5
+    - 119.29.29.29
+  proxy-server-nameserver:
+    - 223.5.5.5
+    - 119.29.29.29
+  nameserver:
+    - https://dns.alidns.com/dns-query
+    - https://doh.pub/dns-query
+  fallback:
+    - https://dns.google/dns-query
+    - https://1.1.1.1/dns-query
+  fallback-filter:
+    geoip: true
+    geoip-code: CN
+
+proxies:
+`)
 	if len(proxies) == 0 {
 		b.WriteString("  []\n")
 	} else {
@@ -749,7 +779,7 @@ func buildClashYAML(proxies, names []string) string {
 	for _, n := range names {
 		b.WriteString(fmt.Sprintf("      - %q\n", n))
 	}
-	b.WriteString("\nrules:\n  - IP-CIDR,127.0.0.0/8,DIRECT,no-resolve\n  - IP-CIDR,10.0.0.0/8,DIRECT,no-resolve\n  - IP-CIDR,172.16.0.0/12,DIRECT,no-resolve\n  - IP-CIDR,192.168.0.0/16,DIRECT,no-resolve\n  - GEOIP,CN,DIRECT\n  - MATCH,PROXY\n")
+	b.WriteString("\nrules:\n  - IP-CIDR,127.0.0.0/8,DIRECT,no-resolve\n  - IP-CIDR,10.0.0.0/8,DIRECT,no-resolve\n  - IP-CIDR,172.16.0.0/12,DIRECT,no-resolve\n  - IP-CIDR,192.168.0.0/16,DIRECT,no-resolve\n  - IP-CIDR,223.5.5.5/32,DIRECT,no-resolve\n  - IP-CIDR,119.29.29.29/32,DIRECT,no-resolve\n  - DOMAIN,dns.alidns.com,DIRECT\n  - DOMAIN,doh.pub,DIRECT\n  - DOMAIN,dns.google,PROXY\n  - IP-CIDR,1.1.1.1/32,PROXY,no-resolve\n  - IP-CIDR,8.8.8.8/32,PROXY,no-resolve\n  - IP-CIDR,8.8.4.4/32,PROXY,no-resolve\n  - GEOIP,CN,DIRECT\n  - MATCH,PROXY\n")
 	return b.String()
 }
 
@@ -779,8 +809,32 @@ func buildSingboxClientJSON(outbounds []map[string]any, tags []string) ([]byte, 
 		finalTag = "proxy"
 	}
 
+	remoteDNS := map[string]any{
+		"tag":    "dns-remote",
+		"type":   "https",
+		"server": "1.1.1.1",
+	}
+	if finalTag != "direct" {
+		remoteDNS["detour"] = finalTag
+	}
+
 	doc := map[string]any{
 		"log": map[string]any{"level": "info"},
+		"dns": map[string]any{
+			"servers": []map[string]any{
+				{
+					"tag":    "dns-direct",
+					"type":   "udp",
+					"server": "223.5.5.5",
+				},
+				remoteDNS,
+			},
+			"rules": []map[string]any{
+				{"rule_set": "geosite-cn", "server": "dns-direct"},
+			},
+			"strategy": "ipv4_only",
+			"final":    "dns-remote",
+		},
 		"inbounds": []map[string]any{
 			{"type": "mixed", "tag": "mixed-in", "listen": "127.0.0.1", "listen_port": 2080},
 		},
@@ -804,11 +858,14 @@ func buildSingboxClientJSON(outbounds []map[string]any, tags []string) ([]byte, 
 			},
 			"rules": []map[string]any{
 				{"action": "sniff"},
+				{"protocol": "dns", "action": "hijack-dns"},
+				{"action": "resolve", "strategy": "ipv4_only"},
 				{"ip_is_private": true, "outbound": "direct"},
 				{"rule_set": []string{"geosite-cn", "geoip-cn"}, "outbound": "direct"},
 			},
-			"final":                 finalTag,
-			"auto_detect_interface": true,
+			"default_domain_resolver": "dns-direct",
+			"final":                   finalTag,
+			"auto_detect_interface":   true,
 		},
 	}
 	b, err := json.MarshalIndent(doc, "", "  ")
@@ -867,6 +924,13 @@ func cred(m map[config.ProtoKey]string, k config.ProtoKey, fallback string) stri
 		return v
 	}
 	return fallback
+}
+
+func clashEncLine(encVal string) string {
+	if encVal == "" || encVal == "none" {
+		return ""
+	}
+	return fmt.Sprintf("\n    encryption: %q", encVal)
 }
 
 func writePrivateFile(path string, data []byte) error {
