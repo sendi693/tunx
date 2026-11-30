@@ -51,8 +51,8 @@ func TestBuildConfigSpecCompliance(t *testing.T) {
 		ss := m["streamSettings"].(map[string]any)
 		if ss["security"] == "reality" {
 			rs := ss["realitySettings"].(map[string]any)
-			if rs["minClientVer"] != "1.8.0" {
-				t.Fatalf("inbound %s expected minClientVer=1.8.0, got %v", tag, rs["minClientVer"])
+			if rs["minClientVer"] != "0.0.0" {
+				t.Fatalf("inbound %s expected minClientVer=0.0.0, got %v", tag, rs["minClientVer"])
 			}
 		}
 	}

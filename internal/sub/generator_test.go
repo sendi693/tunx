@@ -211,6 +211,9 @@ func TestGenerateAllFormats(t *testing.T) {
 	if !strings.Contains(string(sbJSON), `"dns-direct"`) || !strings.Contains(string(sbJSON), `"dns-remote"`) || !strings.Contains(string(sbJSON), `"hijack-dns"`) {
 		t.Fatalf("singbox.json missing split DNS config:\n%s", string(sbJSON))
 	}
+	if strings.Contains(string(sbJSON), `"tun-in"`) {
+		t.Fatalf("singbox.json should not hardcode a tun inbound:\n%s", string(sbJSON))
+	}
 	// Verify vmess-ws-tls and trojan-tls use sbTLS (certificate_public_key_sha256, not insecure: true).
 	for _, rawOut := range parsed["outbounds"].([]any) {
 		ob := rawOut.(map[string]any)

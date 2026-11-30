@@ -738,17 +738,31 @@ allow-lan: true
 mode: rule
 log-level: info
 ipv6: false
+unified-delay: true
 
 dns:
   enable: true
+  listen: 0.0.0.0:1053
   ipv6: false
+  prefer-h3: false
   respect-rules: true
+  use-system-hosts: false
+  cache-algorithm: arc
   enhanced-mode: fake-ip
   fake-ip-range: 198.18.0.1/16
   fake-ip-filter:
-    - "*.lan"
-    - "*.local"
+    - "+.lan"
+    - "+.local"
+    - "+.msftconnecttest.com"
+    - "+.msftncsi.com"
     - "localhost.ptlogin2.qq.com"
+    - "localhost.sec.qq.com"
+    - "+.in-addr.arpa"
+    - "+.ip6.arpa"
+    - "time.*.com"
+    - "time.*.gov"
+    - "pool.ntp.org"
+    - "localhost.work.weixin.qq.com"
   default-nameserver:
     - 223.5.5.5
     - 119.29.29.29
@@ -795,11 +809,13 @@ func buildSingboxClientJSON(outbounds []map[string]any, tags []string) ([]byte, 
 			"outbounds": append([]string{"auto"}, tags...),
 			"default":   "auto",
 		}, map[string]any{
-			"type":      "urltest",
-			"tag":       "auto",
-			"outbounds": tags,
-			"url":       "http://www.gstatic.com/generate_204",
-			"interval":  "3m",
+			"type":         "urltest",
+			"tag":          "auto",
+			"outbounds":    tags,
+			"url":          "https://www.gstatic.com/generate_204",
+			"interval":     "10m",
+			"tolerance":    30,
+			"idle_timeout": "30m",
 		})
 	}
 	for _, ob := range outbounds {
@@ -822,7 +838,7 @@ func buildSingboxClientJSON(outbounds []map[string]any, tags []string) ([]byte, 
 	}
 
 	doc := map[string]any{
-		"log": map[string]any{"level": "info"},
+		"log": map[string]any{"level": "info", "timestamp": true},
 		"dns": map[string]any{
 			"servers": []map[string]any{
 				{
@@ -862,7 +878,6 @@ func buildSingboxClientJSON(outbounds []map[string]any, tags []string) ([]byte, 
 			"rules": []map[string]any{
 				{"action": "sniff"},
 				{"protocol": "dns", "action": "hijack-dns"},
-				{"action": "resolve", "strategy": "ipv4_only"},
 				{"network": "udp", "port": 443, "action": "reject"},
 				{"ip_is_private": true, "outbound": "direct"},
 				{"rule_set": []string{"geosite-cn", "geoip-cn"}, "outbound": "direct"},
