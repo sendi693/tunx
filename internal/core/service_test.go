@@ -113,7 +113,7 @@ func TestEnsureSelfSignedCertRegeneratesOnCNChange(t *testing.T) {
 	}
 
 	// Changing CN should regenerate cert.crt with the new domain.
-	if _, _, err := EnsureSelfSignedCert(dir, "tobymg2.tkobs.top"); err != nil {
+	if _, _, err := EnsureSelfSignedCert(dir, "updated.example.org"); err != nil {
 		t.Fatalf("updated CN EnsureSelfSignedCert: %v", err)
 	}
 	updatedPEM, err := os.ReadFile(certPath)
@@ -131,8 +131,8 @@ func TestEnsureSelfSignedCertRegeneratesOnCNChange(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse updated cert: %v", err)
 	}
-	if cert.Subject.CommonName != "tobymg2.tkobs.top" {
-		t.Fatalf("CommonName = %q, want tobymg2.tkobs.top", cert.Subject.CommonName)
+	if cert.Subject.CommonName != "updated.example.org" {
+		t.Fatalf("CommonName = %q, want updated.example.org", cert.Subject.CommonName)
 	}
 }
 
