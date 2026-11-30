@@ -108,7 +108,8 @@ func Generate(cfg *config.Config, xrKeys *xray.Keys, sbKeys *singbox.Keys, serve
     client-fingerprint: chrome
     reality-opts:
       public-key: %q
-      short-id: %q`, name, serverIP, p, cfg.UUID, clashEnc, cfg.RealitySNI, xrKeys.PublicKey, xrKeys.ShortID))
+      short-id: %q
+      support-x25519mlkem768: true`, name, serverIP, p, cfg.UUID, clashEnc, cfg.RealitySNI, xrKeys.PublicKey, xrKeys.ShortID))
 		clashNames = append(clashNames, name)
 		sbOutbounds = append(sbOutbounds, map[string]any{
 			"type":        "vless",
@@ -240,7 +241,8 @@ func Generate(cfg *config.Config, xrKeys *xray.Keys, sbKeys *singbox.Keys, serve
       grpc-service-name: %q
     reality-opts:
       public-key: %q
-      short-id: %q`, name, serverIP, p, cfg.UUID, clashEnc, cfg.RealitySNI, svc, xrKeys.PublicKey, xrKeys.ShortID))
+      short-id: %q
+      support-x25519mlkem768: true`, name, serverIP, p, cfg.UUID, clashEnc, cfg.RealitySNI, svc, xrKeys.PublicKey, xrKeys.ShortID))
 		clashNames = append(clashNames, name)
 	}
 
@@ -271,7 +273,8 @@ func Generate(cfg *config.Config, xrKeys *xray.Keys, sbKeys *singbox.Keys, serve
     udp: true
     reality-opts:
       public-key: %q
-      short-id: %q`, name, serverIP, p, pass, cfg.RealitySNI, xrKeys.PublicKey, xrKeys.ShortID))
+      short-id: %q
+      support-x25519mlkem768: true`, name, serverIP, p, pass, cfg.RealitySNI, xrKeys.PublicKey, xrKeys.ShortID))
 		clashNames = append(clashNames, name)
 	}
 
@@ -779,7 +782,7 @@ proxies:
 	for _, n := range names {
 		b.WriteString(fmt.Sprintf("      - %q\n", n))
 	}
-	b.WriteString("\nrules:\n  - IP-CIDR,127.0.0.0/8,DIRECT,no-resolve\n  - IP-CIDR,10.0.0.0/8,DIRECT,no-resolve\n  - IP-CIDR,172.16.0.0/12,DIRECT,no-resolve\n  - IP-CIDR,192.168.0.0/16,DIRECT,no-resolve\n  - IP-CIDR,223.5.5.5/32,DIRECT,no-resolve\n  - IP-CIDR,119.29.29.29/32,DIRECT,no-resolve\n  - DOMAIN,dns.alidns.com,DIRECT\n  - DOMAIN,doh.pub,DIRECT\n  - DOMAIN,dns.google,PROXY\n  - IP-CIDR,1.1.1.1/32,PROXY,no-resolve\n  - IP-CIDR,8.8.8.8/32,PROXY,no-resolve\n  - IP-CIDR,8.8.4.4/32,PROXY,no-resolve\n  - GEOIP,CN,DIRECT\n  - MATCH,PROXY\n")
+	b.WriteString("\nrules:\n  - AND,((NETWORK,UDP),(DST-PORT,443)),REJECT\n  - IP-CIDR,127.0.0.0/8,DIRECT,no-resolve\n  - IP-CIDR,10.0.0.0/8,DIRECT,no-resolve\n  - IP-CIDR,172.16.0.0/12,DIRECT,no-resolve\n  - IP-CIDR,192.168.0.0/16,DIRECT,no-resolve\n  - IP-CIDR,223.5.5.5/32,DIRECT,no-resolve\n  - IP-CIDR,119.29.29.29/32,DIRECT,no-resolve\n  - DOMAIN,dns.alidns.com,DIRECT\n  - DOMAIN,doh.pub,DIRECT\n  - DOMAIN,dns.google,PROXY\n  - IP-CIDR,1.1.1.1/32,PROXY,no-resolve\n  - IP-CIDR,8.8.8.8/32,PROXY,no-resolve\n  - IP-CIDR,8.8.4.4/32,PROXY,no-resolve\n  - GEOIP,CN,DIRECT\n  - MATCH,PROXY\n")
 	return b.String()
 }
 
@@ -860,6 +863,7 @@ func buildSingboxClientJSON(outbounds []map[string]any, tags []string) ([]byte, 
 				{"action": "sniff"},
 				{"protocol": "dns", "action": "hijack-dns"},
 				{"action": "resolve", "strategy": "ipv4_only"},
+				{"network": "udp", "port": 443, "action": "reject"},
 				{"ip_is_private": true, "outbound": "direct"},
 				{"rule_set": []string{"geosite-cn", "geoip-cn"}, "outbound": "direct"},
 			},

@@ -184,6 +184,9 @@ func TestGenerateAllFormats(t *testing.T) {
 	if !strings.Contains(string(clashYAML), "DOMAIN,dns.google,PROXY") || !strings.Contains(string(clashYAML), "DOMAIN,dns.alidns.com,DIRECT") {
 		t.Fatalf("clash.yaml missing split DNS routing rules:\n%s", string(clashYAML))
 	}
+	if !strings.Contains(string(clashYAML), "support-x25519mlkem768: true") {
+		t.Fatalf("clash.yaml missing support-x25519mlkem768 for Xray 26.9.8+ Reality:\n%s", string(clashYAML))
+	}
 	if strings.Contains(string(clashYAML), `encryption: "none"`) {
 		t.Fatalf("clash.yaml should omit encryption when VLESS encryption is disabled:\n%s", string(clashYAML))
 	}
