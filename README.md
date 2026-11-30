@@ -82,7 +82,7 @@ TUNX_REPO="sendi693/tunx" vlpt=443 hypt=8443 sub=y bash tunx.sh
 | `--http` | `--http 8080` | HTTP(S) proxy |
 | `--sni` | `--sni auto` | Reality SNI domain, or `auto` to scan `/24` neighbors |
 | `--sub` / `--sub-off` | `--sub 18080` | Enable/disable built-in HTTP subscription server |
-| `--hy2-ports` | `--hy2-ports "20000:30000"` | Hysteria2 port hopping range (auto-configures `iptables` UDP NAT rules as root) |
+| `--hy2-ports` | `--hy2-ports "20000:30000"` | Hysteria2 port hopping range (enabled by default as `20000:30000` with `60s` hop interval; pass `off` to disable) |
 | `--hy2-obfs` | `--hy2-obfs auto` | Enable Hysteria2 Salamander UDP obfuscation (`auto` or custom password) |
 | `--warp` | `--warp s4x6` | WARP routing policy (`s`/`x`/`4`/`6` combinations; auto-registers free WARP if credentials omitted) |
 | `--vless-enc` / `--no-vless-enc` | `--vless-enc` | Toggle Xray VLESS Encryption (off by default for client compatibility) |

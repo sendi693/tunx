@@ -99,6 +99,9 @@ func TestGenerateAllFormats(t *testing.T) {
 			if !strings.Contains(line, "pinSHA256=") {
 				t.Fatalf("hysteria2 link should contain pinSHA256=: %s", line)
 			}
+			if !strings.Contains(line, "mport=20000-30000") {
+				t.Fatalf("hysteria2 link should include default port-hopping mport=20000-30000: %s", line)
+			}
 		}
 		if strings.HasPrefix(line, "tuic://") {
 			if strings.Contains(line, "pcs=") || !strings.Contains(line, "allow_insecure=1") {
@@ -193,6 +196,9 @@ func TestGenerateAllFormats(t *testing.T) {
 	if strings.Contains(string(clashYAML), "geodata-mode") || strings.Contains(string(clashYAML), "geo-auto-update") || strings.Contains(string(clashYAML), "GEOSITE,") {
 		t.Fatalf("clash.yaml should not require remote geodata download:\n%s", string(clashYAML))
 	}
+	if !strings.Contains(string(clashYAML), `ports: "20000-30000"`) || !strings.Contains(string(clashYAML), "hop-interval: 60") {
+		t.Fatalf("clash.yaml missing default hy2 port-hopping and 60s hop-interval:\n%s", string(clashYAML))
+	}
 
 	sbJSON, err := os.ReadFile(filepath.Join(cfg.SubDir, "secret-sub", "singbox.json"))
 	if err != nil {
@@ -214,10 +220,23 @@ func TestGenerateAllFormats(t *testing.T) {
 	if strings.Contains(string(sbJSON), `"tun-in"`) {
 		t.Fatalf("singbox.json should not hardcode a tun inbound:\n%s", string(sbJSON))
 	}
-	// Verify vmess-ws-tls and trojan-tls use sbTLS (certificate_public_key_sha256, not insecure: true).
+	// Verify vmess-ws-tls and trojan-tls use sbTLS (certificate_public_key_sha256, not insecure: true),
+	// and verify hysteria2 uses default server_ports + 60s hop_interval without conflicting server_port.
 	for _, rawOut := range parsed["outbounds"].([]any) {
 		ob := rawOut.(map[string]any)
 		obType, _ := ob["type"].(string)
+		if obType == "hysteria2" {
+			ports, ok := ob["server_ports"].([]any)
+			if !ok || len(ports) != 1 || ports[0] != "20000-30000" {
+				t.Fatalf("hy2 server_ports = %#v, want [20000-30000]", ob["server_ports"])
+			}
+			if ob["hop_interval"] != "60s" {
+				t.Fatalf("hy2 hop_interval = %v, want 60s", ob["hop_interval"])
+			}
+			if _, hasSinglePort := ob["server_port"]; hasSinglePort {
+				t.Fatalf("hy2 should omit server_port when server_ports is set: %#v", ob)
+			}
+		}
 		if obType == "vmess" || obType == "trojan" {
 			tlsObj, ok := ob["tls"].(map[string]any)
 			if !ok {
@@ -243,5 +262,42 @@ func TestCertSNIFallback(t *testing.T) {
 	}
 	if got := certSNI(missing, ""); got != "www.bing.com" {
 		t.Fatalf("got %q, want www.bing.com", got)
+	}
+}
+
+func TestGenerateHY2PortHoppingOptOut(t *testing.T) {
+	tmp := t.TempDir()
+	u, err := config.GenerateUUIDv4()
+	if err != nil {
+		t.Fatalf("generate uuid: %v", err)
+	}
+	cfg := &config.Config{
+		BaseDir:    tmp,
+		SubDir:     filepath.Join(tmp, "sub"),
+		UUID:       u,
+		RealitySNI: "example.org",
+		SubEnabled: true,
+		SubID:      "optout",
+		SubPort:    18080,
+		HYJumpPort: "off",
+		Ports:      map[config.ProtoKey]int{config.ProtoHYPT: 8443},
+		Passwords:  map[config.ProtoKey]string{config.ProtoHYPT: "pw"},
+	}
+	summary, err := Generate(cfg, nil, &singbox.Keys{}, "1.2.3.4")
+	if err != nil {
+		t.Fatalf("Generate failed: %v", err)
+	}
+	if strings.Contains(summary, "mport=") {
+		t.Fatalf("expected no mport= when HYJumpPort=off:\n%s", summary)
+	}
+	sbJSON, err := os.ReadFile(filepath.Join(cfg.SubDir, "optout", "singbox.json"))
+	if err != nil {
+		t.Fatalf("read singbox.json: %v", err)
+	}
+	if strings.Contains(string(sbJSON), `"server_ports"`) || strings.Contains(string(sbJSON), `"hop_interval"`) {
+		t.Fatalf("expected single server_port without port hopping when HYJumpPort=off:\n%s", string(sbJSON))
+	}
+	if !strings.Contains(string(sbJSON), `"server_port": 8443`) {
+		t.Fatalf("expected server_port 8443 when HYJumpPort=off:\n%s", string(sbJSON))
 	}
 }

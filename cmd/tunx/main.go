@@ -151,8 +151,21 @@ func runInit() {
 	promptPort("VMess-WS", config.ProtoVMPT, 0)
 	promptPort("Shadowsocks-2022", config.ProtoSSPT, 0)
 
-	if cfg.Ports[config.ProtoVLPT] > 0 {
-		sni := prompt(reader, fmt.Sprintf("Reality SNI (enter 'auto' to scan local /24 neighbors) [%s]: ", cfg.RealitySNI))
+	if cfg.Ports[config.ProtoHYPT] > 0 {
+		defJump := config.EffectiveHY2JumpPorts(cfg)
+		if defJump == "" {
+			defJump = "off"
+		}
+		jumpAns := prompt(reader, fmt.Sprintf("Hysteria2 port-hopping range ('off' to disable) [%s]: ", defJump))
+		if jumpAns != "" {
+			cfg.HYJumpPort = jumpAns
+		} else if cfg.HYJumpPort == "" {
+			cfg.HYJumpPort = config.DefaultHY2JumpPorts
+		}
+	}
+
+	if needsAutoSNI(cfg) {
+		sni := prompt(reader, fmt.Sprintf("Reality/TLS SNI (enter 'auto' to scan local /24 neighbors) [%s]: ", cfg.RealitySNI))
 		if strings.EqualFold(sni, "auto") {
 			if best, err := autoSelectSNI(); err == nil {
 				cfg.RealitySNI = best
@@ -228,7 +241,7 @@ func runUp(args []string) {
 	sni := fs.String("sni", "", "Reality SNI domain")
 	warp := fs.String("warp", "", "WARP routing mode (e.g. s, x, sx, s4x6)")
 	name := fs.String("name", "", "Node name prefix")
-	hyPorts := fs.String("hy2-ports", "", "Hysteria2 port hopping (e.g. '123:456 789')")
+	hyPorts := fs.String("hy2-ports", "", "Hysteria2 port hopping range (default '20000:30000', 'off' to disable)")
 	hyObfs := fs.String("hy2-obfs", "", "Hysteria2 salamander obfs password (or 'auto')")
 	ipExp := fs.String("ip", "", "Export IP stack (4 or 6)")
 	vlessEnc := fs.Bool("vless-enc", false, "Enable Xray VLESS Encryption (disabled by default for client compatibility)")
@@ -292,6 +305,8 @@ func runUp(args []string) {
 	}
 	if *hyPorts != "" {
 		cfg.HYJumpPort = *hyPorts
+	} else if cfg.Ports[config.ProtoHYPT] > 0 && cfg.HYJumpPort == "" {
+		cfg.HYJumpPort = config.DefaultHY2JumpPorts
 	}
 	if *hyObfs != "" {
 		if strings.EqualFold(*hyObfs, "auto") {
@@ -300,10 +315,7 @@ func runUp(args []string) {
 			cfg.HY2Obfs = *hyObfs
 		}
 	}
-	if *sni == "" && cfg.RealitySNI == "apple.com" &&
-		(cfg.Ports[config.ProtoVLPT] > 0 || cfg.Ports[config.ProtoXHPT] > 0 ||
-			cfg.Ports[config.ProtoVGRT] > 0 || cfg.Ports[config.ProtoTRRP] > 0 ||
-			cfg.Ports[config.ProtoARPT] > 0) {
+	if *sni == "" && cfg.RealitySNI == "apple.com" && needsAutoSNI(cfg) {
 		if best, err := autoSelectSNI(); err == nil {
 			cfg.RealitySNI = best
 		} else {
@@ -332,6 +344,36 @@ func runUp(args []string) {
 	if *showQR {
 		printSummaryQR(filepath.Join(cfg.BaseDir, "jh.txt"))
 	}
+}
+
+func needsAutoSNI(cfg *config.Config) bool {
+	if cfg == nil {
+		return false
+	}
+	sniProtos := []config.ProtoKey{
+		config.ProtoVLPT,
+		config.ProtoXHPT,
+		config.ProtoVGRT,
+		config.ProtoTRRP,
+		config.ProtoARPT,
+		config.ProtoHYPT,
+		config.ProtoTUPT,
+		config.ProtoANPT,
+		config.ProtoXUPT,
+		config.ProtoXCPT,
+		config.ProtoVWST,
+		config.ProtoVMST,
+		config.ProtoTRPT,
+		config.ProtoSTPT,
+		config.ProtoNVPT,
+		config.ProtoHTPT,
+	}
+	for _, k := range sniProtos {
+		if cfg.Ports[k] > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func deployConfig(cfg *config.Config) error {
@@ -404,11 +446,15 @@ func deployConfig(cfg *config.Config) error {
 			return err
 		}
 		fmt.Println("[OK] Sing-box started:", sbCfg)
-		if p := cfg.Ports[config.ProtoHYPT]; p > 0 && cfg.HYJumpPort != "" {
-			if err := core.ApplyHY2PortHopping(p, cfg.HYJumpPort); err != nil {
-				fmt.Fprintf(os.Stderr, "[WARN] Hysteria2 port hopping firewall setup skipped: %v\n", err)
+		if p := cfg.Ports[config.ProtoHYPT]; p > 0 {
+			if jumpPorts := config.EffectiveHY2JumpPorts(cfg); jumpPorts != "" {
+				if err := core.ApplyHY2PortHopping(p, jumpPorts); err != nil {
+					fmt.Fprintf(os.Stderr, "[WARN] Hysteria2 port hopping firewall setup skipped: %v\n", err)
+				} else {
+					fmt.Printf("[OK] Hysteria2 port hopping rules applied (%s -> %d/udp)\n", jumpPorts, p)
+				}
 			} else {
-				fmt.Printf("[OK] Hysteria2 port hopping rules applied (%s -> %d/udp)\n", cfg.HYJumpPort, p)
+				core.ClearHY2PortHopping()
 			}
 		} else {
 			core.ClearHY2PortHopping()

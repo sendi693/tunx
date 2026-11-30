@@ -76,6 +76,66 @@ func TestCertPinSHA256InvalidInputs(t *testing.T) {
 	}
 }
 
+func TestEnsureSelfSignedCertRegeneratesOnCNChange(t *testing.T) {
+	dir := t.TempDir()
+
+	certPath, _, err := EnsureSelfSignedCert(dir, "apple.com")
+	if err != nil {
+		t.Fatalf("initial EnsureSelfSignedCert: %v", err)
+	}
+	firstPEM, err := os.ReadFile(certPath)
+	if err != nil {
+		t.Fatalf("read first cert: %v", err)
+	}
+
+	// Same CN should reuse the existing certificate without rewriting it.
+	if _, _, err := EnsureSelfSignedCert(dir, "apple.com"); err != nil {
+		t.Fatalf("reuse EnsureSelfSignedCert: %v", err)
+	}
+	secondPEM, err := os.ReadFile(certPath)
+	if err != nil {
+		t.Fatalf("read reused cert: %v", err)
+	}
+	if string(secondPEM) != string(firstPEM) {
+		t.Fatal("expected existing certificate to be reused when CN is unchanged")
+	}
+
+	// Empty CN should also preserve the existing valid certificate.
+	if _, _, err := EnsureSelfSignedCert(dir); err != nil {
+		t.Fatalf("empty CN EnsureSelfSignedCert: %v", err)
+	}
+	thirdPEM, err := os.ReadFile(certPath)
+	if err != nil {
+		t.Fatalf("read preserved cert: %v", err)
+	}
+	if string(thirdPEM) != string(firstPEM) {
+		t.Fatal("expected existing certificate to be preserved when CN is omitted")
+	}
+
+	// Changing CN should regenerate cert.crt with the new domain.
+	if _, _, err := EnsureSelfSignedCert(dir, "tobymg2.tkobs.top"); err != nil {
+		t.Fatalf("updated CN EnsureSelfSignedCert: %v", err)
+	}
+	updatedPEM, err := os.ReadFile(certPath)
+	if err != nil {
+		t.Fatalf("read updated cert: %v", err)
+	}
+	if string(updatedPEM) == string(firstPEM) {
+		t.Fatal("expected certificate to regenerate when CN changed")
+	}
+	block, _ := pem.Decode(updatedPEM)
+	if block == nil {
+		t.Fatal("expected valid PEM block after regeneration")
+	}
+	cert, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		t.Fatalf("parse updated cert: %v", err)
+	}
+	if cert.Subject.CommonName != "tobymg2.tkobs.top" {
+		t.Fatalf("CommonName = %q, want tobymg2.tkobs.top", cert.Subject.CommonName)
+	}
+}
+
 func TestStopAllProcessMatchingExcludesSelfAndTunx(t *testing.T) {
 	procRoot := t.TempDir()
 	baseDir := "/home/user/.tunx"

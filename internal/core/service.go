@@ -22,19 +22,25 @@ import (
 )
 
 // EnsureSelfSignedCert generates a local ECDSA self-signed certificate using Go crypto/x509
-// (eliminating external openssl dependency).
+// (eliminating external openssl dependency), regenerating when missing, expiring, or mismatched.
 func EnsureSelfSignedCert(baseDir string, commonName ...string) (certPath, keyPath string, err error) {
 	certPath = filepath.Join(baseDir, "cert.crt")
 	keyPath = filepath.Join(baseDir, "private.key")
+	wantCN := ""
+	if len(commonName) > 0 {
+		wantCN = strings.TrimSpace(commonName[0])
+	}
 	if _, e1 := os.Stat(certPath); e1 == nil {
 		if _, e2 := os.Stat(keyPath); e2 == nil {
-			return certPath, keyPath, nil
+			if certValidForCN(certPath, wantCN, time.Now()) {
+				return certPath, keyPath, nil
+			}
 		}
 	}
 
 	cn := "www.apple.com"
-	if len(commonName) > 0 && commonName[0] != "" {
-		cn = commonName[0]
+	if wantCN != "" {
+		cn = wantCN
 	}
 
 	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -69,6 +75,33 @@ func EnsureSelfSignedCert(baseDir string, commonName ...string) (certPath, keyPa
 		return "", "", err
 	}
 	return certPath, keyPath, nil
+}
+
+func certValidForCN(certPath, wantCN string, now time.Time) bool {
+	raw, err := os.ReadFile(certPath)
+	if err != nil {
+		return false
+	}
+	block, _ := pem.Decode(raw)
+	if block == nil {
+		return false
+	}
+	cert, err := x509.ParseCertificate(block.Bytes)
+	if err != nil || !now.Add(24*time.Hour).Before(cert.NotAfter) {
+		return false
+	}
+	if wantCN == "" {
+		return true
+	}
+	if cert.Subject.CommonName == wantCN {
+		return true
+	}
+	for _, d := range cert.DNSNames {
+		if d == wantCN {
+			return true
+		}
+	}
+	return false
 }
 
 // CertPinSHA256 computes the leaf certificate's SHA-256 fingerprint as lowercase hex

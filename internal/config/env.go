@@ -40,6 +40,10 @@ const (
 	ProtoSOPT ProtoKey = "sopt" // SOCKS5
 	ProtoMXPT ProtoKey = "mxpt" // Mixed (SOCKS5 + HTTP)
 	ProtoHTPT ProtoKey = "htpt" // HTTP Proxy
+
+	DefaultHY2JumpPorts    = "20000:30000"
+	DefaultHY2HopInterval  = "60s"
+	DefaultHY2HopSeconds   = 60
 )
 
 // WarpPolicy describes how Sing-box and Xray route outbound traffic.
@@ -97,6 +101,37 @@ type Config struct {
 var allProtos = []ProtoKey{
 	ProtoVLPT, ProtoXHPT, ProtoVXPT, ProtoVWPT, ProtoXUPT, ProtoXCPT, ProtoVWST, ProtoVGRT, ProtoVHPT, ProtoTRRP,
 	ProtoVMPT, ProtoVMST, ProtoTRPT, ProtoHYPT, ProtoTUPT, ProtoANPT, ProtoARPT, ProtoNVPT, ProtoSTPT, ProtoSSPT, ProtoSOPT, ProtoMXPT, ProtoHTPT,
+}
+
+// EffectiveHY2JumpPorts returns the active Hysteria2 port-hopping specification.
+// When Hysteria2 is enabled and no explicit range or opt-out ("off"/"none"/"-")
+// is set, it defaults to DefaultHY2JumpPorts ("20000:30000").
+func EffectiveHY2JumpPorts(c *Config) string {
+	if c == nil || c.Ports[ProtoHYPT] <= 0 {
+		return ""
+	}
+	raw := strings.TrimSpace(c.HYJumpPort)
+	if raw == "" {
+		return DefaultHY2JumpPorts
+	}
+	switch strings.ToLower(raw) {
+	case "off", "none", "-", "false", "0":
+		return ""
+	default:
+		return raw
+	}
+}
+
+// FormatSingboxPortRanges converts a tunx port-hopping spec (e.g. "20000:30000 35000")
+// into sing-box hysteria2 server_ports entries (e.g. ["20000-30000", "35000"]).
+func FormatSingboxPortRanges(raw string) []string {
+	cleaned := strings.ReplaceAll(strings.TrimSpace(raw), ",", " ")
+	fields := strings.Fields(cleaned)
+	out := make([]string, 0, len(fields))
+	for _, f := range fields {
+		out = append(out, strings.ReplaceAll(f, ":", "-"))
+	}
+	return out
 }
 
 // LoadFromEnv reads environment variables, allocates/persists ports and UUIDs under $HOME/.tunx.

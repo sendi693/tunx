@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"tunx/internal/config"
 )
 
 func TestWriteValidatedConfigPreservesExtension(t *testing.T) {
@@ -52,5 +54,19 @@ func TestWriteValidatedConfigCleansUpOnValidationError(t *testing.T) {
 	}
 	if _, statErr := os.Stat(filepath.Join(dir, "xr.json")); !os.IsNotExist(statErr) {
 		t.Fatalf("did not expect xr.json to be created on validation failure")
+	}
+}
+
+func TestNeedsAutoSNI(t *testing.T) {
+	if needsAutoSNI(nil) {
+		t.Fatal("expected false for nil config")
+	}
+	if needsAutoSNI(&config.Config{Ports: map[config.ProtoKey]int{config.ProtoSSPT: 8448, config.ProtoSOPT: 1080}}) {
+		t.Fatal("expected false for non-TLS/non-Reality protocols")
+	}
+	for _, k := range []config.ProtoKey{config.ProtoVLPT, config.ProtoHYPT, config.ProtoTUPT, config.ProtoANPT} {
+		if !needsAutoSNI(&config.Config{Ports: map[config.ProtoKey]int{k: 8443}}) {
+			t.Fatalf("expected true for protocol %s", k)
+		}
 	}
 }

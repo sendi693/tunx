@@ -326,9 +326,11 @@ func Generate(cfg *config.Config, xrKeys *xray.Keys, sbKeys *singbox.Keys, serve
 	if p := cfg.Ports[config.ProtoHYPT]; p > 0 {
 		name := prefix + "hy2-" + hostname
 		pass := cred(cfg.Passwords, config.ProtoHYPT, cfg.UUID)
+		jumpPorts := config.EffectiveHY2JumpPorts(cfg)
 		mport := ""
-		if cfg.HYJumpPort != "" {
-			mport = "&mport=" + url.QueryEscape(strings.ReplaceAll(cfg.HYJumpPort, " ", ","))
+		if jumpPorts != "" {
+			normalizedPorts := strings.Join(config.FormatSingboxPortRanges(jumpPorts), ",")
+			mport = "&mport=" + url.QueryEscape(normalizedPorts)
 		}
 		tlsParam := "insecure=1"
 		clashTLS := "skip-cert-verify: true"
@@ -349,9 +351,9 @@ func Generate(cfg *config.Config, xrKeys *xray.Keys, sbKeys *singbox.Keys, serve
 		allLinks = append(allLinks, link)
 		srLinks = append(srLinks, srLink)
 		portsLine := ""
-		if cfg.HYJumpPort != "" {
-			mihomoPorts := strings.ReplaceAll(strings.ReplaceAll(cfg.HYJumpPort, ":", "-"), " ", ",")
-			portsLine = fmt.Sprintf("\n    ports: %q", mihomoPorts)
+		if jumpPorts != "" {
+			mihomoPorts := strings.Join(config.FormatSingboxPortRanges(jumpPorts), ",")
+			portsLine = fmt.Sprintf("\n    ports: %q\n    hop-interval: %d", mihomoPorts, config.DefaultHY2HopSeconds)
 		}
 		clashProxies = append(clashProxies, fmt.Sprintf(`  - name: %q
     type: hysteria2
@@ -362,12 +364,17 @@ func Generate(cfg *config.Config, xrKeys *xray.Keys, sbKeys *singbox.Keys, serve
     %s`, name, serverIP, p, portsLine, pass, tlsSNI, clashObfs, clashTLS))
 		clashNames = append(clashNames, name)
 		sbHy2 := map[string]any{
-			"type":        "hysteria2",
-			"tag":         name,
-			"server":      serverIP,
-			"server_port": p,
-			"password":    pass,
-			"tls":         sbTLS(tlsSNI, b64Pin, []string{"h3"}),
+			"type":     "hysteria2",
+			"tag":      name,
+			"server":   serverIP,
+			"password": pass,
+			"tls":      sbTLS(tlsSNI, b64Pin, []string{"h3"}),
+		}
+		if jumpPorts != "" {
+			sbHy2["server_ports"] = config.FormatSingboxPortRanges(jumpPorts)
+			sbHy2["hop_interval"] = config.DefaultHY2HopInterval
+		} else {
+			sbHy2["server_port"] = p
 		}
 		if cfg.HY2Obfs != "" {
 			sbHy2["obfs"] = map[string]any{"type": "salamander", "password": cfg.HY2Obfs}
