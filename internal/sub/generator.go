@@ -61,10 +61,6 @@ func fetchIP(c *http.Client, endpoint string) string {
 // Generate creates jh.txt and subscription files (Base64, Shadowrocket, Clash/Mihomo YAML, Sing-box JSON).
 func Generate(cfg *config.Config, xrKeys *xray.Keys, sbKeys *singbox.Keys, serverIP string) (string, error) {
 	host := formatHost(serverIP)
-	hostname, _ := os.Hostname()
-	if hostname == "" {
-		hostname = "tunx"
-	}
 	prefix := ""
 	if cfg.NamePrefix != "" {
 		prefix = cfg.NamePrefix + "-"
@@ -89,7 +85,7 @@ func Generate(cfg *config.Config, xrKeys *xray.Keys, sbKeys *singbox.Keys, serve
 
 	// Xray-core protocols
 	if p := cfg.Ports[config.ProtoVLPT]; p > 0 && xrKeys != nil {
-		name := prefix + "vless-reality-" + hostname
+		name := prefix + "vless-reality"
 		link := fmt.Sprintf("vless://%s@%s:%d?encryption=%s&flow=xtls-rprx-vision&security=reality&sni=%s&fp=chrome&pbk=%s&sid=%s&type=tcp#%s",
 			cfg.UUID, host, p, url.QueryEscape(encVal), url.QueryEscape(cfg.RealitySNI),
 			url.QueryEscape(xrKeys.PublicKey), url.QueryEscape(xrKeys.ShortID), url.PathEscape(name))
@@ -130,7 +126,7 @@ func Generate(cfg *config.Config, xrKeys *xray.Keys, sbKeys *singbox.Keys, serve
 	}
 
 	if p := cfg.Ports[config.ProtoXHPT]; p > 0 && xrKeys != nil {
-		name := prefix + "vless-xhttp-reality-" + hostname
+		name := prefix + "vless-xhttp-reality"
 		path := "/" + cfg.UUID + "-xh"
 		link := fmt.Sprintf("vless://%s@%s:%d?encryption=%s&security=reality&sni=%s&fp=chrome&pbk=%s&sid=%s&type=xhttp&path=%s&mode=auto#%s",
 			cfg.UUID, host, p, url.QueryEscape(encVal), url.QueryEscape(cfg.RealitySNI),
@@ -139,7 +135,7 @@ func Generate(cfg *config.Config, xrKeys *xray.Keys, sbKeys *singbox.Keys, serve
 	}
 
 	if p := cfg.Ports[config.ProtoVXPT]; p > 0 && argoProto != string(config.ProtoVXPT) {
-		name := prefix + "vless-xhttp-" + hostname
+		name := prefix + "vless-xhttp"
 		path := "/" + cfg.UUID + "-vx"
 		link := fmt.Sprintf("vless://%s@%s:%d?encryption=%s&security=none&type=xhttp&path=%s&mode=auto#%s",
 			cfg.UUID, host, p, url.QueryEscape(encVal), url.QueryEscape(path), url.PathEscape(name))
@@ -147,7 +143,7 @@ func Generate(cfg *config.Config, xrKeys *xray.Keys, sbKeys *singbox.Keys, serve
 	}
 
 	if p := cfg.Ports[config.ProtoVWPT]; p > 0 && argoProto != string(config.ProtoVWPT) {
-		name := prefix + "vless-ws-" + hostname
+		name := prefix + "vless-ws"
 		path := "/" + cfg.UUID + "-vw"
 		link := fmt.Sprintf("vless://%s@%s:%d?encryption=%s&security=none&type=ws&path=%s#%s",
 			cfg.UUID, host, p, url.QueryEscape(encVal), url.QueryEscape(path), url.PathEscape(name))
@@ -167,7 +163,7 @@ func Generate(cfg *config.Config, xrKeys *xray.Keys, sbKeys *singbox.Keys, serve
 	}
 
 	if p := cfg.Ports[config.ProtoXUPT]; p > 0 {
-		name := prefix + "vless-xhttp-h3-" + hostname
+		name := prefix + "vless-xhttp-h3"
 		path := "/" + cfg.UUID + "-xu"
 		tlsQuery := "allowInsecure=1"
 		if hexPin != "" {
@@ -179,7 +175,7 @@ func Generate(cfg *config.Config, xrKeys *xray.Keys, sbKeys *singbox.Keys, serve
 	}
 
 	if p := cfg.Ports[config.ProtoXCPT]; p > 0 {
-		name := prefix + "vless-xhttp-h2-" + hostname
+		name := prefix + "vless-xhttp-h2"
 		path := "/" + cfg.UUID + "-xc"
 		tlsQuery := "allowInsecure=1"
 		if hexPin != "" {
@@ -191,7 +187,7 @@ func Generate(cfg *config.Config, xrKeys *xray.Keys, sbKeys *singbox.Keys, serve
 	}
 
 	if p := cfg.Ports[config.ProtoVWST]; p > 0 {
-		name := prefix + "vless-ws-tls-" + hostname
+		name := prefix + "vless-ws-tls"
 		path := "/" + cfg.UUID + "-vws"
 		tlsQuery := "allowInsecure=1"
 		clashTLS := "skip-cert-verify: true"
@@ -221,7 +217,7 @@ func Generate(cfg *config.Config, xrKeys *xray.Keys, sbKeys *singbox.Keys, serve
 	}
 
 	if p := cfg.Ports[config.ProtoVGRT]; p > 0 && xrKeys != nil {
-		name := prefix + "vless-grpc-reality-" + hostname
+		name := prefix + "vless-grpc-reality"
 		svc := cfg.UUID + "-grpc"
 		link := fmt.Sprintf("vless://%s@%s:%d?encryption=%s&security=reality&sni=%s&fp=chrome&pbk=%s&sid=%s&type=grpc&serviceName=%s#%s",
 			cfg.UUID, host, p, url.QueryEscape(encVal), url.QueryEscape(cfg.RealitySNI),
@@ -248,7 +244,7 @@ func Generate(cfg *config.Config, xrKeys *xray.Keys, sbKeys *singbox.Keys, serve
 	}
 
 	if p := cfg.Ports[config.ProtoVHPT]; p > 0 {
-		name := prefix + "vless-httpupgrade-" + hostname
+		name := prefix + "vless-httpupgrade"
 		path := "/" + cfg.UUID + "-hu"
 		link := fmt.Sprintf("vless://%s@%s:%d?encryption=%s&security=none&type=httpupgrade&path=%s#%s",
 			cfg.UUID, host, p, url.QueryEscape(encVal), url.QueryEscape(path), url.PathEscape(name))
@@ -257,7 +253,7 @@ func Generate(cfg *config.Config, xrKeys *xray.Keys, sbKeys *singbox.Keys, serve
 	}
 
 	if p := cfg.Ports[config.ProtoTRRP]; p > 0 && xrKeys != nil {
-		name := prefix + "trojan-reality-" + hostname
+		name := prefix + "trojan-reality"
 		pass := cred(cfg.Passwords, config.ProtoTRRP, cfg.UUID)
 		link := fmt.Sprintf("trojan://%s@%s:%d?security=reality&sni=%s&fp=chrome&pbk=%s&sid=%s&type=tcp#%s",
 			url.User(pass).String(), host, p, url.QueryEscape(cfg.RealitySNI),
@@ -281,7 +277,7 @@ func Generate(cfg *config.Config, xrKeys *xray.Keys, sbKeys *singbox.Keys, serve
 
 	// Sing-box protocols
 	if p := cfg.Ports[config.ProtoVMPT]; p > 0 && argoProto != string(config.ProtoVMPT) {
-		name := prefix + "vmess-ws-" + hostname
+		name := prefix + "vmess-ws"
 		path := "/" + cfg.UUID + "-vm"
 		vmObj := map[string]any{
 			"v":    "2",
@@ -325,7 +321,7 @@ func Generate(cfg *config.Config, xrKeys *xray.Keys, sbKeys *singbox.Keys, serve
 	}
 
 	if p := cfg.Ports[config.ProtoHYPT]; p > 0 {
-		name := prefix + "hy2-" + hostname
+		name := prefix + "hysteria2"
 		pass := cred(cfg.Passwords, config.ProtoHYPT, cfg.UUID)
 		jumpPorts := config.EffectiveHY2JumpPorts(cfg)
 		mport := ""
@@ -385,7 +381,7 @@ func Generate(cfg *config.Config, xrKeys *xray.Keys, sbKeys *singbox.Keys, serve
 	}
 
 	if p := cfg.Ports[config.ProtoTUPT]; p > 0 {
-		name := prefix + "tuic-" + hostname
+		name := prefix + "tuic"
 		pass := cred(cfg.Passwords, config.ProtoTUPT, cfg.UUID)
 		clashTLS := "skip-cert-verify: true"
 		if hexPin != "" {
@@ -420,7 +416,7 @@ func Generate(cfg *config.Config, xrKeys *xray.Keys, sbKeys *singbox.Keys, serve
 	}
 
 	if p := cfg.Ports[config.ProtoANPT]; p > 0 {
-		name := prefix + "anytls-" + hostname
+		name := prefix + "anytls"
 		pass := cred(cfg.Passwords, config.ProtoANPT, cfg.UUID)
 		clashTLS := "skip-cert-verify: true"
 		if hexPin != "" {
@@ -452,7 +448,7 @@ func Generate(cfg *config.Config, xrKeys *xray.Keys, sbKeys *singbox.Keys, serve
 	}
 
 	if p := cfg.Ports[config.ProtoARPT]; p > 0 && sbKeys != nil {
-		name := prefix + "any-reality-" + hostname
+		name := prefix + "anytls-reality"
 		pass := cred(cfg.Passwords, config.ProtoARPT, cfg.UUID)
 		link := fmt.Sprintf("anytls://%s@%s:%d?security=reality&sni=%s&fp=chrome&pbk=%s&sid=%s#%s",
 			url.User(pass).String(), host, p, url.QueryEscape(cfg.RealitySNI),
@@ -475,7 +471,7 @@ func Generate(cfg *config.Config, xrKeys *xray.Keys, sbKeys *singbox.Keys, serve
 	}
 
 	if p := cfg.Ports[config.ProtoNVPT]; p > 0 {
-		name := prefix + "naive-" + hostname
+		name := prefix + "naive"
 		user := cred(cfg.Usernames, config.ProtoNVPT, cfg.UUID)
 		pass := cred(cfg.Passwords, config.ProtoNVPT, cfg.UUID)
 		link := fmt.Sprintf("naive+https://%s@%s:%d#%s",
@@ -484,7 +480,7 @@ func Generate(cfg *config.Config, xrKeys *xray.Keys, sbKeys *singbox.Keys, serve
 	}
 
 	if p := cfg.Ports[config.ProtoSSPT]; p > 0 && sbKeys != nil {
-		name := prefix + "ss2022-" + hostname
+		name := prefix + "ss2022"
 		auth := base64.RawURLEncoding.EncodeToString([]byte("2022-blake3-aes-128-gcm:" + sbKeys.SS2022Key))
 		link := fmt.Sprintf("ss://%s@%s:%d#%s", auth, host, p, url.PathEscape(name))
 		allLinks = append(allLinks, link)
@@ -509,7 +505,7 @@ func Generate(cfg *config.Config, xrKeys *xray.Keys, sbKeys *singbox.Keys, serve
 	}
 
 	if p := cfg.Ports[config.ProtoSOPT]; p > 0 {
-		name := prefix + "socks5-" + hostname
+		name := prefix + "socks5"
 		user := cred(cfg.Usernames, config.ProtoSOPT, cfg.UUID)
 		pass := cred(cfg.Passwords, config.ProtoSOPT, cfg.UUID)
 		auth := base64.RawURLEncoding.EncodeToString([]byte(user + ":" + pass))
@@ -536,7 +532,7 @@ func Generate(cfg *config.Config, xrKeys *xray.Keys, sbKeys *singbox.Keys, serve
 	}
 
 	if p := cfg.Ports[config.ProtoVMST]; p > 0 {
-		name := prefix + "vmess-ws-tls-" + hostname
+		name := prefix + "vmess-ws-tls"
 		path := "/" + cfg.UUID + "-vms"
 		vmObj := map[string]any{
 			"v":             "2",
@@ -590,7 +586,7 @@ func Generate(cfg *config.Config, xrKeys *xray.Keys, sbKeys *singbox.Keys, serve
 	}
 
 	if p := cfg.Ports[config.ProtoTRPT]; p > 0 {
-		name := prefix + "trojan-" + hostname
+		name := prefix + "trojan-tls"
 		pass := cred(cfg.Passwords, config.ProtoTRPT, cfg.UUID)
 		clashTLS := "skip-cert-verify: true"
 		if hexPin != "" {
@@ -621,7 +617,7 @@ func Generate(cfg *config.Config, xrKeys *xray.Keys, sbKeys *singbox.Keys, serve
 	}
 
 	if p := cfg.Ports[config.ProtoSTPT]; p > 0 && sbKeys != nil && sbKeys.SS2022Key != "" {
-		name := prefix + "shadowtls-" + hostname
+		name := prefix + "ss2022-shadowtls"
 		stPass := cred(cfg.Passwords, config.ProtoSTPT, cfg.UUID)
 		auth := base64.RawURLEncoding.EncodeToString([]byte("2022-blake3-aes-128-gcm:" + sbKeys.SS2022Key))
 		pluginOpts := fmt.Sprintf(`{"host":%q,"password":%q,"version":"3"}`, cfg.RealitySNI, stPass)
@@ -661,7 +657,7 @@ func Generate(cfg *config.Config, xrKeys *xray.Keys, sbKeys *singbox.Keys, serve
 	}
 
 	if p := cfg.Ports[config.ProtoMXPT]; p > 0 {
-		name := prefix + "mixed-" + hostname
+		name := prefix + "mixed-socks5"
 		user := cred(cfg.Usernames, config.ProtoMXPT, cfg.UUID)
 		pass := cred(cfg.Passwords, config.ProtoMXPT, cfg.UUID)
 		auth := base64.RawURLEncoding.EncodeToString([]byte(user + ":" + pass))
@@ -671,7 +667,7 @@ func Generate(cfg *config.Config, xrKeys *xray.Keys, sbKeys *singbox.Keys, serve
 	}
 
 	if p := cfg.Ports[config.ProtoHTPT]; p > 0 {
-		name := prefix + "http-" + hostname
+		name := prefix + "https"
 		user := cred(cfg.Usernames, config.ProtoHTPT, cfg.UUID)
 		pass := cred(cfg.Passwords, config.ProtoHTPT, cfg.UUID)
 		link := fmt.Sprintf("https://%s@%s:%d#%s", url.UserPassword(user, pass).String(), host, p, url.PathEscape(name))
@@ -687,7 +683,7 @@ func Generate(cfg *config.Config, xrKeys *xray.Keys, sbKeys *singbox.Keys, serve
 		clashNames = append(clashNames, name)
 	}
 
-	appendArgoNodes(cfg, encVal, clashEnc, prefix, hostname, &allLinks, &srLinks, &clashProxies, &clashNames, &sbOutbounds, &sbTags)
+	appendArgoNodes(cfg, encVal, clashEnc, prefix, &allLinks, &srLinks, &clashProxies, &clashNames, &sbOutbounds, &sbTags)
 
 	var summary strings.Builder
 	summary.WriteString("=== Single Node Links ===\n")
@@ -777,8 +773,11 @@ dns:
     - 223.5.5.5
     - 119.29.29.29
   proxy-server-nameserver:
-    - 223.5.5.5
-    - 119.29.29.29
+    - https://223.5.5.5/dns-query
+    - https://doh.pub/dns-query
+  direct-nameserver:
+    - https://223.5.5.5/dns-query
+    - https://doh.pub/dns-query
   nameserver:
     - https://dns.alidns.com/dns-query
     - https://doh.pub/dns-query
@@ -853,7 +852,7 @@ func buildSingboxClientJSON(outbounds []map[string]any, tags []string) ([]byte, 
 			"servers": []map[string]any{
 				{
 					"tag":    "dns-direct",
-					"type":   "udp",
+					"type":   "https",
 					"server": "223.5.5.5",
 				},
 				remoteDNS,
@@ -969,7 +968,7 @@ func writePrivateFile(path string, data []byte) error {
 	return os.WriteFile(path, data, 0o600)
 }
 
-func appendArgoNodes(cfg *config.Config, encVal, clashEnc, prefix, hostname string, allLinks, srLinks, clashProxies, clashNames *[]string, sbOutbounds *[]map[string]any, sbTags *[]string) {
+func appendArgoNodes(cfg *config.Config, encVal, clashEnc, prefix string, allLinks, srLinks, clashProxies, clashNames *[]string, sbOutbounds *[]map[string]any, sbTags *[]string) {
 	if cfg == nil {
 		return
 	}
@@ -994,14 +993,14 @@ func appendArgoNodes(cfg *config.Config, encVal, clashEnc, prefix, hostname stri
 			continue
 		}
 		epHost := formatHost(ep)
-		suffix := hostname
+		suffix := ""
 		if useIPSuffix {
-			suffix = ep + "-" + hostname
+			suffix = "-" + ep
 		}
 
 		switch config.ProtoKey(argoProto) {
 		case config.ProtoVWPT:
-			name := prefix + "argo-vless-ws-" + suffix
+			name := prefix + "argo-vless-ws" + suffix
 			path := "/" + cfg.UUID + "-vw"
 			link := fmt.Sprintf("vless://%s@%s:443?encryption=%s&security=tls&sni=%s&fp=chrome&alpn=http%%2F1.1&type=ws&host=%s&path=%s#%s",
 				cfg.UUID, epHost, url.QueryEscape(encVal), url.QueryEscape(argoDomain), url.QueryEscape(argoDomain), url.QueryEscape(path), url.PathEscape(name))
@@ -1043,7 +1042,7 @@ func appendArgoNodes(cfg *config.Config, encVal, clashEnc, prefix, hostname stri
 			*sbTags = append(*sbTags, name)
 
 		case config.ProtoVMPT:
-			name := prefix + "argo-vmess-ws-" + suffix
+			name := prefix + "argo-vmess-ws" + suffix
 			path := "/" + cfg.UUID + "-vm"
 			vmObj := map[string]any{
 				"v":    "2",
@@ -1104,7 +1103,7 @@ func appendArgoNodes(cfg *config.Config, encVal, clashEnc, prefix, hostname stri
 			*sbTags = append(*sbTags, name)
 
 		case config.ProtoVXPT:
-			name := prefix + "argo-vless-xhttp-" + suffix
+			name := prefix + "argo-vless-xhttp" + suffix
 			path := "/" + cfg.UUID + "-vx"
 			link := fmt.Sprintf("vless://%s@%s:443?encryption=%s&security=tls&sni=%s&fp=chrome&type=xhttp&host=%s&path=%s&mode=auto#%s",
 				cfg.UUID, epHost, url.QueryEscape(encVal), url.QueryEscape(argoDomain), url.QueryEscape(argoDomain), url.QueryEscape(path), url.PathEscape(name))

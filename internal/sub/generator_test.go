@@ -187,6 +187,9 @@ func TestGenerateAllFormats(t *testing.T) {
 	if !strings.Contains(string(clashYAML), "DOMAIN,dns.google,PROXY") || !strings.Contains(string(clashYAML), "DOMAIN,dns.alidns.com,DIRECT") {
 		t.Fatalf("clash.yaml missing split DNS routing rules:\n%s", string(clashYAML))
 	}
+	if !strings.Contains(string(clashYAML), "direct-nameserver:") || !strings.Contains(string(clashYAML), "https://223.5.5.5/dns-query") {
+		t.Fatalf("clash.yaml missing DoH proxy/direct nameserver:\n%s", string(clashYAML))
+	}
 	if !strings.Contains(string(clashYAML), "support-x25519mlkem768: true") {
 		t.Fatalf("clash.yaml missing support-x25519mlkem768 for Xray 26.9.8+ Reality:\n%s", string(clashYAML))
 	}
@@ -216,6 +219,9 @@ func TestGenerateAllFormats(t *testing.T) {
 	}
 	if !strings.Contains(string(sbJSON), `"dns-direct"`) || !strings.Contains(string(sbJSON), `"dns-remote"`) || !strings.Contains(string(sbJSON), `"hijack-dns"`) {
 		t.Fatalf("singbox.json missing split DNS config:\n%s", string(sbJSON))
+	}
+	if !strings.Contains(string(sbJSON), `"type": "https"`) {
+		t.Fatalf("singbox.json dns-direct should use https DoH:\n%s", string(sbJSON))
 	}
 	if strings.Contains(string(sbJSON), `"tun-in"`) {
 		t.Fatalf("singbox.json should not hardcode a tun inbound:\n%s", string(sbJSON))
@@ -352,5 +358,58 @@ func TestGenerateArgoNodes(t *testing.T) {
 	}
 	if !strings.Contains(string(sbJSON), `"server_port": 443`) || !strings.Contains(string(sbJSON), `"server_name": "ws.example.com"`) {
 		t.Fatalf("singbox.json missing Argo TLS outbound:\n%s", string(sbJSON))
+	}
+}
+
+func TestGenerateProtocolAliasesNoHostname(t *testing.T) {
+	tmp := t.TempDir()
+	u, err := config.GenerateUUIDv4()
+	if err != nil {
+		t.Fatalf("generate uuid: %v", err)
+	}
+	hostname, _ := os.Hostname()
+	cfg := &config.Config{
+		BaseDir:    tmp,
+		SubDir:     filepath.Join(tmp, "sub"),
+		UUID:       u,
+		RealitySNI: "example.org",
+		SubEnabled: true,
+		SubID:      "alias-sub",
+		SubPort:    18080,
+		Ports: map[config.ProtoKey]int{
+			config.ProtoVLPT: 443,
+			config.ProtoHYPT: 8443,
+			config.ProtoARPT: 11443,
+			config.ProtoTRPT: 7443,
+			config.ProtoSTPT: 12442,
+			config.ProtoMXPT: 1081,
+			config.ProtoHTPT: 8080,
+		},
+	}
+	xrKeys := &xray.Keys{PublicKey: "pub", ShortID: "12345678", Encryption: "none"}
+	sbKeys := &singbox.Keys{PublicKey: "sbpub", ShortID: "87654321", SS2022Key: "test-ss2022-key"}
+
+	summary, err := Generate(cfg, xrKeys, sbKeys, "1.2.3.4")
+	if err != nil {
+		t.Fatalf("Generate failed: %v", err)
+	}
+
+	if hostname != "" && strings.Contains(summary, hostname) {
+		t.Fatalf("generated links must not contain OS hostname %q:\n%s", hostname, summary)
+	}
+
+	expectedFragments := []string{
+		"#vless-reality\n",
+		"#hysteria2\n",
+		"#anytls-reality\n",
+		"#trojan-tls\n",
+		"#ss2022-shadowtls\n",
+		"#mixed-socks5\n",
+		"#https\n",
+	}
+	for _, want := range expectedFragments {
+		if !strings.Contains(summary, want) {
+			t.Fatalf("expected fragment %q in summary:\n%s", want, summary)
+		}
 	}
 }
