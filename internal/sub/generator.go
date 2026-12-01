@@ -827,7 +827,7 @@ proxies:
 	for _, n := range names {
 		b.WriteString(fmt.Sprintf("      - %q\n", n))
 	}
-	b.WriteString("\nrules:\n  - AND,((NETWORK,UDP),(DST-PORT,443)),REJECT\n  - IP-CIDR,127.0.0.0/8,DIRECT,no-resolve\n  - IP-CIDR,10.0.0.0/8,DIRECT,no-resolve\n  - IP-CIDR,172.16.0.0/12,DIRECT,no-resolve\n  - IP-CIDR,192.168.0.0/16,DIRECT,no-resolve\n  - IP-CIDR,223.5.5.5/32,DIRECT,no-resolve\n  - IP-CIDR,119.29.29.29/32,DIRECT,no-resolve\n  - DOMAIN,dns.alidns.com,DIRECT\n  - DOMAIN,doh.pub,DIRECT\n  - DOMAIN,dns.google,PROXY\n  - IP-CIDR,1.1.1.1/32,PROXY,no-resolve\n  - IP-CIDR,8.8.8.8/32,PROXY,no-resolve\n  - IP-CIDR,8.8.4.4/32,PROXY,no-resolve\n  - DOMAIN-SUFFIX,cn,DIRECT\n  - DOMAIN-SUFFIX,waveshare.net,DIRECT\n  - DOMAIN,docs.waveshare.net,DIRECT\n  - GEOIP,CN,DIRECT\n  - MATCH,PROXY\n")
+	b.WriteString("\nrules:\n  - IP-CIDR,127.0.0.0/8,DIRECT,no-resolve\n  - IP-CIDR,10.0.0.0/8,DIRECT,no-resolve\n  - IP-CIDR,172.16.0.0/12,DIRECT,no-resolve\n  - IP-CIDR,192.168.0.0/16,DIRECT,no-resolve\n  - IP-CIDR,223.5.5.5/32,DIRECT,no-resolve\n  - IP-CIDR,119.29.29.29/32,DIRECT,no-resolve\n  - DOMAIN,dns.alidns.com,DIRECT\n  - DOMAIN,doh.pub,DIRECT\n  - DOMAIN,dns.google,PROXY\n  - IP-CIDR,1.1.1.1/32,PROXY,no-resolve\n  - IP-CIDR,8.8.8.8/32,PROXY,no-resolve\n  - IP-CIDR,8.8.4.4/32,PROXY,no-resolve\n  - DOMAIN-SUFFIX,cn,DIRECT\n  - DOMAIN-SUFFIX,waveshare.net,DIRECT\n  - DOMAIN,docs.waveshare.net,DIRECT\n  - GEOIP,CN,DIRECT\n  - MATCH,PROXY\n")
 	return b.String()
 }
 
@@ -911,7 +911,6 @@ func buildSingboxClientJSON(outbounds []map[string]any, tags []string) ([]byte, 
 			"rules": []map[string]any{
 				{"action": "sniff"},
 				{"protocol": "dns", "action": "hijack-dns"},
-				{"network": "udp", "port": 443, "action": "reject"},
 				{"ip_is_private": true, "outbound": "direct"},
 				{"domain": []string{"docs.waveshare.net"}, "outbound": "direct"},
 				{"domain_suffix": []string{"waveshare.net"}, "outbound": "direct"},
