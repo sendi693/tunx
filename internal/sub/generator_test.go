@@ -178,22 +178,22 @@ func TestGenerateAllFormats(t *testing.T) {
 	if strings.Contains(string(clashYAML), "www.bing.com") {
 		t.Fatalf("clash.yaml should not hardcode www.bing.com:\n%s", string(clashYAML))
 	}
-	if !strings.Contains(string(clashYAML), "GEOIP,CN,DIRECT") {
+	if !strings.Contains(string(clashYAML), "GEOIP,CN,🎯 DIRECT") {
 		t.Fatalf("clash.yaml missing basic CN routing rule")
 	}
 	if !strings.Contains(string(clashYAML), "enhanced-mode: fake-ip") || !strings.Contains(string(clashYAML), "respect-rules: true") {
 		t.Fatalf("clash.yaml missing TUN-compatible split DNS block:\n%s", string(clashYAML))
 	}
-	if !strings.Contains(string(clashYAML), "DOMAIN,dns.google,PROXY") || !strings.Contains(string(clashYAML), "DOMAIN,dns.alidns.com,DIRECT") {
+	if !strings.Contains(string(clashYAML), "DOMAIN,dns.google,🚀 PROXY") || !strings.Contains(string(clashYAML), "DOMAIN,dns.alidns.com,🎯 DIRECT") {
 		t.Fatalf("clash.yaml missing split DNS routing rules:\n%s", string(clashYAML))
 	}
 	if !strings.Contains(string(clashYAML), "direct-nameserver:") || !strings.Contains(string(clashYAML), "https://223.5.5.5/dns-query") {
 		t.Fatalf("clash.yaml missing DoH proxy/direct nameserver:\n%s", string(clashYAML))
 	}
-	if !strings.Contains(string(clashYAML), "nameserver-policy:") || !strings.Contains(string(clashYAML), "DOMAIN-SUFFIX,cn,DIRECT") || !strings.Contains(string(clashYAML), "DOMAIN-SUFFIX,waveshare.net,DIRECT") || !strings.Contains(string(clashYAML), "DOMAIN,docs.waveshare.net,DIRECT") {
+	if !strings.Contains(string(clashYAML), "nameserver-policy:") || !strings.Contains(string(clashYAML), "DOMAIN-SUFFIX,cn,🎯 DIRECT") || !strings.Contains(string(clashYAML), "DOMAIN-SUFFIX,waveshare.net,🎯 DIRECT") || !strings.Contains(string(clashYAML), "DOMAIN,docs.waveshare.net,🎯 DIRECT") {
 		t.Fatalf("clash.yaml missing leak-free nameserver-policy or direct rules:\n%s", string(clashYAML))
 	}
-	if !strings.Contains(string(clashYAML), "DOMAIN-SUFFIX,chatgpt.com,PROXY") || !strings.Contains(string(clashYAML), "DOMAIN-SUFFIX,claude.ai,PROXY") {
+	if !strings.Contains(string(clashYAML), "DOMAIN-SUFFIX,chatgpt.com,🚀 PROXY") || !strings.Contains(string(clashYAML), "DOMAIN-SUFFIX,claude.ai,🚀 PROXY") {
 		t.Fatalf("clash.yaml missing ChatGPT/Claude proxy rules:\n%s", string(clashYAML))
 	}
 	if strings.Contains(string(clashYAML), "fallback-filter:") {

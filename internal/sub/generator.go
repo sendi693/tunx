@@ -854,22 +854,23 @@ proxies:
 			b.WriteString(p + "\n")
 		}
 	}
-	b.WriteString("\nproxy-groups:\n  - name: PROXY\n    type: select\n    proxies:\n      - AUTO\n")
+	b.WriteString("\nproxy-groups:\n  - name: 🚀 PROXY\n    type: select\n    proxies:\n      - ⚡ AUTO\n")
 	for _, n := range names {
 		b.WriteString(fmt.Sprintf("      - %q\n", n))
 	}
-	b.WriteString("  - name: AUTO\n    type: url-test\n    url: http://www.gstatic.com/generate_204\n    interval: 300\n    proxies:\n")
+	b.WriteString("  - name: ⚡ AUTO\n    type: url-test\n    url: http://www.gstatic.com/generate_204\n    interval: 300\n    proxies:\n")
 	for _, n := range names {
 		b.WriteString(fmt.Sprintf("      - %q\n", n))
 	}
-	b.WriteString("\nrules:\n  - IP-CIDR,127.0.0.0/8,DIRECT,no-resolve\n  - IP-CIDR,10.0.0.0/8,DIRECT,no-resolve\n  - IP-CIDR,172.16.0.0/12,DIRECT,no-resolve\n  - IP-CIDR,192.168.0.0/16,DIRECT,no-resolve\n  - IP-CIDR,223.5.5.5/32,DIRECT,no-resolve\n  - IP-CIDR,119.29.29.29/32,DIRECT,no-resolve\n  - DOMAIN,dns.alidns.com,DIRECT\n  - DOMAIN,doh.pub,DIRECT\n  - DOMAIN,dns.google,PROXY\n  - IP-CIDR,1.1.1.1/32,PROXY,no-resolve\n  - IP-CIDR,8.8.8.8/32,PROXY,no-resolve\n  - IP-CIDR,8.8.4.4/32,PROXY,no-resolve\n")
+	b.WriteString("  - name: 🎯 DIRECT\n    type: select\n    proxies:\n      - DIRECT\n")
+	b.WriteString("\nrules:\n  - IP-CIDR,127.0.0.0/8,🎯 DIRECT,no-resolve\n  - IP-CIDR,10.0.0.0/8,🎯 DIRECT,no-resolve\n  - IP-CIDR,172.16.0.0/12,🎯 DIRECT,no-resolve\n  - IP-CIDR,192.168.0.0/16,🎯 DIRECT,no-resolve\n  - IP-CIDR,223.5.5.5/32,🎯 DIRECT,no-resolve\n  - IP-CIDR,119.29.29.29/32,🎯 DIRECT,no-resolve\n  - DOMAIN,dns.alidns.com,🎯 DIRECT\n  - DOMAIN,doh.pub,🎯 DIRECT\n  - DOMAIN,dns.google,🚀 PROXY\n  - IP-CIDR,1.1.1.1/32,🚀 PROXY,no-resolve\n  - IP-CIDR,8.8.8.8/32,🚀 PROXY,no-resolve\n  - IP-CIDR,8.8.4.4/32,🚀 PROXY,no-resolve\n")
 	for _, d := range aiProxyDomainSuffixes {
-		b.WriteString("  - DOMAIN-SUFFIX," + d + ",PROXY\n")
+		b.WriteString("  - DOMAIN-SUFFIX," + d + ",🚀 PROXY\n")
 	}
 	for _, d := range aiProxyExactDomains {
-		b.WriteString("  - DOMAIN," + d + ",PROXY\n")
+		b.WriteString("  - DOMAIN," + d + ",🚀 PROXY\n")
 	}
-	b.WriteString("  - DOMAIN-SUFFIX,cn,DIRECT\n  - DOMAIN-SUFFIX,waveshare.net,DIRECT\n  - DOMAIN,docs.waveshare.net,DIRECT\n  - GEOIP,CN,DIRECT\n  - MATCH,PROXY\n")
+	b.WriteString("  - DOMAIN-SUFFIX,cn,🎯 DIRECT\n  - DOMAIN-SUFFIX,waveshare.net,🎯 DIRECT\n  - DOMAIN,docs.waveshare.net,🎯 DIRECT\n  - GEOIP,CN,🎯 DIRECT\n  - MATCH,🚀 PROXY\n")
 	return b.String()
 }
 
