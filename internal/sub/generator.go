@@ -779,14 +779,36 @@ dns:
     - https://223.5.5.5/dns-query
     - https://doh.pub/dns-query
   nameserver:
-    - https://dns.alidns.com/dns-query
-    - https://doh.pub/dns-query
-  fallback:
     - https://dns.google/dns-query
     - https://1.1.1.1/dns-query
-  fallback-filter:
-    geoip: true
-    geoip-code: CN
+  nameserver-policy:
+    "+.cn":
+      - https://223.5.5.5/dns-query
+      - https://doh.pub/dns-query
+    "+.qq.com":
+      - https://223.5.5.5/dns-query
+      - https://doh.pub/dns-query
+    "+.taobao.com":
+      - https://223.5.5.5/dns-query
+      - https://doh.pub/dns-query
+    "+.jd.com":
+      - https://223.5.5.5/dns-query
+      - https://doh.pub/dns-query
+    "+.bilibili.com":
+      - https://223.5.5.5/dns-query
+      - https://doh.pub/dns-query
+    "+.baidu.com":
+      - https://223.5.5.5/dns-query
+      - https://doh.pub/dns-query
+    "+.163.com":
+      - https://223.5.5.5/dns-query
+      - https://doh.pub/dns-query
+    "+.waveshare.net":
+      - https://223.5.5.5/dns-query
+      - https://doh.pub/dns-query
+    "docs.waveshare.net":
+      - https://223.5.5.5/dns-query
+      - https://doh.pub/dns-query
 
 proxies:
 `)
@@ -805,7 +827,7 @@ proxies:
 	for _, n := range names {
 		b.WriteString(fmt.Sprintf("      - %q\n", n))
 	}
-	b.WriteString("\nrules:\n  - AND,((NETWORK,UDP),(DST-PORT,443)),REJECT\n  - IP-CIDR,127.0.0.0/8,DIRECT,no-resolve\n  - IP-CIDR,10.0.0.0/8,DIRECT,no-resolve\n  - IP-CIDR,172.16.0.0/12,DIRECT,no-resolve\n  - IP-CIDR,192.168.0.0/16,DIRECT,no-resolve\n  - IP-CIDR,223.5.5.5/32,DIRECT,no-resolve\n  - IP-CIDR,119.29.29.29/32,DIRECT,no-resolve\n  - DOMAIN,dns.alidns.com,DIRECT\n  - DOMAIN,doh.pub,DIRECT\n  - DOMAIN,dns.google,PROXY\n  - IP-CIDR,1.1.1.1/32,PROXY,no-resolve\n  - IP-CIDR,8.8.8.8/32,PROXY,no-resolve\n  - IP-CIDR,8.8.4.4/32,PROXY,no-resolve\n  - GEOIP,CN,DIRECT\n  - MATCH,PROXY\n")
+	b.WriteString("\nrules:\n  - AND,((NETWORK,UDP),(DST-PORT,443)),REJECT\n  - IP-CIDR,127.0.0.0/8,DIRECT,no-resolve\n  - IP-CIDR,10.0.0.0/8,DIRECT,no-resolve\n  - IP-CIDR,172.16.0.0/12,DIRECT,no-resolve\n  - IP-CIDR,192.168.0.0/16,DIRECT,no-resolve\n  - IP-CIDR,223.5.5.5/32,DIRECT,no-resolve\n  - IP-CIDR,119.29.29.29/32,DIRECT,no-resolve\n  - DOMAIN,dns.alidns.com,DIRECT\n  - DOMAIN,doh.pub,DIRECT\n  - DOMAIN,dns.google,PROXY\n  - IP-CIDR,1.1.1.1/32,PROXY,no-resolve\n  - IP-CIDR,8.8.8.8/32,PROXY,no-resolve\n  - IP-CIDR,8.8.4.4/32,PROXY,no-resolve\n  - DOMAIN-SUFFIX,cn,DIRECT\n  - DOMAIN-SUFFIX,waveshare.net,DIRECT\n  - DOMAIN,docs.waveshare.net,DIRECT\n  - GEOIP,CN,DIRECT\n  - MATCH,PROXY\n")
 	return b.String()
 }
 
@@ -858,6 +880,8 @@ func buildSingboxClientJSON(outbounds []map[string]any, tags []string) ([]byte, 
 				remoteDNS,
 			},
 			"rules": []map[string]any{
+				{"domain": []string{"docs.waveshare.net"}, "server": "dns-direct"},
+				{"domain_suffix": []string{"waveshare.net"}, "server": "dns-direct"},
 				{"rule_set": "geosite-cn", "server": "dns-direct"},
 			},
 			"strategy": "ipv4_only",
@@ -889,6 +913,8 @@ func buildSingboxClientJSON(outbounds []map[string]any, tags []string) ([]byte, 
 				{"protocol": "dns", "action": "hijack-dns"},
 				{"network": "udp", "port": 443, "action": "reject"},
 				{"ip_is_private": true, "outbound": "direct"},
+				{"domain": []string{"docs.waveshare.net"}, "outbound": "direct"},
+				{"domain_suffix": []string{"waveshare.net"}, "outbound": "direct"},
 				{"rule_set": []string{"geosite-cn", "geoip-cn"}, "outbound": "direct"},
 			},
 			"default_domain_resolver": "dns-direct",

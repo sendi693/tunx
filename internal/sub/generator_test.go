@@ -190,6 +190,12 @@ func TestGenerateAllFormats(t *testing.T) {
 	if !strings.Contains(string(clashYAML), "direct-nameserver:") || !strings.Contains(string(clashYAML), "https://223.5.5.5/dns-query") {
 		t.Fatalf("clash.yaml missing DoH proxy/direct nameserver:\n%s", string(clashYAML))
 	}
+	if !strings.Contains(string(clashYAML), "nameserver-policy:") || !strings.Contains(string(clashYAML), "DOMAIN-SUFFIX,cn,DIRECT") || !strings.Contains(string(clashYAML), "DOMAIN-SUFFIX,waveshare.net,DIRECT") || !strings.Contains(string(clashYAML), "DOMAIN,docs.waveshare.net,DIRECT") {
+		t.Fatalf("clash.yaml missing leak-free nameserver-policy or direct rules:\n%s", string(clashYAML))
+	}
+	if strings.Contains(string(clashYAML), "fallback-filter:") {
+		t.Fatalf("clash.yaml should not use domestic-primary fallback-filter that leaks foreign queries:\n%s", string(clashYAML))
+	}
 	if !strings.Contains(string(clashYAML), "support-x25519mlkem768: true") {
 		t.Fatalf("clash.yaml missing support-x25519mlkem768 for Xray 26.9.8+ Reality:\n%s", string(clashYAML))
 	}
@@ -220,8 +226,8 @@ func TestGenerateAllFormats(t *testing.T) {
 	if !strings.Contains(string(sbJSON), `"dns-direct"`) || !strings.Contains(string(sbJSON), `"dns-remote"`) || !strings.Contains(string(sbJSON), `"hijack-dns"`) {
 		t.Fatalf("singbox.json missing split DNS config:\n%s", string(sbJSON))
 	}
-	if !strings.Contains(string(sbJSON), `"type": "https"`) {
-		t.Fatalf("singbox.json dns-direct should use https DoH:\n%s", string(sbJSON))
+	if !strings.Contains(string(sbJSON), `"type": "https"`) || !strings.Contains(string(sbJSON), `"waveshare.net"`) || !strings.Contains(string(sbJSON), `"docs.waveshare.net"`) {
+		t.Fatalf("singbox.json dns-direct should use https DoH and include waveshare.net/docs.waveshare.net direct rules:\n%s", string(sbJSON))
 	}
 	if strings.Contains(string(sbJSON), `"tun-in"`) {
 		t.Fatalf("singbox.json should not hardcode a tun inbound:\n%s", string(sbJSON))
