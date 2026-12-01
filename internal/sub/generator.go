@@ -737,6 +737,41 @@ func Generate(cfg *config.Config, xrKeys *xray.Keys, sbKeys *singbox.Keys, serve
 	return summary.String(), nil
 }
 
+var aiProxyDomainSuffixes = []string{
+	// OpenAI / ChatGPT
+	"openai.com",
+	"chatgpt.com",
+	"oaistatic.com",
+	"oaiusercontent.com",
+	"sora.com",
+	"chat.com",
+	"ai.com",
+	// Anthropic / Claude
+	"anthropic.com",
+	"anthropic.team",
+	"ant.dev",
+	"antspace.dev",
+	"claude.ai",
+	"claude.app",
+	"claude.com",
+	"claude.dev",
+	"claude.new",
+	"claude.site",
+	"clau.de",
+	"chatbotclaude.com",
+	"claudeacademy.com",
+	"claudemcpclient.com",
+	"claudemcpcontent.com",
+	"claudepages.dev",
+	"claudestudio.com",
+	"claudeusercontent.com",
+	"servd-anthropic-website.b-cdn.net",
+}
+
+var aiProxyExactDomains = []string{
+	"openaiapi-site.azureedge.net",
+}
+
 func buildClashYAML(proxies, names []string) string {
 	var b strings.Builder
 	b.WriteString(`mixed-port: 7890
@@ -827,7 +862,14 @@ proxies:
 	for _, n := range names {
 		b.WriteString(fmt.Sprintf("      - %q\n", n))
 	}
-	b.WriteString("\nrules:\n  - IP-CIDR,127.0.0.0/8,DIRECT,no-resolve\n  - IP-CIDR,10.0.0.0/8,DIRECT,no-resolve\n  - IP-CIDR,172.16.0.0/12,DIRECT,no-resolve\n  - IP-CIDR,192.168.0.0/16,DIRECT,no-resolve\n  - IP-CIDR,223.5.5.5/32,DIRECT,no-resolve\n  - IP-CIDR,119.29.29.29/32,DIRECT,no-resolve\n  - DOMAIN,dns.alidns.com,DIRECT\n  - DOMAIN,doh.pub,DIRECT\n  - DOMAIN,dns.google,PROXY\n  - IP-CIDR,1.1.1.1/32,PROXY,no-resolve\n  - IP-CIDR,8.8.8.8/32,PROXY,no-resolve\n  - IP-CIDR,8.8.4.4/32,PROXY,no-resolve\n  - DOMAIN-SUFFIX,cn,DIRECT\n  - DOMAIN-SUFFIX,waveshare.net,DIRECT\n  - DOMAIN,docs.waveshare.net,DIRECT\n  - GEOIP,CN,DIRECT\n  - MATCH,PROXY\n")
+	b.WriteString("\nrules:\n  - IP-CIDR,127.0.0.0/8,DIRECT,no-resolve\n  - IP-CIDR,10.0.0.0/8,DIRECT,no-resolve\n  - IP-CIDR,172.16.0.0/12,DIRECT,no-resolve\n  - IP-CIDR,192.168.0.0/16,DIRECT,no-resolve\n  - IP-CIDR,223.5.5.5/32,DIRECT,no-resolve\n  - IP-CIDR,119.29.29.29/32,DIRECT,no-resolve\n  - DOMAIN,dns.alidns.com,DIRECT\n  - DOMAIN,doh.pub,DIRECT\n  - DOMAIN,dns.google,PROXY\n  - IP-CIDR,1.1.1.1/32,PROXY,no-resolve\n  - IP-CIDR,8.8.8.8/32,PROXY,no-resolve\n  - IP-CIDR,8.8.4.4/32,PROXY,no-resolve\n")
+	for _, d := range aiProxyDomainSuffixes {
+		b.WriteString("  - DOMAIN-SUFFIX," + d + ",PROXY\n")
+	}
+	for _, d := range aiProxyExactDomains {
+		b.WriteString("  - DOMAIN," + d + ",PROXY\n")
+	}
+	b.WriteString("  - DOMAIN-SUFFIX,cn,DIRECT\n  - DOMAIN-SUFFIX,waveshare.net,DIRECT\n  - DOMAIN,docs.waveshare.net,DIRECT\n  - GEOIP,CN,DIRECT\n  - MATCH,PROXY\n")
 	return b.String()
 }
 
@@ -880,6 +922,8 @@ func buildSingboxClientJSON(outbounds []map[string]any, tags []string) ([]byte, 
 				remoteDNS,
 			},
 			"rules": []map[string]any{
+				{"domain_suffix": aiProxyDomainSuffixes, "server": "dns-remote"},
+				{"domain": aiProxyExactDomains, "server": "dns-remote"},
 				{"domain": []string{"docs.waveshare.net"}, "server": "dns-direct"},
 				{"domain_suffix": []string{"waveshare.net"}, "server": "dns-direct"},
 				{"rule_set": "geosite-cn", "server": "dns-direct"},
@@ -912,6 +956,8 @@ func buildSingboxClientJSON(outbounds []map[string]any, tags []string) ([]byte, 
 				{"action": "sniff"},
 				{"protocol": "dns", "action": "hijack-dns"},
 				{"ip_is_private": true, "outbound": "direct"},
+				{"domain_suffix": aiProxyDomainSuffixes, "outbound": finalTag},
+				{"domain": aiProxyExactDomains, "outbound": finalTag},
 				{"domain": []string{"docs.waveshare.net"}, "outbound": "direct"},
 				{"domain_suffix": []string{"waveshare.net"}, "outbound": "direct"},
 				{"rule_set": []string{"geosite-cn", "geoip-cn"}, "outbound": "direct"},
