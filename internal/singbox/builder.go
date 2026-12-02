@@ -72,8 +72,8 @@ func EnsureKeys(cfg *config.Config, sbBin string) (*Keys, error) {
 }
 
 // BuildConfig constructs a spec-compliant Sing-box configuration.
-func BuildConfig(cfg *config.Config, keys *Keys, certFile, keyFile string) map[string]any {
-	inbounds := []any{}
+func BuildConfig(cfg *config.Config, keys *Keys, certFile, keyFile string) *Config {
+	inbounds := make([]Inbound, 0)
 	argoProto, _ := config.NormalizeArgoProto(cfg.ArgoProto)
 
 	if port := cfg.Ports[config.ProtoVMPT]; port > 0 {
@@ -81,61 +81,61 @@ func BuildConfig(cfg *config.Config, keys *Keys, certFile, keyFile string) map[s
 		if argoProto == string(config.ProtoVMPT) {
 			listen = "127.0.0.1"
 		}
-		inbounds = append(inbounds, map[string]any{
-			"type":        "vmess",
-			"tag":         "vmess-sb",
-			"listen":      listen,
-			"listen_port": port,
-			"users": []map[string]any{
-				{"uuid": cfg.UUID, "alterId": 0},
+		inbounds = append(inbounds, Inbound{
+			Type:       "vmess",
+			Tag:        "vmess-sb",
+			Listen:     listen,
+			ListenPort: port,
+			Users: []User{
+				{UUID: cfg.UUID, AlterID: intPtr(0)},
 			},
-			"transport": map[string]any{
-				"type": "ws",
-				"path": "/" + cfg.UUID + "-vm",
+			Transport: &Transport{
+				Type: "ws",
+				Path: "/" + cfg.UUID + "-vm",
 			},
 		})
 	}
 
 	if port := cfg.Ports[config.ProtoHYPT]; port > 0 {
-		hy2 := map[string]any{
-			"type":                    "hysteria2",
-			"tag":                     hy2_inbound_tag,
-			"listen":                  "::",
-			"listen_port":             port,
-			"users":                   []map[string]any{{"password": credOrFallback(cfg.Passwords, config.ProtoHYPT, cfg.UUID)}},
-			"ignore_client_bandwidth": false,
-			"tls": map[string]any{
-				"enabled":          true,
-				"alpn":             []string{"h3"},
-				"certificate_path": certFile,
-				"key_path":         keyFile,
+		hy2 := Inbound{
+			Type:                  "hysteria2",
+			Tag:                   hy2_inbound_tag,
+			Listen:                "::",
+			ListenPort:            port,
+			Users:                 []User{{Password: credOrFallback(cfg.Passwords, config.ProtoHYPT, cfg.UUID)}},
+			IgnoreClientBandwidth: boolPtr(false),
+			TLS: &TLS{
+				Enabled:         true,
+				ALPN:            []string{"h3"},
+				CertificatePath: certFile,
+				KeyPath:         keyFile,
 			},
 		}
 		if cfg.RealitySNI != "" {
-			hy2["masquerade"] = "https://" + cfg.RealitySNI
+			hy2.Masquerade = "https://" + cfg.RealitySNI
 		}
 		if cfg.HY2Obfs != "" {
-			hy2["obfs"] = map[string]any{
-				"type":     "salamander",
-				"password": cfg.HY2Obfs,
+			hy2.Obfs = &Obfs{
+				Type:     "salamander",
+				Password: cfg.HY2Obfs,
 			}
 		}
 		inbounds = append(inbounds, hy2)
 	}
 
 	if port := cfg.Ports[config.ProtoTUPT]; port > 0 {
-		inbounds = append(inbounds, map[string]any{
-			"type":               "tuic",
-			"tag":                "tuic5-sb",
-			"listen":             "::",
-			"listen_port":        port,
-			"users":              []map[string]any{{"uuid": cfg.UUID, "password": credOrFallback(cfg.Passwords, config.ProtoTUPT, cfg.UUID)}},
-			"congestion_control": "bbr",
-			"tls": map[string]any{
-				"enabled":          true,
-				"alpn":             []string{"h3"},
-				"certificate_path": certFile,
-				"key_path":         keyFile,
+		inbounds = append(inbounds, Inbound{
+			Type:              "tuic",
+			Tag:               "tuic5-sb",
+			Listen:            "::",
+			ListenPort:        port,
+			Users:             []User{{UUID: cfg.UUID, Password: credOrFallback(cfg.Passwords, config.ProtoTUPT, cfg.UUID)}},
+			CongestionControl: "bbr",
+			TLS: &TLS{
+				Enabled:         true,
+				ALPN:            []string{"h3"},
+				CertificatePath: certFile,
+				KeyPath:         keyFile,
 			},
 		})
 	}
@@ -153,113 +153,119 @@ func BuildConfig(cfg *config.Config, keys *Keys, certFile, keyFile string) map[s
 	}
 
 	if port := cfg.Ports[config.ProtoANPT]; port > 0 {
-		inbounds = append(inbounds, map[string]any{
-			"type":           "anytls",
-			"tag":            "anytls-sb",
-			"listen":         "::",
-			"listen_port":    port,
-			"users":          []map[string]any{{"password": credOrFallback(cfg.Passwords, config.ProtoANPT, cfg.UUID)}},
-			"padding_scheme": anytlsPadding,
-			"tls": map[string]any{
-				"enabled":          true,
-				"certificate_path": certFile,
-				"key_path":         keyFile,
+		inbounds = append(inbounds, Inbound{
+			Type:          "anytls",
+			Tag:           "anytls-sb",
+			Listen:        "::",
+			ListenPort:    port,
+			Users:         []User{{Password: credOrFallback(cfg.Passwords, config.ProtoANPT, cfg.UUID)}},
+			PaddingScheme: anytlsPadding,
+			TLS: &TLS{
+				Enabled:         true,
+				CertificatePath: certFile,
+				KeyPath:         keyFile,
 			},
 		})
 	}
 
 	if port := cfg.Ports[config.ProtoARPT]; port > 0 {
-		inbounds = append(inbounds, map[string]any{
-			"type":           "anytls",
-			"tag":            "anyreality-sb",
-			"listen":         "::",
-			"listen_port":    port,
-			"users":          []map[string]any{{"password": credOrFallback(cfg.Passwords, config.ProtoARPT, cfg.UUID)}},
-			"padding_scheme": anytlsPadding,
-			"tls": map[string]any{
-				"enabled":     true,
-				"server_name": cfg.RealitySNI,
-				"reality": map[string]any{
-					"enabled": true,
-					"handshake": map[string]any{
-						"server":      cfg.RealitySNI,
-						"server_port": 443,
+		inbounds = append(inbounds, Inbound{
+			Type:          "anytls",
+			Tag:           "anyreality-sb",
+			Listen:        "::",
+			ListenPort:    port,
+			Users:         []User{{Password: credOrFallback(cfg.Passwords, config.ProtoARPT, cfg.UUID)}},
+			PaddingScheme: anytlsPadding,
+			TLS: &TLS{
+				Enabled:    true,
+				ServerName: cfg.RealitySNI,
+				Reality: &Reality{
+					Enabled: true,
+					Handshake: &Handshake{
+						Server:     cfg.RealitySNI,
+						ServerPort: 443,
 					},
-					"private_key": keys.PrivateKey,
-					"short_id":    []string{keys.ShortID},
+					PrivateKey: keys.PrivateKey,
+					ShortID:    []string{keys.ShortID},
 				},
 			},
 		})
 	}
 
 	if port := cfg.Ports[config.ProtoNVPT]; port > 0 {
-		inbounds = append(inbounds, map[string]any{
-			"type":        "naive",
-			"tag":         "naive-sb",
-			"listen":      "::",
-			"listen_port": port,
-			"users":       []map[string]any{{"username": credOrFallback(cfg.Usernames, config.ProtoNVPT, cfg.UUID), "password": credOrFallback(cfg.Passwords, config.ProtoNVPT, cfg.UUID)}},
-			"tls": map[string]any{
-				"enabled":          true,
-				"certificate_path": certFile,
-				"key_path":         keyFile,
+		inbounds = append(inbounds, Inbound{
+			Type:       "naive",
+			Tag:        "naive-sb",
+			Listen:     "::",
+			ListenPort: port,
+			Users: []User{{
+				Username: credOrFallback(cfg.Usernames, config.ProtoNVPT, cfg.UUID),
+				Password: credOrFallback(cfg.Passwords, config.ProtoNVPT, cfg.UUID),
+			}},
+			TLS: &TLS{
+				Enabled:         true,
+				CertificatePath: certFile,
+				KeyPath:         keyFile,
 			},
 		})
 	}
 
 	if port := cfg.Ports[config.ProtoSSPT]; port > 0 {
-		inbounds = append(inbounds, map[string]any{
-			"type":        "shadowsocks",
-			"tag":         "ss-2022",
-			"listen":      "::",
-			"listen_port": port,
-			"method":      "2022-blake3-aes-128-gcm",
-			"password":    keys.SS2022Key,
+		inbounds = append(inbounds, Inbound{
+			Type:       "shadowsocks",
+			Tag:        "ss-2022",
+			Listen:     "::",
+			ListenPort: port,
+			Method:     "2022-blake3-aes-128-gcm",
+			Password:   keys.SS2022Key,
 		})
 	}
 
 	if port := cfg.Ports[config.ProtoSOPT]; port > 0 {
-		inbounds = append(inbounds, map[string]any{
-			"type":        "socks",
-			"tag":         "socks-sb",
-			"listen":      "::",
-			"listen_port": port,
-			"users":       []map[string]any{{"username": credOrFallback(cfg.Usernames, config.ProtoSOPT, cfg.UUID), "password": credOrFallback(cfg.Passwords, config.ProtoSOPT, cfg.UUID)}},
+		inbounds = append(inbounds, Inbound{
+			Type:       "socks",
+			Tag:        "socks-sb",
+			Listen:     "::",
+			ListenPort: port,
+			Users: []User{{
+				Username: credOrFallback(cfg.Usernames, config.ProtoSOPT, cfg.UUID),
+				Password: credOrFallback(cfg.Passwords, config.ProtoSOPT, cfg.UUID),
+			}},
 		})
 	}
 
 	if port := cfg.Ports[config.ProtoVMST]; port > 0 {
-		inbounds = append(inbounds, map[string]any{
-			"type":        "vmess",
-			"tag":         "vmess-tls-sb",
-			"listen":      "::",
-			"listen_port": port,
-			"users": []map[string]any{
-				{"uuid": cfg.UUID, "alterId": 0},
+		inbounds = append(inbounds, Inbound{
+			Type:       "vmess",
+			Tag:        "vmess-tls-sb",
+			Listen:     "::",
+			ListenPort: port,
+			Users: []User{
+				{UUID: cfg.UUID, AlterID: intPtr(0)},
 			},
-			"transport": map[string]any{
-				"type": "ws",
-				"path": "/" + cfg.UUID + "-vms",
+			Transport: &Transport{
+				Type: "ws",
+				Path: "/" + cfg.UUID + "-vms",
 			},
-			"tls": map[string]any{
-				"enabled":          true,
-				"certificate_path": certFile,
-				"key_path":         keyFile,
+			TLS: &TLS{
+				Enabled:         true,
+				CertificatePath: certFile,
+				KeyPath:         keyFile,
 			},
 		})
 	}
 
 	if port := cfg.Ports[config.ProtoTRPT]; port > 0 {
-		inbounds = append(inbounds, map[string]any{
-			"type":        "trojan",
-			"tag":         "trojan-sb",
-			"listen":      "::",
-			"listen_port": port,
-			"users":       []map[string]any{{"password": credOrFallback(cfg.Passwords, config.ProtoTRPT, cfg.UUID)}},
-			"tls": map[string]any{
-				"enabled":          true,
-				"certificate_path": certFile,
-				"key_path":         keyFile,
+		inbounds = append(inbounds, Inbound{
+			Type:       "trojan",
+			Tag:        "trojan-sb",
+			Listen:     "::",
+			ListenPort: port,
+			Users:      []User{{Password: credOrFallback(cfg.Passwords, config.ProtoTRPT, cfg.UUID)}},
+			TLS: &TLS{
+				Enabled:         true,
+				CertificatePath: certFile,
+				KeyPath:         keyFile,
 			},
 		})
 	}
@@ -268,118 +274,122 @@ func BuildConfig(cfg *config.Config, keys *Keys, certFile, keyFile string) map[s
 		ssTag := "ss-2022"
 		if cfg.Ports[config.ProtoSSPT] == 0 {
 			ssTag = "ss-2022-st"
-			inbounds = append(inbounds, map[string]any{
-				"type":     "shadowsocks",
-				"tag":      ssTag,
-				"method":   "2022-blake3-aes-128-gcm",
-				"password": keys.SS2022Key,
+			inbounds = append(inbounds, Inbound{
+				Type:     "shadowsocks",
+				Tag:      ssTag,
+				Method:   "2022-blake3-aes-128-gcm",
+				Password: keys.SS2022Key,
 			})
 		}
-		inbounds = append(inbounds, map[string]any{
-			"type":        "shadowtls",
-			"tag":         "shadowtls-sb",
-			"listen":      "::",
-			"listen_port": port,
-			"version":     3,
-			"users":       []map[string]any{{"password": credOrFallback(cfg.Passwords, config.ProtoSTPT, cfg.UUID)}},
-			"handshake": map[string]any{
-				"server":      cfg.RealitySNI,
-				"server_port": 443,
+		inbounds = append(inbounds, Inbound{
+			Type:       "shadowtls",
+			Tag:        "shadowtls-sb",
+			Listen:     "::",
+			ListenPort: port,
+			Version:    3,
+			Users:      []User{{Password: credOrFallback(cfg.Passwords, config.ProtoSTPT, cfg.UUID)}},
+			Handshake: &Handshake{
+				Server:     cfg.RealitySNI,
+				ServerPort: 443,
 			},
-			"strict_mode": true,
-			"detour":      ssTag,
+			StrictMode: true,
+			Detour:     ssTag,
 		})
 	}
 
 	if port := cfg.Ports[config.ProtoMXPT]; port > 0 {
-		inbounds = append(inbounds, map[string]any{
-			"type":        "mixed",
-			"tag":         "mixed-sb",
-			"listen":      "::",
-			"listen_port": port,
-			"users":       []map[string]any{{"username": credOrFallback(cfg.Usernames, config.ProtoMXPT, cfg.UUID), "password": credOrFallback(cfg.Passwords, config.ProtoMXPT, cfg.UUID)}},
+		inbounds = append(inbounds, Inbound{
+			Type:       "mixed",
+			Tag:        "mixed-sb",
+			Listen:     "::",
+			ListenPort: port,
+			Users: []User{{
+				Username: credOrFallback(cfg.Usernames, config.ProtoMXPT, cfg.UUID),
+				Password: credOrFallback(cfg.Passwords, config.ProtoMXPT, cfg.UUID),
+			}},
 		})
 	}
 
 	if port := cfg.Ports[config.ProtoHTPT]; port > 0 {
-		inbounds = append(inbounds, map[string]any{
-			"type":        "http",
-			"tag":         "http-sb",
-			"listen":      "::",
-			"listen_port": port,
-			"users":       []map[string]any{{"username": credOrFallback(cfg.Usernames, config.ProtoHTPT, cfg.UUID), "password": credOrFallback(cfg.Passwords, config.ProtoHTPT, cfg.UUID)}},
-			"tls": map[string]any{
-				"enabled":          true,
-				"certificate_path": certFile,
-				"key_path":         keyFile,
+		inbounds = append(inbounds, Inbound{
+			Type:       "http",
+			Tag:        "http-sb",
+			Listen:     "::",
+			ListenPort: port,
+			Users: []User{{
+				Username: credOrFallback(cfg.Usernames, config.ProtoHTPT, cfg.UUID),
+				Password: credOrFallback(cfg.Passwords, config.ProtoHTPT, cfg.UUID),
+			}},
+			TLS: &TLS{
+				Enabled:         true,
+				CertificatePath: certFile,
+				KeyPath:         keyFile,
 			},
 		})
 	}
 
-	rules := []any{
-		map[string]any{"action": "sniff", "inbound": []string{hy2_inbound_tag}, "invert": true},
-		map[string]any{"action": "resolve", "strategy": cfg.WarpPolicy.SingboxStrat},
-		map[string]any{
-			"ip_cidr": []string{"127.0.0.0/8", "::1/128", "169.254.0.0/16", "fe80::/10"},
-			"action":  "reject",
+	rules := []Rule{
+		{Action: "sniff", Inbound: []string{hy2_inbound_tag}, Invert: true},
+		{Action: "resolve", Strategy: cfg.WarpPolicy.SingboxStrat},
+		{
+			IPCIDR: []string{"127.0.0.0/8", "::1/128", "169.254.0.0/16", "fe80::/10"},
+			Action: "reject",
 		},
 	}
 	if cfg.Hy2_block_private && cfg.Ports[config.ProtoHYPT] > 0 {
-		rules = append(rules, map[string]any{
-			"inbound": []string{hy2_inbound_tag},
-			"ip_cidr": []string{"127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16",
-				"169.254.0.0/16", "100.64.0.0/10", "::1/128", "fc00::/7", "fe80::/10"},
-			"action": "reject",
+		rules = append(rules, Rule{
+			Inbound: []string{hy2_inbound_tag},
+			IPCIDR: []string{
+				"127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16",
+				"169.254.0.0/16", "100.64.0.0/10", "::1/128", "fc00::/7", "fe80::/10",
+			},
+			Action: "reject",
 		})
 	}
 
-	doc := map[string]any{
-		"log": map[string]any{
-			"disabled":  false,
-			"level":     "info",
-			"timestamp": true,
+	doc := &Config{
+		Log: &Log{
+			Disabled:  false,
+			Level:     "info",
+			Timestamp: true,
 		},
-		"dns": map[string]any{
-			"servers": []map[string]any{
-				{"type": "local", "tag": "local"},
+		DNS: &DNS{
+			Servers: []DNSServer{
+				{Type: "local", Tag: "local"},
 			},
 		},
-		"inbounds": inbounds,
-		"outbounds": []any{
-			map[string]any{"type": "direct", "tag": "direct"},
+		Inbounds: inbounds,
+		Outbounds: []Outbound{
+			{Type: "direct", Tag: "direct"},
 		},
-		"route": map[string]any{
-			"rules": rules,
-			"final": "direct",
+		Route: &Route{
+			Rules: rules,
+			Final: "direct",
 		},
 	}
 
 	if cfg.WarpPolicy.SingboxEnabled && cfg.WarpPriv != "" {
-		doc["endpoints"] = []any{
-			map[string]any{
-				"type":        "wireguard",
-				"tag":         "warp-out",
-				"address":     []string{"172.16.0.2/32", cfg.WarpV6 + "/128"},
-				"private_key": cfg.WarpPriv,
-				"peers": []map[string]any{
+		doc.Endpoints = []Endpoint{
+			{
+				Type:       "wireguard",
+				Tag:        "warp-out",
+				Address:    []string{"172.16.0.2/32", cfg.WarpV6 + "/128"},
+				PrivateKey: cfg.WarpPriv,
+				Peers: []WireGuardPeer{
 					{
-						"address":     "engage.cloudflareclient.com",
-						"port":        2408,
-						"public_key":  "bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=",
-						"allowed_ips": []string{"0.0.0.0/0", "::/0"},
-						"reserved":    cfg.WarpRes,
+						Address:    "engage.cloudflareclient.com",
+						Port:       2408,
+						PublicKey:  "bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=",
+						AllowedIPs: []string{"0.0.0.0/0", "::/0"},
+						Reserved:   cfg.WarpRes,
 					},
 				},
 			},
 		}
-		rules = append(rules, map[string]any{
-			"ip_cidr":  cfg.WarpPolicy.SingboxIPs,
-			"outbound": "warp-out",
+		doc.Route.Rules = append(doc.Route.Rules, Rule{
+			IPCIDR:   cfg.WarpPolicy.SingboxIPs,
+			Outbound: "warp-out",
 		})
-		doc["route"] = map[string]any{
-			"rules": rules,
-			"final": "direct",
-		}
 	}
 
 	return doc
@@ -393,10 +403,7 @@ func WriteConfig(cfg *config.Config, keys *Keys, certFile, keyFile string) (stri
 		return "", err
 	}
 	outPath := filepath.Join(cfg.BaseDir, "sb.json")
-	if err := os.Chmod(outPath, 0o600); err != nil && !os.IsNotExist(err) {
-		return "", err
-	}
-	if err := os.WriteFile(outPath, append(data, '\n'), 0o600); err != nil {
+	if err := config.WriteFileAtomic(outPath, append(data, '\n'), 0o600); err != nil {
 		return "", err
 	}
 	return outPath, nil
@@ -407,6 +414,14 @@ func credOrFallback(m map[config.ProtoKey]string, k config.ProtoKey, fallback st
 		return v
 	}
 	return fallback
+}
+
+func intPtr(v int) *int {
+	return &v
+}
+
+func boolPtr(v bool) *bool {
+	return &v
 }
 
 func readTrim(path string) string {

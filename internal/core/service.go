@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -18,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"text/template"
 	"time"
 )
 
@@ -143,23 +145,23 @@ func ValidateConfig(binPath, cfgPath, kind string) error {
 	return nil
 }
 
-// StartService starts a core daemon via systemd (root), OpenRC (root), or detached background process.
-func StartService(name, binPath, args string) error {
-	if os.Geteuid() == 0 && hasSystemd() {
-		homeDir, err := os.UserHomeDir()
-		if err != nil || homeDir == "" {
-			homeDir = "/root"
-		}
-		unit := fmt.Sprintf(`[Unit]
-Description=%s service
+type serviceSpec struct {
+	Name    string
+	BinPath string
+	Args    []string
+	HomeDir string
+}
+
+var systemdUnitTmpl = template.Must(template.New("systemd").Parse(`[Unit]
+Description={{.Name}} service
 After=network.target
 
 [Service]
 Type=simple
 NoNewPrivileges=yes
 TimeoutStartSec=0
-Environment=HOME=%s
-ExecStart=%s %s
+Environment={{.HomeEnv}}
+ExecStart={{.ExecStart}}
 Restart=on-failure
 RestartSec=5s
 StandardOutput=journal
@@ -167,7 +169,198 @@ StandardError=journal
 
 [Install]
 WantedBy=multi-user.target
-`, name, homeDir, binPath, args)
+`))
+
+var openRCScriptTmpl = template.Must(template.New("openrc").Parse(`#!/sbin/openrc-run
+description="{{.Description}}"
+command="{{.Command}}"
+command_args="{{.CommandArgs}}"
+command_background=yes
+pidfile="/run/{{.Name}}.pid"
+depend() {
+  need net
+}
+`))
+
+func validateServiceSpec(spec serviceSpec) error {
+	if spec.Name == "" {
+		return fmt.Errorf("service name must not be empty")
+	}
+	if strings.Contains(spec.Name, "..") {
+		return fmt.Errorf("invalid service name %q", spec.Name)
+	}
+	for _, r := range spec.Name {
+		if !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' || r == '.' || r == '@') {
+			return fmt.Errorf("invalid service name %q", spec.Name)
+		}
+	}
+	if spec.BinPath == "" || strings.ContainsAny(spec.BinPath, "\x00\r\n") {
+		return fmt.Errorf("invalid service binary path %q", spec.BinPath)
+	}
+	if strings.ContainsAny(spec.HomeDir, "\x00\r\n") {
+		return fmt.Errorf("invalid service home directory %q", spec.HomeDir)
+	}
+	for _, a := range spec.Args {
+		if strings.ContainsRune(a, '\x00') {
+			return fmt.Errorf("service argument must not contain NUL byte")
+		}
+	}
+	return nil
+}
+
+func isSimpleArg(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') ||
+			r == '/' || r == '.' || r == '_' || r == '-' || r == ':' || r == '=' || r == '+' || r == '@' || r == ',') {
+			return false
+		}
+	}
+	return true
+}
+
+func quoteSystemdArg(s string) string {
+	if isSimpleArg(s) {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s) + 4)
+	b.WriteByte('"')
+	for _, r := range s {
+		switch r {
+		case '\\':
+			b.WriteString(`\\`)
+		case '"':
+			b.WriteString(`\"`)
+		case '%':
+			b.WriteString(`%%`)
+		case '$':
+			b.WriteString(`$$`)
+		case '\n':
+			b.WriteString(`\n`)
+		case '\r':
+			b.WriteString(`\r`)
+		case '\t':
+			b.WriteString(`\t`)
+		default:
+			b.WriteRune(r)
+		}
+	}
+	b.WriteByte('"')
+	return b.String()
+}
+
+func quoteShellArg(s string) string {
+	if isSimpleArg(s) {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+func escapeDoubleQuotedShell(s string) string {
+	var b strings.Builder
+	b.Grow(len(s) + 4)
+	for _, r := range s {
+		switch r {
+		case '\\', '"', '$', '`':
+			b.WriteByte('\\')
+			b.WriteRune(r)
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+func renderSystemdUnit(spec serviceSpec) (string, error) {
+	if err := validateServiceSpec(spec); err != nil {
+		return "", err
+	}
+	homeDir := spec.HomeDir
+	if homeDir == "" {
+		homeDir = "/root"
+	}
+	execParts := make([]string, 0, 1+len(spec.Args))
+	execParts = append(execParts, quoteSystemdArg(spec.BinPath))
+	for _, a := range spec.Args {
+		execParts = append(execParts, quoteSystemdArg(a))
+	}
+	data := struct {
+		Name      string
+		HomeEnv   string
+		ExecStart string
+	}{
+		Name:      spec.Name,
+		HomeEnv:   quoteSystemdArg("HOME=" + homeDir),
+		ExecStart: strings.Join(execParts, " "),
+	}
+	var buf bytes.Buffer
+	if err := systemdUnitTmpl.Execute(&buf, data); err != nil {
+		return "", err
+	}
+	return buf.String(), nil
+}
+
+func renderOpenRCScript(spec serviceSpec) (string, error) {
+	if err := validateServiceSpec(spec); err != nil {
+		return "", err
+	}
+	quotedArgs := make([]string, 0, len(spec.Args))
+	for _, a := range spec.Args {
+		quotedArgs = append(quotedArgs, quoteShellArg(a))
+	}
+	data := struct {
+		Name        string
+		Description string
+		Command     string
+		CommandArgs string
+	}{
+		Name:        spec.Name,
+		Description: escapeDoubleQuotedShell(spec.Name + " service"),
+		Command:     escapeDoubleQuotedShell(spec.BinPath),
+		CommandArgs: escapeDoubleQuotedShell(strings.Join(quotedArgs, " ")),
+	}
+	var buf bytes.Buffer
+	if err := openRCScriptTmpl.Execute(&buf, data); err != nil {
+		return "", err
+	}
+	return buf.String(), nil
+}
+
+func startDetached(binPath string, args []string) error {
+	devNull, err := os.OpenFile(os.DevNull, os.O_RDWR, 0)
+	if err != nil {
+		return err
+	}
+	defer devNull.Close()
+
+	cmd := exec.Command(binPath, args...)
+	cmd.Stdin = nil
+	cmd.Stdout = devNull
+	cmd.Stderr = devNull
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	return cmd.Start()
+}
+
+// StartService starts a core daemon via systemd (root), OpenRC (root), or detached background process.
+func StartService(name, binPath string, args []string) error {
+	spec := serviceSpec{
+		Name:    name,
+		BinPath: binPath,
+		Args:    args,
+	}
+	if os.Geteuid() == 0 && hasSystemd() {
+		homeDir, err := os.UserHomeDir()
+		if err != nil || homeDir == "" {
+			homeDir = "/root"
+		}
+		spec.HomeDir = homeDir
+		unit, err := renderSystemdUnit(spec)
+		if err != nil {
+			return err
+		}
 		unitPath := fmt.Sprintf("/etc/systemd/system/%s.service", name)
 		if err := os.WriteFile(unitPath, []byte(unit), 0o600); err != nil {
 			return err
@@ -178,16 +371,10 @@ WantedBy=multi-user.target
 	}
 
 	if os.Geteuid() == 0 && hasOpenRC() {
-		rc := fmt.Sprintf(`#!/sbin/openrc-run
-description="%s service"
-command="%s"
-command_args="%s"
-command_background=yes
-pidfile="/run/%s.pid"
-depend() {
-  need net
-}
-`, name, binPath, args, name)
+		rc, err := renderOpenRCScript(spec)
+		if err != nil {
+			return err
+		}
 		rcPath := fmt.Sprintf("/etc/init.d/%s", name)
 		if err := os.WriteFile(rcPath, []byte(rc), 0o755); err != nil {
 			return err
@@ -196,8 +383,7 @@ depend() {
 		return exec.Command("rc-service", name, "restart").Run()
 	}
 
-	cmd := exec.Command("sh", "-c", fmt.Sprintf("nohup %q %s >/dev/null 2>&1 &", binPath, args))
-	return cmd.Start()
+	return startDetached(binPath, args)
 }
 
 var managedServices = []string{"xr", "sb", "argo", "tunx-sub"}

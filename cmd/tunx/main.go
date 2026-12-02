@@ -463,7 +463,7 @@ func deployConfig(cfg *config.Config) error {
 		if err != nil {
 			return err
 		}
-		if err := core.StartService("xr", xrBin, "run -c "+xrCfg); err != nil {
+		if err := core.StartService("xr", xrBin, []string{"run", "-c", xrCfg}); err != nil {
 			return err
 		}
 		fmt.Println("[OK] Xray-core started:", xrCfg)
@@ -489,7 +489,7 @@ func deployConfig(cfg *config.Config) error {
 		if err != nil {
 			return err
 		}
-		if err := core.StartService("sb", sbBin, "run -c "+sbCfg); err != nil {
+		if err := core.StartService("sb", sbBin, []string{"run", "-c", sbCfg}); err != nil {
 			return err
 		}
 		fmt.Println("[OK] Sing-box started:", sbCfg)
@@ -522,13 +522,13 @@ func deployConfig(cfg *config.Config) error {
 			return err
 		}
 		argoLog := filepath.Join(cfg.BaseDir, "argo.log")
-		protoFlag := ""
-		if cfg.ArgoUDP {
-			protoFlag = " --protocol quic"
-		}
 		if cfg.ArgoToken != "" {
-			args := fmt.Sprintf("tunnel --no-autoupdate --logfile %s%s run --token %s", argoLog, protoFlag, cfg.ArgoToken)
-			if err := core.StartService("argo", cfBin, args); err != nil {
+			argoArgs := []string{"tunnel", "--no-autoupdate", "--logfile", argoLog}
+			if cfg.ArgoUDP {
+				argoArgs = append(argoArgs, "--protocol", "quic")
+			}
+			argoArgs = append(argoArgs, "run", "--token", cfg.ArgoToken)
+			if err := core.StartService("argo", cfBin, argoArgs); err != nil {
 				return err
 			}
 			fmt.Printf("[OK] Cloudflared fixed tunnel started (%s -> 127.0.0.1:%d)\n", cfg.ArgoProto, localPort)
@@ -537,8 +537,11 @@ func deployConfig(cfg *config.Config) error {
 			}
 		} else {
 			_ = os.Remove(argoLog)
-			args := fmt.Sprintf("tunnel --url http://127.0.0.1:%d --no-autoupdate --logfile %s%s", localPort, argoLog, protoFlag)
-			if err := core.StartService("argo", cfBin, args); err != nil {
+			argoArgs := []string{"tunnel", "--url", fmt.Sprintf("http://127.0.0.1:%d", localPort), "--no-autoupdate", "--logfile", argoLog}
+			if cfg.ArgoUDP {
+				argoArgs = append(argoArgs, "--protocol", "quic")
+			}
+			if err := core.StartService("argo", cfBin, argoArgs); err != nil {
 				return err
 			}
 			fmt.Printf("Waiting for Cloudflare quick tunnel domain (target 127.0.0.1:%d)...\n", localPort)
@@ -564,7 +567,7 @@ func deployConfig(cfg *config.Config) error {
 		_ = os.MkdirAll(cfg.SubDir, 0o755)
 		exe, _ := os.Executable()
 		if exe != "" {
-			if err := core.StartService("tunx-sub", exe, "serve-sub"); err != nil {
+			if err := core.StartService("tunx-sub", exe, []string{"serve-sub"}); err != nil {
 				return err
 			}
 			fmt.Printf("[OK] Subscription server started on :%d (%s)\n", cfg.SubPort, cfg.SubDir)
@@ -716,20 +719,20 @@ func restartServices(baseDir string) error {
 	xrBin := filepath.Join(baseDir, "xray")
 	xrCfg := filepath.Join(baseDir, "xr.json")
 	if _, err := os.Stat(xrCfg); err == nil {
-		if err := core.StartService("xr", xrBin, "run -c "+xrCfg); err != nil {
+		if err := core.StartService("xr", xrBin, []string{"run", "-c", xrCfg}); err != nil {
 			return err
 		}
 	}
 	sbBin := filepath.Join(baseDir, "sing-box")
 	sbCfg := filepath.Join(baseDir, "sb.json")
 	if _, err := os.Stat(sbCfg); err == nil {
-		if err := core.StartService("sb", sbBin, "run -c "+sbCfg); err != nil {
+		if err := core.StartService("sb", sbBin, []string{"run", "-c", sbCfg}); err != nil {
 			return err
 		}
 	}
 	if fc, err := config.LoadFileConfig(baseDir); err == nil && fc.Subscription.Enabled {
 		if exe, err := os.Executable(); err == nil && exe != "" {
-			if err := core.StartService("tunx-sub", exe, "serve-sub"); err != nil {
+			if err := core.StartService("tunx-sub", exe, []string{"serve-sub"}); err != nil {
 				return err
 			}
 		}

@@ -12,6 +12,8 @@ import (
 	"tunx/internal/core"
 	"tunx/internal/singbox"
 	"tunx/internal/xray"
+
+	"gopkg.in/yaml.v3"
 )
 
 func TestGenerateAllFormats(t *testing.T) {
@@ -175,44 +177,80 @@ func TestGenerateAllFormats(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read clash.yaml: %v", err)
 	}
+	var parsedClash clashConfig
+	if err := yaml.Unmarshal(clashYAML, &parsedClash); err != nil {
+		t.Fatalf("invalid clash.yaml: %v\n%s", err, string(clashYAML))
+	}
 	if strings.Contains(string(clashYAML), "www.bing.com") {
 		t.Fatalf("clash.yaml should not hardcode www.bing.com:\n%s", string(clashYAML))
 	}
-	if !strings.Contains(string(clashYAML), "GEOIP,CN,🎯 DIRECT") {
-		t.Fatalf("clash.yaml missing basic CN routing rule")
-	}
-	if !strings.Contains(string(clashYAML), "enhanced-mode: fake-ip") || !strings.Contains(string(clashYAML), "respect-rules: true") {
+	if !parsedClash.DNS.Enable || parsedClash.DNS.EnhancedMode != "fake-ip" || !parsedClash.DNS.RespectRules {
 		t.Fatalf("clash.yaml missing TUN-compatible split DNS block:\n%s", string(clashYAML))
 	}
-	if !strings.Contains(string(clashYAML), "DOMAIN,dns.google,🚀 PROXY") || !strings.Contains(string(clashYAML), "DOMAIN,dns.alidns.com,🎯 DIRECT") {
-		t.Fatalf("clash.yaml missing split DNS routing rules:\n%s", string(clashYAML))
+	if len(parsedClash.DNS.DirectNameserver) == 0 || parsedClash.DNS.DirectNameserver[0] != "https://223.5.5.5/dns-query" {
+		t.Fatalf("clash.yaml missing DoH proxy/direct nameserver: %+v", parsedClash.DNS.DirectNameserver)
 	}
-	if !strings.Contains(string(clashYAML), "direct-nameserver:") || !strings.Contains(string(clashYAML), "https://223.5.5.5/dns-query") {
-		t.Fatalf("clash.yaml missing DoH proxy/direct nameserver:\n%s", string(clashYAML))
+	hasPolicy := func(key string) bool {
+		for _, entry := range parsedClash.DNS.NameserverPolicy {
+			if entry.Key == key {
+				return true
+			}
+		}
+		return false
 	}
-	if !strings.Contains(string(clashYAML), "nameserver-policy:") || !strings.Contains(string(clashYAML), "DOMAIN-SUFFIX,cn,🎯 DIRECT") || !strings.Contains(string(clashYAML), "DOMAIN-SUFFIX,waveshare.net,🎯 DIRECT") || !strings.Contains(string(clashYAML), "DOMAIN,docs.waveshare.net,🎯 DIRECT") {
-		t.Fatalf("clash.yaml missing leak-free nameserver-policy or direct rules:\n%s", string(clashYAML))
+	if !hasPolicy("+.cn") || !hasPolicy("+.apple.com") || !hasPolicy("docs.waveshare.net") {
+		t.Fatalf("clash.yaml missing leak-free nameserver-policy entries: %+v", parsedClash.DNS.NameserverPolicy)
 	}
-	if !strings.Contains(string(clashYAML), "DOMAIN-SUFFIX,chatgpt.com,🚀 PROXY") || !strings.Contains(string(clashYAML), "DOMAIN-SUFFIX,claude.ai,🚀 PROXY") {
-		t.Fatalf("clash.yaml missing ChatGPT/Claude proxy rules:\n%s", string(clashYAML))
+	hasRule := func(want string) bool {
+		for _, r := range parsedClash.Rules {
+			if r == want {
+				return true
+			}
+		}
+		return false
 	}
-	if !strings.Contains(string(clashYAML), "DOMAIN-SUFFIX,apple.com,🎯 DIRECT") || !strings.Contains(string(clashYAML), "DOMAIN-SUFFIX,icloud.com,🎯 DIRECT") || !strings.Contains(string(clashYAML), `"+.apple.com"`) {
-		t.Fatalf("clash.yaml missing Apple direct rules or nameserver-policy:\n%s", string(clashYAML))
+	for _, wantRule := range []string{
+		"GEOIP,CN,🎯 DIRECT",
+		"DOMAIN,dns.google,🚀 PROXY",
+		"DOMAIN,dns.alidns.com,🎯 DIRECT",
+		"DOMAIN-SUFFIX,cn,🎯 DIRECT",
+		"DOMAIN-SUFFIX,waveshare.net,🎯 DIRECT",
+		"DOMAIN,docs.waveshare.net,🎯 DIRECT",
+		"DOMAIN-SUFFIX,chatgpt.com,🚀 PROXY",
+		"DOMAIN-SUFFIX,claude.ai,🚀 PROXY",
+		"DOMAIN-SUFFIX,apple.com,🎯 DIRECT",
+		"DOMAIN-SUFFIX,icloud.com,🎯 DIRECT",
+	} {
+		if !hasRule(wantRule) {
+			t.Fatalf("clash.yaml missing rule %q", wantRule)
+		}
 	}
 	if strings.Contains(string(clashYAML), "fallback-filter:") {
 		t.Fatalf("clash.yaml should not use domestic-primary fallback-filter that leaks foreign queries:\n%s", string(clashYAML))
 	}
-	if !strings.Contains(string(clashYAML), "support-x25519mlkem768: true") {
-		t.Fatalf("clash.yaml missing support-x25519mlkem768 for Xray 26.9.8+ Reality:\n%s", string(clashYAML))
-	}
-	if strings.Contains(string(clashYAML), `encryption: "none"`) {
-		t.Fatalf("clash.yaml should omit encryption when VLESS encryption is disabled:\n%s", string(clashYAML))
-	}
 	if strings.Contains(string(clashYAML), "geodata-mode") || strings.Contains(string(clashYAML), "geo-auto-update") || strings.Contains(string(clashYAML), "GEOSITE,") {
 		t.Fatalf("clash.yaml should not require remote geodata download:\n%s", string(clashYAML))
 	}
-	if !strings.Contains(string(clashYAML), `ports: "20000-30000"`) || !strings.Contains(string(clashYAML), "hop-interval: 60") {
-		t.Fatalf("clash.yaml missing default hy2 port-hopping and 60s hop-interval:\n%s", string(clashYAML))
+	var foundReality, foundHY2 bool
+	for _, p := range parsedClash.Proxies {
+		if p.Type == "vless" && p.Encryption != "" {
+			t.Fatalf("clash.yaml should omit encryption when VLESS encryption is disabled: %+v", p)
+		}
+		if p.RealityOpts != nil {
+			foundReality = true
+			if !p.RealityOpts.SupportX25519MLKEM768 {
+				t.Fatalf("clash.yaml missing support-x25519mlkem768 for Xray 26.9.8+ Reality: %+v", p)
+			}
+		}
+		if p.Type == "hysteria2" {
+			foundHY2 = true
+			if p.Ports != "20000-30000" || p.HopInterval != 60 {
+				t.Fatalf("clash.yaml hy2 ports=%q hop-interval=%d, want 20000-30000 / 60", p.Ports, p.HopInterval)
+			}
+		}
+	}
+	if !foundReality || !foundHY2 {
+		t.Fatalf("clash.yaml missing expected proxies (reality=%v, hy2=%v)", foundReality, foundHY2)
 	}
 
 	sbJSON, err := os.ReadFile(filepath.Join(cfg.SubDir, "secret-sub", "singbox.json"))
@@ -369,11 +407,20 @@ func TestGenerateArgoNodes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read clash.yaml: %v", err)
 	}
-	if !strings.Contains(string(clashYAML), `servername: "ws.example.com"`) || !strings.Contains(string(clashYAML), `Host: "ws.example.com"`) {
-		t.Fatalf("clash.yaml missing Argo TLS/Host config:\n%s", string(clashYAML))
+	var parsedArgoClash clashConfig
+	if err := yaml.Unmarshal(clashYAML, &parsedArgoClash); err != nil {
+		t.Fatalf("invalid argo clash.yaml: %v\n%s", err, string(clashYAML))
 	}
-	if strings.Contains(string(clashYAML), "port: 2086") {
-		t.Fatalf("clash.yaml should not export plaintext port 2086 when Argo handles vless-ws:\n%s", string(clashYAML))
+	if len(parsedArgoClash.Proxies) != 2 {
+		t.Fatalf("got %d argo clash proxies, want 2", len(parsedArgoClash.Proxies))
+	}
+	for _, p := range parsedArgoClash.Proxies {
+		if p.Port == 2086 {
+			t.Fatalf("clash.yaml should not export plaintext port 2086 when Argo handles vless-ws: %+v", p)
+		}
+		if p.Port != 443 || p.Servername != "ws.example.com" || p.WSOpts == nil || p.WSOpts.Headers["Host"] != "ws.example.com" {
+			t.Fatalf("clash.yaml missing Argo TLS/Host config: %+v", p)
+		}
 	}
 
 	sbJSON, err := os.ReadFile(filepath.Join(cfg.SubDir, "argo-sub", "singbox.json"))

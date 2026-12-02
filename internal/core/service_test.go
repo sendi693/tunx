@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"sort"
+	"strings"
 	"testing"
 )
 
@@ -177,5 +178,139 @@ func TestStopAllProcessMatchingExcludesSelfAndTunx(t *testing.T) {
 	wantServices := []string{"xr", "sb", "argo", "tunx-sub"}
 	if !reflect.DeepEqual(managedServices, wantServices) {
 		t.Fatalf("managedServices = %v, want %v", managedServices, wantServices)
+	}
+}
+
+func TestRenderSystemdUnit(t *testing.T) {
+	unit, err := renderSystemdUnit(serviceSpec{
+		Name:    "xr",
+		BinPath: "/root/.tunx/xray",
+		Args:    []string{"run", "-c", "/root/.tunx/xr.json"},
+		HomeDir: "/root",
+	})
+	if err != nil {
+		t.Fatalf("renderSystemdUnit: %v", err)
+	}
+	for _, want := range []string{
+		"Description=xr service\n",
+		"Environment=HOME=/root\n",
+		"ExecStart=/root/.tunx/xray run -c /root/.tunx/xr.json\n",
+		"WantedBy=multi-user.target\n",
+	} {
+		if !strings.Contains(unit, want) {
+			t.Errorf("unit missing %q:\n%s", want, unit)
+		}
+	}
+
+	// Default HomeDir and empty Args (no trailing space on ExecStart).
+	noArgsUnit, err := renderSystemdUnit(serviceSpec{
+		Name:    "tunx-sub",
+		BinPath: "/usr/local/bin/tunx",
+	})
+	if err != nil {
+		t.Fatalf("renderSystemdUnit no-args: %v", err)
+	}
+	if !strings.Contains(noArgsUnit, "Environment=HOME=/root\n") {
+		t.Errorf("expected default HOME=/root:\n%s", noArgsUnit)
+	}
+	if !strings.Contains(noArgsUnit, "ExecStart=/usr/local/bin/tunx\n") {
+		t.Errorf("expected clean ExecStart without trailing space:\n%s", noArgsUnit)
+	}
+}
+
+func TestRenderSystemdUnitQuoting(t *testing.T) {
+	unit, err := renderSystemdUnit(serviceSpec{
+		Name:    "argo",
+		BinPath: "/opt/my bin/cloudflared",
+		Args: []string{
+			"tunnel",
+			"--logfile",
+			`/var/log/argo "test"\dir/a$b%c;d.log`,
+			"--empty",
+			"",
+		},
+		HomeDir: "/home/my user",
+	})
+	if err != nil {
+		t.Fatalf("renderSystemdUnit quoting: %v", err)
+	}
+
+	wantHome := `Environment="HOME=/home/my user"` + "\n"
+	if !strings.Contains(unit, wantHome) {
+		t.Errorf("expected quoted HomeEnv %q in:\n%s", wantHome, unit)
+	}
+	wantExec := `ExecStart="/opt/my bin/cloudflared" tunnel --logfile "/var/log/argo \"test\"\\dir/a$$b%%c;d.log" --empty ""` + "\n"
+	if !strings.Contains(unit, wantExec) {
+		t.Errorf("expected quoted ExecStart %q in:\n%s", wantExec, unit)
+	}
+}
+
+func TestRenderOpenRCScript(t *testing.T) {
+	rc, err := renderOpenRCScript(serviceSpec{
+		Name:    "sb",
+		BinPath: "/root/.tunx/sing-box",
+		Args:    []string{"run", "-c", "/root/.tunx/sb.json"},
+	})
+	if err != nil {
+		t.Fatalf("renderOpenRCScript: %v", err)
+	}
+	for _, want := range []string{
+		"#!/sbin/openrc-run\n",
+		`description="sb service"` + "\n",
+		`command="/root/.tunx/sing-box"` + "\n",
+		`command_args="run -c /root/.tunx/sb.json"` + "\n",
+		`pidfile="/run/sb.pid"` + "\n",
+	} {
+		if !strings.Contains(rc, want) {
+			t.Errorf("openrc script missing %q:\n%s", want, rc)
+		}
+	}
+}
+
+func TestRenderOpenRCScriptQuoting(t *testing.T) {
+	rc, err := renderOpenRCScript(serviceSpec{
+		Name:    "argo",
+		BinPath: `/opt/my dir/cloudflared$1`,
+		Args: []string{
+			"tunnel",
+			"--token",
+			`a$(id)` + "`whoami`" + `$HOME'"\b`,
+			"--path",
+			"/tmp/with space/argo.log",
+			"",
+		},
+	})
+	if err != nil {
+		t.Fatalf("renderOpenRCScript quoting: %v", err)
+	}
+
+	wantCmd := `command="/opt/my dir/cloudflared\$1"` + "\n"
+	if !strings.Contains(rc, wantCmd) {
+		t.Errorf("expected escaped command %q in:\n%s", wantCmd, rc)
+	}
+	wantArgs := `command_args="tunnel --token 'a\$(id)\` + "`whoami\\`" + `\$HOME'\\''\"\\b' --path '/tmp/with space/argo.log' ''"` + "\n"
+	if !strings.Contains(rc, wantArgs) {
+		t.Errorf("expected escaped command_args %q in:\n%s", wantArgs, rc)
+	}
+}
+
+func TestRenderServiceValidation(t *testing.T) {
+	badSpecs := []serviceSpec{
+		{Name: "", BinPath: "/usr/bin/xray"},
+		{Name: "../evil", BinPath: "/usr/bin/xray"},
+		{Name: "xr;id", BinPath: "/usr/bin/xray"},
+		{Name: "xr\nExecStart=/bin/sh", BinPath: "/usr/bin/xray"},
+		{Name: "xr", BinPath: ""},
+		{Name: "xr", BinPath: "/usr/bin/xray\nExecStart=/bin/sh"},
+		{Name: "xr", BinPath: "/usr/bin/xray", HomeDir: "/root\nUser=nobody"},
+		{Name: "xr", BinPath: "/usr/bin/xray", Args: []string{"run", "bad\x00arg"}},
+	}
+	for _, spec := range badSpecs {
+		if _, err := renderSystemdUnit(spec); err == nil {
+			t.Errorf("renderSystemdUnit(%+v): expected error, got nil", spec)
+		}
+		if _, err := renderOpenRCScript(spec); err == nil {
+			t.Errorf("renderOpenRCScript(%+v): expected error, got nil", spec)
+		}
 	}
 }

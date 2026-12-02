@@ -41,6 +41,14 @@ var protoKeyToFriendly = func() map[ProtoKey]string {
 	return m
 }()
 
+// ArgoConfig represents Cloudflare Argo tunnel settings in ~/.tunx/tunx.json.
+type ArgoConfig struct {
+	Protocol string `json:"protocol,omitempty"`
+	UDP      bool   `json:"udp,omitempty"`
+	Domain   string `json:"domain,omitempty"`
+	Token    string `json:"token,omitempty"`
+}
+
 // FileConfig represents ~/.tunx/tunx.json.
 type FileConfig struct {
 	Protocols    map[string]int `json:"protocols"`
@@ -49,23 +57,55 @@ type FileConfig struct {
 		Port    int    `json:"port,omitempty"`
 		Token   string `json:"token,omitempty"`
 	} `json:"subscription"`
-	RealitySNI        string   `json:"reality_sni,omitempty"`
-	Warp              string   `json:"warp,omitempty"`
-	HY2JumpPorts      string   `json:"hy2_jump_ports,omitempty"`
-	HY2Obfs           string   `json:"hy2_obfs,omitempty"`
-	CDNDomain         string   `json:"cdn_domain,omitempty"`
-	NamePrefix        string   `json:"name_prefix,omitempty"`
-	IPExport          string   `json:"ip_export,omitempty"`
-	ALNS              bool     `json:"alns,omitempty"`
-	VLESSEnc          bool     `json:"vless_enc,omitempty"`
-	Hy2_block_private bool     `json:"hy2_block_private,omitempty"`
-	CFIPs             []string `json:"cf_ips,omitempty"`
-	Argo              struct {
-		Protocol string `json:"protocol,omitempty"`
-		UDP      bool   `json:"udp,omitempty"`
-		Domain   string `json:"domain,omitempty"`
-		Token    string `json:"token,omitempty"`
-	} `json:"argo,omitempty"`
+	RealitySNI        string      `json:"reality_sni,omitempty"`
+	Warp              string      `json:"warp,omitempty"`
+	HY2JumpPorts      string      `json:"hy2_jump_ports,omitempty"`
+	HY2Obfs           string      `json:"hy2_obfs,omitempty"`
+	CDNDomain         string      `json:"cdn_domain,omitempty"`
+	NamePrefix        string      `json:"name_prefix,omitempty"`
+	IPExport          string      `json:"ip_export,omitempty"`
+	ALNS              bool        `json:"alns,omitempty"`
+	VLESSEnc          bool        `json:"vless_enc,omitempty"`
+	Hy2_block_private bool        `json:"hy2_block_private,omitempty"`
+	CFIPs             []string    `json:"cf_ips,omitempty"`
+	Argo              *ArgoConfig `json:"argo,omitempty"`
+}
+
+// WriteFileAtomic writes data to path atomically by writing to a temporary file
+// in the same directory, syncing it to disk, and renaming it into place.
+func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
+	dir := filepath.Dir(path)
+	tmp, err := os.CreateTemp(dir, filepath.Base(path)+".tmp.*")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	if err := tmp.Chmod(perm); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpPath, path); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
 }
 
 // ConfigFilePath returns ~/.tunx/tunx.json.
@@ -117,10 +157,14 @@ func SaveToFile(c *Config) error {
 	if c.SubID != "" && c.SubID != c.UUID {
 		fc.Subscription.Token = c.SubID
 	}
-	fc.Argo.Protocol = c.ArgoProto
-	fc.Argo.UDP = c.ArgoUDP
-	fc.Argo.Domain = c.ArgoDomain
-	fc.Argo.Token = c.ArgoToken
+	if c.ArgoProto != "" || c.ArgoUDP || c.ArgoDomain != "" || c.ArgoToken != "" {
+		fc.Argo = &ArgoConfig{
+			Protocol: c.ArgoProto,
+			UDP:      c.ArgoUDP,
+			Domain:   c.ArgoDomain,
+			Token:    c.ArgoToken,
+		}
+	}
 
 	data, err := json.MarshalIndent(fc, "", "  ")
 	if err != nil {
@@ -130,37 +174,7 @@ func SaveToFile(c *Config) error {
 	if err := os.MkdirAll(c.BaseDir, 0o755); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(c.BaseDir, "tunx.json.tmp.*")
-	if err != nil {
-		return err
-	}
-	tmpPath := tmp.Name()
-	cleanup := true
-	defer func() {
-		if cleanup {
-			_ = os.Remove(tmpPath)
-		}
-	}()
-	if err := tmp.Chmod(0o600); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(tmpPath, ConfigFilePath(c.BaseDir)); err != nil {
-		return err
-	}
-	cleanup = false
-	return nil
+	return WriteFileAtomic(ConfigFilePath(c.BaseDir), data, 0o600)
 }
 
 // ApplyFileConfig merges ~/.tunx/tunx.json into Config for fields not overridden by env.
@@ -221,17 +235,19 @@ func ApplyFileConfig(c *Config, fc *FileConfig) error {
 	if os.Getenv("cfip") == "" && len(fc.CFIPs) > 0 {
 		c.CFIPs = append([]string(nil), fc.CFIPs...)
 	}
-	if os.Getenv("argo") == "" && fc.Argo.Protocol != "" {
-		c.ArgoProto = fc.Argo.Protocol
-	}
-	if os.Getenv("agqc") == "" && fc.Argo.UDP {
-		c.ArgoUDP = true
-	}
-	if os.Getenv("agn") == "" && fc.Argo.Domain != "" {
-		c.ArgoDomain = fc.Argo.Domain
-	}
-	if os.Getenv("agk") == "" && fc.Argo.Token != "" {
-		c.ArgoToken = fc.Argo.Token
+	if fc.Argo != nil {
+		if os.Getenv("argo") == "" && fc.Argo.Protocol != "" {
+			c.ArgoProto = fc.Argo.Protocol
+		}
+		if os.Getenv("agqc") == "" && fc.Argo.UDP {
+			c.ArgoUDP = true
+		}
+		if os.Getenv("agn") == "" && fc.Argo.Domain != "" {
+			c.ArgoDomain = fc.Argo.Domain
+		}
+		if os.Getenv("agk") == "" && fc.Argo.Token != "" {
+			c.ArgoToken = fc.Argo.Token
+		}
 	}
 	if err := EnsureCredentials(c); err != nil {
 		return err

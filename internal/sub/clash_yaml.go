@@ -1,17 +1,11 @@
 package sub
 
 import (
+	"bytes"
 	"fmt"
-	"reflect"
-	"strings"
+
+	"gopkg.in/yaml.v3"
 )
-
-type yamlKV struct {
-	Key   string
-	Value any
-}
-
-type yamlObject []yamlKV
 
 type clashConfig struct {
 	MixedPort    int               `yaml:"mixed-port"`
@@ -21,27 +15,136 @@ type clashConfig struct {
 	IPv6         bool              `yaml:"ipv6"`
 	UnifiedDelay bool              `yaml:"unified-delay"`
 	DNS          clashDNS          `yaml:"dns"`
-	Proxies      []yamlObject      `yaml:"proxies"`
+	Proxies      []clashProxy      `yaml:"proxies"`
 	ProxyGroups  []clashProxyGroup `yaml:"proxy-groups"`
 	Rules        []string          `yaml:"rules"`
 }
 
 type clashDNS struct {
-	Enable                bool     `yaml:"enable"`
-	Listen                string   `yaml:"listen"`
-	IPv6                  bool     `yaml:"ipv6"`
-	PreferH3              bool     `yaml:"prefer-h3"`
-	RespectRules          bool     `yaml:"respect-rules"`
-	UseSystemHosts        bool     `yaml:"use-system-hosts"`
-	CacheAlgorithm        string   `yaml:"cache-algorithm"`
-	EnhancedMode          string   `yaml:"enhanced-mode"`
-	FakeIPRange           string   `yaml:"fake-ip-range"`
-	FakeIPFilter          []string `yaml:"fake-ip-filter"`
-	DefaultNameserver     []string `yaml:"default-nameserver"`
-	ProxyServerNameserver []string `yaml:"proxy-server-nameserver"`
-	DirectNameserver      []string `yaml:"direct-nameserver"`
-	Nameserver            []string `yaml:"nameserver"`
-	NameserverPolicy      []yamlKV `yaml:"nameserver-policy"`
+	Enable                bool                  `yaml:"enable"`
+	Listen                string                `yaml:"listen"`
+	IPv6                  bool                  `yaml:"ipv6"`
+	PreferH3              bool                  `yaml:"prefer-h3"`
+	RespectRules          bool                  `yaml:"respect-rules"`
+	UseSystemHosts        bool                  `yaml:"use-system-hosts"`
+	CacheAlgorithm        string                `yaml:"cache-algorithm"`
+	EnhancedMode          string                `yaml:"enhanced-mode"`
+	FakeIPRange           string                `yaml:"fake-ip-range"`
+	FakeIPFilter          []string              `yaml:"fake-ip-filter"`
+	DefaultNameserver     []string              `yaml:"default-nameserver"`
+	ProxyServerNameserver []string              `yaml:"proxy-server-nameserver"`
+	DirectNameserver      []string              `yaml:"direct-nameserver"`
+	Nameserver            []string              `yaml:"nameserver"`
+	NameserverPolicy      clashNameserverPolicy `yaml:"nameserver-policy"`
+}
+
+type clashNameserverPolicyEntry struct {
+	Key    string
+	Values []string
+}
+
+// clashNameserverPolicy marshals as a YAML mapping with deterministic key order.
+type clashNameserverPolicy []clashNameserverPolicyEntry
+
+func (p clashNameserverPolicy) MarshalYAML() (any, error) {
+	node := &yaml.Node{
+		Kind: yaml.MappingNode,
+		Tag:  "!!map",
+	}
+	for _, entry := range p {
+		keyNode := &yaml.Node{
+			Kind:  yaml.ScalarNode,
+			Tag:   "!!str",
+			Value: entry.Key,
+		}
+		valNode := &yaml.Node{
+			Kind: yaml.SequenceNode,
+			Tag:  "!!seq",
+		}
+		for _, v := range entry.Values {
+			valNode.Content = append(valNode.Content, &yaml.Node{
+				Kind:  yaml.ScalarNode,
+				Tag:   "!!str",
+				Value: v,
+			})
+		}
+		node.Content = append(node.Content, keyNode, valNode)
+	}
+	return node, nil
+}
+
+func (p *clashNameserverPolicy) UnmarshalYAML(value *yaml.Node) error {
+	if value.Kind != yaml.MappingNode {
+		return fmt.Errorf("nameserver-policy: expected mapping node, got %v", value.Kind)
+	}
+	entries := make(clashNameserverPolicy, 0, len(value.Content)/2)
+	for i := 0; i+1 < len(value.Content); i += 2 {
+		var vals []string
+		if err := value.Content[i+1].Decode(&vals); err != nil {
+			return err
+		}
+		entries = append(entries, clashNameserverPolicyEntry{
+			Key:    value.Content[i].Value,
+			Values: vals,
+		})
+	}
+	*p = entries
+	return nil
+}
+
+type clashProxy struct {
+	Name                 string              `yaml:"name"`
+	Type                 string              `yaml:"type"`
+	Server               string              `yaml:"server"`
+	Port                 int                 `yaml:"port"`
+	Ports                string              `yaml:"ports,omitempty"`
+	HopInterval          int                 `yaml:"hop-interval,omitempty"`
+	UUID                 string              `yaml:"uuid,omitempty"`
+	AlterID              *int                `yaml:"alterId,omitempty"`
+	Cipher               string              `yaml:"cipher,omitempty"`
+	Username             string              `yaml:"username,omitempty"`
+	Password             string              `yaml:"password,omitempty"`
+	Encryption           string              `yaml:"encryption,omitempty"`
+	Network              string              `yaml:"network,omitempty"`
+	TLS                  *bool               `yaml:"tls,omitempty"`
+	UDP                  bool                `yaml:"udp,omitempty"`
+	Flow                 string              `yaml:"flow,omitempty"`
+	PacketEncoding       string              `yaml:"packet-encoding,omitempty"`
+	Servername           string              `yaml:"servername,omitempty"`
+	SNI                  string              `yaml:"sni,omitempty"`
+	ALPN                 []string            `yaml:"alpn,omitempty"`
+	ClientFingerprint    string              `yaml:"client-fingerprint,omitempty"`
+	Fingerprint          string              `yaml:"fingerprint,omitempty"`
+	SkipCertVerify       bool                `yaml:"skip-cert-verify,omitempty"`
+	CongestionController string              `yaml:"congestion-controller,omitempty"`
+	Obfs                 string              `yaml:"obfs,omitempty"`
+	ObfsPassword         string              `yaml:"obfs-password,omitempty"`
+	Plugin               string              `yaml:"plugin,omitempty"`
+	PluginOpts           *clashShadowTLSOpts `yaml:"plugin-opts,omitempty"`
+	WSOpts               *clashWSOpts        `yaml:"ws-opts,omitempty"`
+	GRPCOpts             *clashGRPCOpts      `yaml:"grpc-opts,omitempty"`
+	RealityOpts          *clashRealityOpts   `yaml:"reality-opts,omitempty"`
+}
+
+type clashRealityOpts struct {
+	PublicKey             string `yaml:"public-key"`
+	ShortID               string `yaml:"short-id"`
+	SupportX25519MLKEM768 bool   `yaml:"support-x25519mlkem768,omitempty"`
+}
+
+type clashWSOpts struct {
+	Path    string            `yaml:"path,omitempty"`
+	Headers map[string]string `yaml:"headers,omitempty"`
+}
+
+type clashGRPCOpts struct {
+	GRPCServiceName string `yaml:"grpc-service-name,omitempty"`
+}
+
+type clashShadowTLSOpts struct {
+	Host     string `yaml:"host,omitempty"`
+	Password string `yaml:"password,omitempty"`
+	Version  int    `yaml:"version,omitempty"`
 }
 
 type clashProxyGroup struct {
@@ -52,7 +155,14 @@ type clashProxyGroup struct {
 	Proxies  []string `yaml:"proxies"`
 }
 
-func buildClashYAML(proxies []yamlObject, names []string) string {
+func buildClashYAML(proxies []clashProxy, names []string) ([]byte, error) {
+	if proxies == nil {
+		proxies = []clashProxy{}
+	}
+	if names == nil {
+		names = []string{}
+	}
+
 	directDoH := []string{
 		"https://223.5.5.5/dns-query",
 		"https://doh.pub/dns-query",
@@ -72,9 +182,9 @@ func buildClashYAML(proxies []yamlObject, names []string) string {
 	for _, d := range appleDirectDomainSuffixes {
 		policyKeys = append(policyKeys, "+."+d)
 	}
-	policies := make([]yamlKV, 0, len(policyKeys))
+	policies := make(clashNameserverPolicy, 0, len(policyKeys))
 	for _, k := range policyKeys {
-		policies = append(policies, yamlKV{Key: k, Value: directDoH})
+		policies = append(policies, clashNameserverPolicyEntry{Key: k, Values: directDoH})
 	}
 
 	rules := []string{
@@ -171,161 +281,14 @@ func buildClashYAML(proxies []yamlObject, names []string) string {
 		Rules: rules,
 	}
 
-	return marshalClashYAML(cfg)
-}
-
-func marshalClashYAML(cfg clashConfig) string {
-	var b strings.Builder
-	writeYAMLStruct(&b, reflect.ValueOf(cfg), 0)
-
-	b.WriteByte('\n')
-	writeYAMLField(&b, "proxies", reflect.ValueOf(cfg.Proxies), 0)
-	b.WriteByte('\n')
-	writeYAMLField(&b, "proxy-groups", reflect.ValueOf(cfg.ProxyGroups), 0)
-	b.WriteByte('\n')
-	writeYAMLField(&b, "rules", reflect.ValueOf(cfg.Rules), 0)
-	return b.String()
-}
-
-func writeYAMLStruct(b *strings.Builder, v reflect.Value, indent int) {
-	t := v.Type()
-	for i := 0; i < v.NumField(); i++ {
-		f := t.Field(i)
-		tag := f.Tag.Get("yaml")
-		if tag == "" || tag == "-" {
-			continue
-		}
-		name, opts, _ := strings.Cut(tag, ",")
-		fv := v.Field(i)
-		if opts == "omitempty" && fv.IsZero() {
-			continue
-		}
-		// proxies, proxy-groups, and rules are emitted at the end in explicit order.
-		if indent == 0 && (name == "proxies" || name == "proxy-groups" || name == "rules") {
-			continue
-		}
-		if indent == 0 && name == "dns" {
-			b.WriteByte('\n')
-		}
-		writeYAMLField(b, name, fv, indent)
+	var buf bytes.Buffer
+	enc := yaml.NewEncoder(&buf)
+	enc.SetIndent(2)
+	if err := enc.Encode(cfg); err != nil {
+		return nil, err
 	}
-}
-
-func writeYAMLField(b *strings.Builder, key string, v reflect.Value, indent int) {
-	pad := strings.Repeat("  ", indent)
-	if v.Kind() == reflect.Interface {
-		v = v.Elem()
+	if err := enc.Close(); err != nil {
+		return nil, err
 	}
-	switch v.Kind() {
-	case reflect.Struct:
-		fmt.Fprintf(b, "%s%s:\n", pad, formatYAMLKey(key))
-		writeYAMLStruct(b, v, indent+1)
-	case reflect.Slice:
-		if v.Type() == reflect.TypeOf(yamlObject(nil)) {
-			fmt.Fprintf(b, "%s%s:\n", pad, formatYAMLKey(key))
-			for _, kv := range v.Interface().(yamlObject) {
-				writeYAMLObjectField(b, kv.Key, kv.Value, indent+1)
-			}
-			return
-		}
-		if v.Type().Elem() == reflect.TypeOf(yamlKV{}) {
-			fmt.Fprintf(b, "%s%s:\n", pad, formatYAMLKey(key))
-			for i := 0; i < v.Len(); i++ {
-				kv := v.Index(i).Interface().(yamlKV)
-				writeYAMLField(b, kv.Key, reflect.ValueOf(kv.Value), indent+1)
-			}
-			return
-		}
-		fmt.Fprintf(b, "%s%s:\n", pad, formatYAMLKey(key))
-		if v.Len() == 0 {
-			fmt.Fprintf(b, "%s  []\n", pad)
-			return
-		}
-		for i := 0; i < v.Len(); i++ {
-			elem := v.Index(i)
-			switch {
-			case elem.Kind() == reflect.Struct:
-				writeYAMLStructItem(b, elem, indent+1)
-			case elem.Type() == reflect.TypeOf(yamlObject(nil)):
-				writeYAMLObjectItem(b, elem.Interface().(yamlObject), indent+1)
-			default:
-				fmt.Fprintf(b, "%s  - %s\n", pad, formatYAMLScalar(elem, false))
-			}
-		}
-	default:
-		fmt.Fprintf(b, "%s%s: %s\n", pad, formatYAMLKey(key), formatYAMLScalar(v, false))
-	}
-}
-
-func writeYAMLObjectField(b *strings.Builder, key string, val any, indent int) {
-	pad := strings.Repeat("  ", indent)
-	rv := reflect.ValueOf(val)
-	if obj, ok := val.(yamlObject); ok {
-		fmt.Fprintf(b, "%s%s:\n", pad, formatYAMLKey(key))
-		for _, kv := range obj {
-			writeYAMLObjectField(b, kv.Key, kv.Value, indent+1)
-		}
-		return
-	}
-	if rv.Kind() == reflect.Slice {
-		fmt.Fprintf(b, "%s%s:\n", pad, formatYAMLKey(key))
-		for i := 0; i < rv.Len(); i++ {
-			fmt.Fprintf(b, "%s  - %s\n", pad, formatYAMLScalar(rv.Index(i), true))
-		}
-		return
-	}
-	fmt.Fprintf(b, "%s%s: %s\n", pad, formatYAMLKey(key), formatYAMLScalar(rv, true))
-}
-
-func writeYAMLObjectItem(b *strings.Builder, obj yamlObject, indent int) {
-	pad := strings.Repeat("  ", indent)
-	for i, kv := range obj {
-		if i == 0 {
-			fmt.Fprintf(b, "%s- %s: %s\n", pad, formatYAMLKey(kv.Key), formatYAMLScalar(reflect.ValueOf(kv.Value), true))
-			continue
-		}
-		writeYAMLObjectField(b, kv.Key, kv.Value, indent+1)
-	}
-}
-
-func writeYAMLStructItem(b *strings.Builder, v reflect.Value, indent int) {
-	t := v.Type()
-	pad := strings.Repeat("  ", indent)
-	first := true
-	for i := 0; i < v.NumField(); i++ {
-		f := t.Field(i)
-		tag := f.Tag.Get("yaml")
-		if tag == "" || tag == "-" {
-			continue
-		}
-		name, opts, _ := strings.Cut(tag, ",")
-		fv := v.Field(i)
-		if opts == "omitempty" && fv.IsZero() {
-			continue
-		}
-		if first {
-			fmt.Fprintf(b, "%s- %s: %s\n", pad, name, formatYAMLScalar(fv, false))
-			first = false
-			continue
-		}
-		writeYAMLField(b, name, fv, indent+1)
-	}
-}
-
-func formatYAMLKey(key string) string {
-	if strings.ContainsAny(key, ".+*:/ ") {
-		return fmt.Sprintf("%q", key)
-	}
-	return key
-}
-
-func formatYAMLScalar(v reflect.Value, quoteStrings bool) string {
-	if v.Kind() == reflect.String {
-		s := v.String()
-		if quoteStrings || strings.ContainsAny(s, "+*\"'\\") || strings.HasPrefix(s, "🚀") || strings.HasPrefix(s, "⚡") || strings.HasPrefix(s, "🎯") {
-			return fmt.Sprintf("%q", s)
-		}
-		return s
-	}
-	return fmt.Sprint(v.Interface())
+	return buf.Bytes(), nil
 }
