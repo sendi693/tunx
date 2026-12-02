@@ -164,17 +164,25 @@ func NormalizeArgoProto(raw string) (string, error) {
 	}
 }
 
-// LoadFromEnv reads environment variables, allocates/persists ports and UUIDs under $HOME/.tunx.
-func LoadFromEnv() (*Config, error) {
+// BaseDir resolves the deployment directory without creating it.
+func BaseDir() (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil || home == "" {
 		if os.Geteuid() == 0 {
 			home = "/root"
 		} else {
-			return nil, fmt.Errorf("resolve home dir: %w", err)
+			return "", fmt.Errorf("resolve home dir: %w", err)
 		}
 	}
-	baseDir := filepath.Join(home, ".tunx")
+	return filepath.Join(home, ".tunx"), nil
+}
+
+// InitializeFromEnv loads settings and prepares the files needed by deployment.
+func InitializeFromEnv() (*Config, error) {
+	baseDir, err := BaseDir()
+	if err != nil {
+		return nil, err
+	}
 	subDir := filepath.Join(baseDir, "sub")
 	if err := os.MkdirAll(baseDir, 0o700); err != nil {
 		return nil, fmt.Errorf("create %s: %w", baseDir, err)

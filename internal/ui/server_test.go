@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -41,7 +42,7 @@ func TestWebUIServeAndState(t *testing.T) {
 
 	var deployed *config.Config
 	h := NewHandlerWithToken(baseDir, Hooks{
-		Deploy: func(c *config.Config) error {
+		Deploy: func(_ context.Context, c *config.Config) error {
 			deployed = c
 			return nil
 		},

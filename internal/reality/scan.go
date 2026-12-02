@@ -13,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	"tunx/internal/sub"
+	"tunx/internal/core"
 )
 
 const (
@@ -62,7 +62,11 @@ func SelectBestSNI(ctx context.Context, opts ScanOptions) (Candidate, error) {
 func ScanSubnet(ctx context.Context, opts ScanOptions) ([]Candidate, error) {
 	pubIP := strings.TrimSpace(opts.PublicIP)
 	if pubIP == "" {
-		pubIP = sub.DetectPublicIP("4")
+		var err error
+		pubIP, err = core.DetectPublicIP(ctx, "4")
+		if err != nil {
+			return nil, err
+		}
 	}
 	parsed := net.ParseIP(pubIP).To4()
 	if parsed == nil || parsed.IsLoopback() || parsed.IsPrivate() {

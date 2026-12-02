@@ -29,7 +29,7 @@ var webAssets embed.FS
 
 // Hooks provides lifecycle callbacks from the CLI into the Web UI server.
 type Hooks struct {
-	Deploy  func(*config.Config) error
+	Deploy  func(context.Context, *config.Config) error
 	Restart func(baseDir string) error
 	Stop    func(baseDir string) error
 }
@@ -234,7 +234,7 @@ func NewHandlerWithToken(baseDir string, hooks Hooks, token string, extraAllowed
 		opMu.Lock()
 		defer opMu.Unlock()
 
-		cfg, err := config.LoadFromEnv()
+		cfg, err := config.InitializeFromEnv()
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
@@ -270,7 +270,7 @@ func NewHandlerWithToken(baseDir string, hooks Hooks, token string, extraAllowed
 			return
 		}
 		if hooks.Deploy != nil {
-			if err := hooks.Deploy(cfg); err != nil {
+			if err := hooks.Deploy(r.Context(), cfg); err != nil {
 				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 				return
 			}

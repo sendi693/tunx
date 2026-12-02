@@ -1,0 +1,192 @@
+name: CI
+
+on:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.22'
+          cache: true
+
+      - name: Check formatting (gofmt)
+        run: |
+          unformatted="$(gofmt -l internal cmd)"
+          if [ -n "${unformatted}" ]; then
+            echo "The following files are not formatted with gofmt:"
+            echo "${unformatted}"
+            exit 1
+          fi
+
+      - name: Run go vet
+        run: go vet ./...
+
+      - name: Resolve latest core release versions
+        id: versions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+
+          api_get() {
+            curl -fsSL --retry 3 --retry-delay 2 \
+              -H "Accept: application/vnd.github+json" \
+              -H "Authorization: Bearer ${GH_TOKEN}" \
+              -H "X-GitHub-Api-Version: 2022-11-28" \
+              "$1"
+          }
+
+          singbox_json="$(api_get "https://api.github.com/repos/SagerNet/sing-box/releases/latest")"
+          singbox_tag="$(jq -r '.tag_name // empty' <<< "${singbox_json}")"
+          singbox_ver="${singbox_tag#v}"
+          singbox_url="$(jq -r --arg ver "${singbox_ver}" '
+            [.assets[] | select(.name == "sing-box-\($ver)-linux-amd64.tar.gz") | .browser_download_url][0] // empty
+          ' <<< "${singbox_json}")"
+          if [ -z "${singbox_url}" ] && [ -n "${singbox_tag}" ]; then
+            singbox_url="https://github.com/SagerNet/sing-box/releases/download/${singbox_tag}/sing-box-${singbox_ver}-linux-amd64.tar.gz"
+          fi
+
+          xray_json="$(api_get "https://api.github.com/repos/XTLS/Xray-core/releases/latest")"
+          xray_tag="$(jq -r '.tag_name // empty' <<< "${xray_json}")"
+          xray_url="$(jq -r '
+            [.assets[] | select(.name == "Xray-linux-64.zip") | .browser_download_url][0] // empty
+          ' <<< "${xray_json}")"
+          if [ -z "${xray_url}" ] && [ -n "${xray_tag}" ]; then
+            xray_url="https://github.com/XTLS/Xray-core/releases/download/${xray_tag}/Xray-linux-64.zip"
+          fi
+
+          mihomo_json="$(api_get "https://api.github.com/repos/MetaCubeX/mihomo/releases/latest")"
+          mihomo_tag="$(jq -r '.tag_name // empty' <<< "${mihomo_json}")"
+          mihomo_url="$(jq -r --arg tag "${mihomo_tag}" '
+            (
+              [.assets[] | select(.name == "mihomo-linux-amd64-\($tag).gz") | .browser_download_url][0]
+              // [.assets[] | select(.name == "mihomo-linux-amd64-compatible-\($tag).gz") | .browser_download_url][0]
+              // [.assets[] | select(.name | test("^mihomo-linux-amd64(-compatible)?-v.*\\.gz$")) | .browser_download_url][0]
+            ) // empty
+          ' <<< "${mihomo_json}")"
+
+          for pair in \
+            "singbox_tag:${singbox_tag}" \
+            "singbox_url:${singbox_url}" \
+            "xray_tag:${xray_tag}" \
+            "xray_url:${xray_url}" \
+            "mihomo_tag:${mihomo_tag}" \
+            "mihomo_url:${mihomo_url}"; do
+            key="${pair%%:*}"
+            val="${pair#*:}"
+            if [ -z "${val}" ]; then
+              echo "Failed to resolve ${key}" >&2
+              exit 1
+            fi
+          done
+
+          echo "Resolved core versions:"
+          echo "  sing-box: ${singbox_tag} (${singbox_url})"
+          echo "  xray:     ${xray_tag} (${xray_url})"
+          echo "  mihomo:   ${mihomo_tag} (${mihomo_url})"
+
+          {
+            echo "singbox=${singbox_tag}"
+            echo "singbox_url=${singbox_url}"
+            echo "xray=${xray_tag}"
+            echo "xray_url=${xray_url}"
+            echo "mihomo=${mihomo_tag}"
+            echo "mihomo_url=${mihomo_url}"
+          } >> "${GITHUB_OUTPUT}"
+
+      - name: Cache core binaries and GeoIP database
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/tunx-ci-cores
+          key: tunx-ci-cores-v1-linux-amd64-${{ steps.versions.outputs.singbox }}-${{ steps.versions.outputs.xray }}-${{ steps.versions.outputs.mihomo }}
+          restore-keys: |
+            tunx-ci-cores-v1-linux-amd64-
+
+      - name: Download missing or outdated core binaries
+        env:
+          SINGBOX_TAG: ${{ steps.versions.outputs.singbox }}
+          SINGBOX_URL: ${{ steps.versions.outputs.singbox_url }}
+          XRAY_TAG: ${{ steps.versions.outputs.xray }}
+          XRAY_URL: ${{ steps.versions.outputs.xray_url }}
+          MIHOMO_TAG: ${{ steps.versions.outputs.mihomo }}
+          MIHOMO_URL: ${{ steps.versions.outputs.mihomo_url }}
+        run: |
+          set -euo pipefail
+
+          CACHE_DIR="${HOME}/.cache/tunx-ci-cores"
+          mkdir -p "${CACHE_DIR}"
+
+          TMP_DIR="$(mktemp -d)"
+          trap 'rm -rf "${TMP_DIR}"' EXIT
+
+          if [ ! -x "${CACHE_DIR}/sing-box" ] || [ "$(cat "${CACHE_DIR}/sing-box.version" 2>/dev/null || true)" != "${SINGBOX_TAG}" ]; then
+            echo "Downloading sing-box ${SINGBOX_TAG}..."
+            curl -fsSL --retry 3 --retry-delay 2 "${SINGBOX_URL}" -o "${TMP_DIR}/sing-box.tar.gz"
+            mkdir -p "${TMP_DIR}/sing-box"
+            tar -xzf "${TMP_DIR}/sing-box.tar.gz" -C "${TMP_DIR}/sing-box"
+            SINGBOX_BIN="$(find "${TMP_DIR}/sing-box" -type f -name sing-box | head -n 1)"
+            if [ -z "${SINGBOX_BIN}" ]; then
+              echo "Failed to locate sing-box binary in archive" >&2
+              exit 1
+            fi
+            install -m 0755 "${SINGBOX_BIN}" "${CACHE_DIR}/sing-box"
+            printf '%s\n' "${SINGBOX_TAG}" > "${CACHE_DIR}/sing-box.version"
+          else
+            echo "Using cached sing-box ${SINGBOX_TAG}"
+          fi
+
+          if [ ! -x "${CACHE_DIR}/xray/xray" ] || [ "$(cat "${CACHE_DIR}/xray.version" 2>/dev/null || true)" != "${XRAY_TAG}" ]; then
+            echo "Downloading xray ${XRAY_TAG}..."
+            curl -fsSL --retry 3 --retry-delay 2 "${XRAY_URL}" -o "${TMP_DIR}/xray.zip"
+            rm -rf "${CACHE_DIR}/xray"
+            mkdir -p "${CACHE_DIR}/xray"
+            unzip -qo "${TMP_DIR}/xray.zip" -d "${CACHE_DIR}/xray"
+            chmod +x "${CACHE_DIR}/xray/xray"
+            printf '%s\n' "${XRAY_TAG}" > "${CACHE_DIR}/xray.version"
+          else
+            echo "Using cached xray ${XRAY_TAG}"
+          fi
+
+          if [ ! -x "${CACHE_DIR}/mihomo" ] || [ "$(cat "${CACHE_DIR}/mihomo.version" 2>/dev/null || true)" != "${MIHOMO_TAG}" ]; then
+            echo "Downloading mihomo ${MIHOMO_TAG}..."
+            curl -fsSL --retry 3 --retry-delay 2 "${MIHOMO_URL}" -o "${TMP_DIR}/mihomo.gz"
+            gzip -dc "${TMP_DIR}/mihomo.gz" > "${TMP_DIR}/mihomo"
+            install -m 0755 "${TMP_DIR}/mihomo" "${CACHE_DIR}/mihomo"
+            printf '%s\n' "${MIHOMO_TAG}" > "${CACHE_DIR}/mihomo.version"
+          else
+            echo "Using cached mihomo ${MIHOMO_TAG}"
+          fi
+
+          if [ ! -s "${CACHE_DIR}/Country.mmdb" ]; then
+            echo "Downloading Country.mmdb..."
+            curl -fsSL --retry 3 --retry-delay 2 \
+              "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/country.mmdb" \
+              -o "${TMP_DIR}/Country.mmdb"
+            mv "${TMP_DIR}/Country.mmdb" "${CACHE_DIR}/Country.mmdb"
+          else
+            echo "Using cached Country.mmdb"
+          fi
+
+          echo "=== Core binary versions ==="
+          "${CACHE_DIR}/sing-box" version
+          "${CACHE_DIR}/xray/xray" version
+          "${CACHE_DIR}/mihomo" -v
+
+      - name: Run full test suite with real cores
+        run: |
+          CACHE_DIR="${HOME}/.cache/tunx-ci-cores"
+          TUNX_REQUIRE_CORES=1 \
+          TUNX_SINGBOX_BIN="${CACHE_DIR}/sing-box" \
+          TUNX_XRAY_BIN="${CACHE_DIR}/xray/xray" \
+          TUNX_MIHOMO_BIN="${CACHE_DIR}/mihomo" \
+          TUNX_MIHOMO_MMDB="${CACHE_DIR}/Country.mmdb" \
+          go test -v -count=1 ./...
