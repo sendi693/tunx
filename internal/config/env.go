@@ -122,9 +122,21 @@ func EffectiveHY2JumpPorts(c *Config) string {
 	}
 }
 
-// FormatSingboxPortRanges converts a tunx port-hopping spec (e.g. "20000:30000 35000")
-// into sing-box hysteria2 server_ports entries (e.g. ["20000-30000", "35000"]).
+// FormatSingboxPortRanges converts a tunx port-hopping spec (e.g. "20000:30000 35000 40000-41000")
+// into sing-box hysteria2 server_ports entries (e.g. ["20000:30000", "35000", "40000:41000"]).
 func FormatSingboxPortRanges(raw string) []string {
+	cleaned := strings.ReplaceAll(strings.TrimSpace(raw), ",", " ")
+	fields := strings.Fields(cleaned)
+	out := make([]string, 0, len(fields))
+	for _, f := range fields {
+		out = append(out, strings.ReplaceAll(f, "-", ":"))
+	}
+	return out
+}
+
+// FormatDashPortRanges converts a tunx port-hopping spec (e.g. "20000:30000 35000")
+// into dash-delimited port range entries (e.g. ["20000-30000", "35000"]) for Hysteria2 URIs and Mihomo.
+func FormatDashPortRanges(raw string) []string {
 	cleaned := strings.ReplaceAll(strings.TrimSpace(raw), ",", " ")
 	fields := strings.Fields(cleaned)
 	out := make([]string, 0, len(fields))

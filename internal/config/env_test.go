@@ -57,6 +57,19 @@ func TestEffectiveHY2JumpPorts(t *testing.T) {
 
 func TestFormatSingboxPortRanges(t *testing.T) {
 	got := FormatSingboxPortRanges("20000:30000, 35000 40000-41000")
+	want := []string{"20000:30000", "35000", "40000:41000"}
+	if len(got) != len(want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("got[%d] = %q, want %q", i, got[i], want[i])
+		}
+	}
+}
+
+func TestFormatDashPortRanges(t *testing.T) {
+	got := FormatDashPortRanges("20000:30000, 35000 40000-41000")
 	want := []string{"20000-30000", "35000", "40000-41000"}
 	if len(got) != len(want) {
 		t.Fatalf("got %v, want %v", got, want)

@@ -245,8 +245,8 @@ func TestGenerateAllFormats(t *testing.T) {
 		obType, _ := ob["type"].(string)
 		if obType == "hysteria2" {
 			ports, ok := ob["server_ports"].([]any)
-			if !ok || len(ports) != 1 || ports[0] != "20000-30000" {
-				t.Fatalf("hy2 server_ports = %#v, want [20000-30000]", ob["server_ports"])
+			if !ok || len(ports) != 1 || ports[0] != "20000:30000" {
+				t.Fatalf("hy2 server_ports = %#v, want [20000:30000]", ob["server_ports"])
 			}
 			if ob["hop_interval"] != "60s" {
 				t.Fatalf("hy2 hop_interval = %v, want 60s", ob["hop_interval"])

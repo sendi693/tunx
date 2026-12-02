@@ -326,7 +326,7 @@ func Generate(cfg *config.Config, xrKeys *xray.Keys, sbKeys *singbox.Keys, serve
 		jumpPorts := config.EffectiveHY2JumpPorts(cfg)
 		mport := ""
 		if jumpPorts != "" {
-			normalizedPorts := strings.Join(config.FormatSingboxPortRanges(jumpPorts), ",")
+			normalizedPorts := strings.Join(config.FormatDashPortRanges(jumpPorts), ",")
 			mport = "&mport=" + url.QueryEscape(normalizedPorts)
 		}
 		tlsParam := "insecure=1"
@@ -349,7 +349,7 @@ func Generate(cfg *config.Config, xrKeys *xray.Keys, sbKeys *singbox.Keys, serve
 		srLinks = append(srLinks, srLink)
 		portsLine := ""
 		if jumpPorts != "" {
-			mihomoPorts := strings.Join(config.FormatSingboxPortRanges(jumpPorts), ",")
+			mihomoPorts := strings.Join(config.FormatDashPortRanges(jumpPorts), ",")
 			portsLine = fmt.Sprintf("\n    ports: %q\n    hop-interval: %d", mihomoPorts, config.DefaultHY2HopSeconds)
 		}
 		clashProxies = append(clashProxies, fmt.Sprintf(`  - name: %q
