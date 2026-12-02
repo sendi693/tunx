@@ -226,6 +226,12 @@ func TestGenerateAllFormats(t *testing.T) {
 	if !strings.Contains(string(sbJSON), "geosite-cn") {
 		t.Fatalf("singbox.json missing geosite-cn rule_set")
 	}
+	if strings.Contains(string(sbJSON), `"download_detour"`) {
+		t.Fatalf("singbox.json should not use deprecated download_detour:\n%s", string(sbJSON))
+	}
+	if !strings.Contains(string(sbJSON), `"http_clients"`) || !strings.Contains(string(sbJSON), `"http_client"`) {
+		t.Fatalf("singbox.json should configure http_clients and rule_set http_client:\n%s", string(sbJSON))
+	}
 	if !strings.Contains(string(sbJSON), `"dns-direct"`) || !strings.Contains(string(sbJSON), `"dns-remote"`) || !strings.Contains(string(sbJSON), `"hijack-dns"`) {
 		t.Fatalf("singbox.json missing split DNS config:\n%s", string(sbJSON))
 	}

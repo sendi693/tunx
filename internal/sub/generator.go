@@ -911,8 +911,16 @@ func buildSingboxClientJSON(outbounds []map[string]any, tags []string) ([]byte, 
 		remoteDNS["detour"] = finalTag
 	}
 
+	httpClient := map[string]any{
+		"tag": "http-client",
+	}
+	if finalTag != "direct" {
+		httpClient["detour"] = finalTag
+	}
+
 	doc := map[string]any{
-		"log": map[string]any{"level": "info", "timestamp": true},
+		"log":          map[string]any{"level": "info", "timestamp": true},
+		"http_clients": []map[string]any{httpClient},
 		"dns": map[string]any{
 			"servers": []map[string]any{
 				{
@@ -937,20 +945,21 @@ func buildSingboxClientJSON(outbounds []map[string]any, tags []string) ([]byte, 
 		},
 		"outbounds": allOuts,
 		"route": map[string]any{
+			"default_http_client": "http-client",
 			"rule_set": []map[string]any{
 				{
-					"tag":             "geosite-cn",
-					"type":            "remote",
-					"format":          "binary",
-					"url":             "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-cn.srs",
-					"download_detour": finalTag,
+					"tag":         "geosite-cn",
+					"type":        "remote",
+					"format":      "binary",
+					"url":         "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-cn.srs",
+					"http_client": "http-client",
 				},
 				{
-					"tag":             "geoip-cn",
-					"type":            "remote",
-					"format":          "binary",
-					"url":             "https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-cn.srs",
-					"download_detour": finalTag,
+					"tag":         "geoip-cn",
+					"type":        "remote",
+					"format":      "binary",
+					"url":         "https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-cn.srs",
+					"http_client": "http-client",
 				},
 			},
 			"rules": []map[string]any{
