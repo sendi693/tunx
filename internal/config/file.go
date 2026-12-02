@@ -49,13 +49,13 @@ type FileConfig struct {
 		Port    int    `json:"port,omitempty"`
 		Token   string `json:"token,omitempty"`
 	} `json:"subscription"`
-	RealitySNI        string `json:"reality_sni,omitempty"`
-	Warp              string `json:"warp,omitempty"`
-	HY2JumpPorts      string `json:"hy2_jump_ports,omitempty"`
-	HY2Obfs           string `json:"hy2_obfs,omitempty"`
-	CDNDomain         string `json:"cdn_domain,omitempty"`
-	NamePrefix        string `json:"name_prefix,omitempty"`
-	IPExport          string `json:"ip_export,omitempty"`
+	RealitySNI        string   `json:"reality_sni,omitempty"`
+	Warp              string   `json:"warp,omitempty"`
+	HY2JumpPorts      string   `json:"hy2_jump_ports,omitempty"`
+	HY2Obfs           string   `json:"hy2_obfs,omitempty"`
+	CDNDomain         string   `json:"cdn_domain,omitempty"`
+	NamePrefix        string   `json:"name_prefix,omitempty"`
+	IPExport          string   `json:"ip_export,omitempty"`
 	ALNS              bool     `json:"alns,omitempty"`
 	VLESSEnc          bool     `json:"vless_enc,omitempty"`
 	Hy2_block_private bool     `json:"hy2_block_private,omitempty"`

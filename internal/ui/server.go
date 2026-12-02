@@ -35,10 +35,10 @@ type Hooks struct {
 }
 
 type stateResponse struct {
-	Services map[string]bool     `json:"services"`
-	Config   *config.FileConfig  `json:"config"`
-	Links    []linkItem          `json:"links"`
-	Subs     []subItem           `json:"subs"`
+	Services map[string]bool    `json:"services"`
+	Config   *config.FileConfig `json:"config"`
+	Links    []linkItem         `json:"links"`
+	Subs     []subItem          `json:"subs"`
 }
 
 type linkItem struct {

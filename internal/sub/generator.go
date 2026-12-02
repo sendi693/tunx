@@ -68,7 +68,7 @@ func Generate(cfg *config.Config, xrKeys *xray.Keys, sbKeys *singbox.Keys, serve
 
 	var allLinks []string
 	var srLinks []string
-	var clashProxies []string
+	var clashProxies []yamlObject
 	var clashNames []string
 	var sbOutbounds []map[string]any
 	var sbTags []string
@@ -77,7 +77,6 @@ func Generate(cfg *config.Config, xrKeys *xray.Keys, sbKeys *singbox.Keys, serve
 	if xrKeys != nil && xrKeys.Encryption != "" {
 		encVal = xrKeys.Encryption
 	}
-	clashEnc := clashEncLine(encVal)
 	certPath := filepath.Join(cfg.BaseDir, "cert.crt")
 	hexPin, b64Pin, _ := core.CertPinSHA256(certPath)
 	tlsSNI := certSNI(certPath, cfg.RealitySNI)
@@ -91,22 +90,26 @@ func Generate(cfg *config.Config, xrKeys *xray.Keys, sbKeys *singbox.Keys, serve
 			url.QueryEscape(xrKeys.PublicKey), url.QueryEscape(xrKeys.ShortID), url.PathEscape(name))
 		allLinks = append(allLinks, link)
 		srLinks = append(srLinks, link)
-		clashProxies = append(clashProxies, fmt.Sprintf(`  - name: %q
-    type: vless
-    server: %q
-    port: %d
-    uuid: %q%s
-    network: tcp
-    tls: true
-    udp: true
-    flow: xtls-rprx-vision
-    packet-encoding: xudp
-    servername: %q
-    client-fingerprint: chrome
-    reality-opts:
-      public-key: %q
-      short-id: %q
-      support-x25519mlkem768: true`, name, serverIP, p, cfg.UUID, clashEnc, cfg.RealitySNI, xrKeys.PublicKey, xrKeys.ShortID))
+		clashProxies = append(clashProxies, appendVLESSEncryption(yamlObject{
+			{"name", name},
+			{"type", "vless"},
+			{"server", serverIP},
+			{"port", p},
+			{"uuid", cfg.UUID},
+		}, encVal,
+			yamlKV{"network", "tcp"},
+			yamlKV{"tls", true},
+			yamlKV{"udp", true},
+			yamlKV{"flow", "xtls-rprx-vision"},
+			yamlKV{"packet-encoding", "xudp"},
+			yamlKV{"servername", cfg.RealitySNI},
+			yamlKV{"client-fingerprint", "chrome"},
+			yamlKV{"reality-opts", yamlObject{
+				{"public-key", xrKeys.PublicKey},
+				{"short-id", xrKeys.ShortID},
+				{"support-x25519mlkem768", true},
+			}},
+		))
 		clashNames = append(clashNames, name)
 		sbOutbounds = append(sbOutbounds, map[string]any{
 			"type":        "vless",
@@ -149,16 +152,18 @@ func Generate(cfg *config.Config, xrKeys *xray.Keys, sbKeys *singbox.Keys, serve
 			cfg.UUID, host, p, url.QueryEscape(encVal), url.QueryEscape(path), url.PathEscape(name))
 		allLinks = append(allLinks, link)
 		srLinks = append(srLinks, link)
-		clashProxies = append(clashProxies, fmt.Sprintf(`  - name: %q
-    type: vless
-    server: %q
-    port: %d
-    uuid: %q%s
-    network: ws
-    tls: false
-    udp: true
-    ws-opts:
-      path: %q`, name, serverIP, p, cfg.UUID, clashEnc, path))
+		clashProxies = append(clashProxies, appendVLESSEncryption(yamlObject{
+			{"name", name},
+			{"type", "vless"},
+			{"server", serverIP},
+			{"port", p},
+			{"uuid", cfg.UUID},
+		}, encVal,
+			yamlKV{"network", "ws"},
+			yamlKV{"tls", false},
+			yamlKV{"udp", true},
+			yamlKV{"ws-opts", yamlObject{{"path", path}}},
+		))
 		clashNames = append(clashNames, name)
 	}
 
@@ -190,10 +195,8 @@ func Generate(cfg *config.Config, xrKeys *xray.Keys, sbKeys *singbox.Keys, serve
 		name := prefix + "vless-ws-tls"
 		path := "/" + cfg.UUID + "-vws"
 		tlsQuery := "allowInsecure=1"
-		clashTLS := "skip-cert-verify: true"
 		if hexPin != "" {
 			tlsQuery = "pcs=" + hexPin + "&vcn=" + url.QueryEscape(tlsSNI)
-			clashTLS = fmt.Sprintf("fingerprint: %q", hexPin)
 		}
 		link := fmt.Sprintf("vless://%s@%s:%d?encryption=%s&security=tls&sni=%s&%s&alpn=http/1.1&type=ws&path=%s#%s",
 			cfg.UUID, host, p, url.QueryEscape(encVal), url.QueryEscape(tlsSNI), tlsQuery, url.QueryEscape(path), url.PathEscape(name))
@@ -201,18 +204,20 @@ func Generate(cfg *config.Config, xrKeys *xray.Keys, sbKeys *singbox.Keys, serve
 			cfg.UUID, host, p, url.QueryEscape(encVal), url.QueryEscape(tlsSNI), url.QueryEscape(path), url.PathEscape(name))
 		allLinks = append(allLinks, link)
 		srLinks = append(srLinks, srLink)
-		clashProxies = append(clashProxies, fmt.Sprintf(`  - name: %q
-    type: vless
-    server: %q
-    port: %d
-    uuid: %q%s
-    network: ws
-    tls: true
-    udp: true
-    servername: %q
-    %s
-    ws-opts:
-      path: %q`, name, serverIP, p, cfg.UUID, clashEnc, tlsSNI, clashTLS, path))
+		clashProxies = append(clashProxies, appendVLESSEncryption(yamlObject{
+			{"name", name},
+			{"type", "vless"},
+			{"server", serverIP},
+			{"port", p},
+			{"uuid", cfg.UUID},
+		}, encVal,
+			yamlKV{"network", "ws"},
+			yamlKV{"tls", true},
+			yamlKV{"udp", true},
+			yamlKV{"servername", tlsSNI},
+			clashTLSKV(hexPin),
+			yamlKV{"ws-opts", yamlObject{{"path", path}}},
+		))
 		clashNames = append(clashNames, name)
 	}
 
@@ -224,22 +229,25 @@ func Generate(cfg *config.Config, xrKeys *xray.Keys, sbKeys *singbox.Keys, serve
 			url.QueryEscape(xrKeys.PublicKey), url.QueryEscape(xrKeys.ShortID), url.QueryEscape(svc), url.PathEscape(name))
 		allLinks = append(allLinks, link)
 		srLinks = append(srLinks, link)
-		clashProxies = append(clashProxies, fmt.Sprintf(`  - name: %q
-    type: vless
-    server: %q
-    port: %d
-    uuid: %q%s
-    network: grpc
-    tls: true
-    udp: true
-    servername: %q
-    client-fingerprint: chrome
-    grpc-opts:
-      grpc-service-name: %q
-    reality-opts:
-      public-key: %q
-      short-id: %q
-      support-x25519mlkem768: true`, name, serverIP, p, cfg.UUID, clashEnc, cfg.RealitySNI, svc, xrKeys.PublicKey, xrKeys.ShortID))
+		clashProxies = append(clashProxies, appendVLESSEncryption(yamlObject{
+			{"name", name},
+			{"type", "vless"},
+			{"server", serverIP},
+			{"port", p},
+			{"uuid", cfg.UUID},
+		}, encVal,
+			yamlKV{"network", "grpc"},
+			yamlKV{"tls", true},
+			yamlKV{"udp", true},
+			yamlKV{"servername", cfg.RealitySNI},
+			yamlKV{"client-fingerprint", "chrome"},
+			yamlKV{"grpc-opts", yamlObject{{"grpc-service-name", svc}}},
+			yamlKV{"reality-opts", yamlObject{
+				{"public-key", xrKeys.PublicKey},
+				{"short-id", xrKeys.ShortID},
+				{"support-x25519mlkem768", true},
+			}},
+		))
 		clashNames = append(clashNames, name)
 	}
 
@@ -260,18 +268,21 @@ func Generate(cfg *config.Config, xrKeys *xray.Keys, sbKeys *singbox.Keys, serve
 			url.QueryEscape(xrKeys.PublicKey), url.QueryEscape(xrKeys.ShortID), url.PathEscape(name))
 		allLinks = append(allLinks, link)
 		srLinks = append(srLinks, link)
-		clashProxies = append(clashProxies, fmt.Sprintf(`  - name: %q
-    type: trojan
-    server: %q
-    port: %d
-    password: %q
-    sni: %q
-    client-fingerprint: chrome
-    udp: true
-    reality-opts:
-      public-key: %q
-      short-id: %q
-      support-x25519mlkem768: true`, name, serverIP, p, pass, cfg.RealitySNI, xrKeys.PublicKey, xrKeys.ShortID))
+		clashProxies = append(clashProxies, yamlObject{
+			{"name", name},
+			{"type", "trojan"},
+			{"server", serverIP},
+			{"port", p},
+			{"password", pass},
+			{"sni", cfg.RealitySNI},
+			{"client-fingerprint", "chrome"},
+			{"udp", true},
+			{"reality-opts", yamlObject{
+				{"public-key", xrKeys.PublicKey},
+				{"short-id", xrKeys.ShortID},
+				{"support-x25519mlkem768", true},
+			}},
+		})
 		clashNames = append(clashNames, name)
 	}
 
@@ -296,17 +307,18 @@ func Generate(cfg *config.Config, xrKeys *xray.Keys, sbKeys *singbox.Keys, serve
 		link := "vmess://" + base64.StdEncoding.EncodeToString(vmJSON)
 		allLinks = append(allLinks, link)
 		srLinks = append(srLinks, link)
-		clashProxies = append(clashProxies, fmt.Sprintf(`  - name: %q
-    type: vmess
-    server: %q
-    port: %d
-    uuid: %q
-    alterId: 0
-    cipher: auto
-    udp: true
-    network: ws
-    ws-opts:
-      path: %q`, name, serverIP, p, cfg.UUID, path))
+		clashProxies = append(clashProxies, yamlObject{
+			{"name", name},
+			{"type", "vmess"},
+			{"server", serverIP},
+			{"port", p},
+			{"uuid", cfg.UUID},
+			{"alterId", 0},
+			{"cipher", "auto"},
+			{"udp", true},
+			{"network", "ws"},
+			{"ws-opts", yamlObject{{"path", path}}},
+		})
 		clashNames = append(clashNames, name)
 		sbOutbounds = append(sbOutbounds, map[string]any{
 			"type":        "vmess",
@@ -330,16 +342,12 @@ func Generate(cfg *config.Config, xrKeys *xray.Keys, sbKeys *singbox.Keys, serve
 			mport = "&mport=" + url.QueryEscape(normalizedPorts)
 		}
 		tlsParam := "insecure=1"
-		clashTLS := "skip-cert-verify: true"
 		if hexPin != "" {
 			tlsParam = "pinSHA256=" + hexPin
-			clashTLS = fmt.Sprintf("fingerprint: %q", hexPin)
 		}
 		obfsQuery := ""
-		clashObfs := ""
 		if cfg.HY2Obfs != "" {
 			obfsQuery = "&obfs=salamander&obfs-password=" + url.QueryEscape(cfg.HY2Obfs)
-			clashObfs = fmt.Sprintf("\n    obfs: salamander\n    obfs-password: %q", cfg.HY2Obfs)
 		}
 		link := fmt.Sprintf("hysteria2://%s@%s:%d?%s&sni=%s%s%s#%s",
 			url.User(pass).String(), host, p, tlsParam, url.QueryEscape(tlsSNI), mport, obfsQuery, url.PathEscape(name))
@@ -347,18 +355,31 @@ func Generate(cfg *config.Config, xrKeys *xray.Keys, sbKeys *singbox.Keys, serve
 			url.User(pass).String(), host, p, url.QueryEscape(tlsSNI), mport, obfsQuery, url.PathEscape(name))
 		allLinks = append(allLinks, link)
 		srLinks = append(srLinks, srLink)
-		portsLine := ""
+		hy2Proxy := yamlObject{
+			{"name", name},
+			{"type", "hysteria2"},
+			{"server", serverIP},
+			{"port", p},
+		}
 		if jumpPorts != "" {
 			mihomoPorts := strings.Join(config.FormatDashPortRanges(jumpPorts), ",")
-			portsLine = fmt.Sprintf("\n    ports: %q\n    hop-interval: %d", mihomoPorts, config.DefaultHY2HopSeconds)
+			hy2Proxy = append(hy2Proxy,
+				yamlKV{"ports", mihomoPorts},
+				yamlKV{"hop-interval", config.DefaultHY2HopSeconds},
+			)
 		}
-		clashProxies = append(clashProxies, fmt.Sprintf(`  - name: %q
-    type: hysteria2
-    server: %q
-    port: %d%s
-    password: %q
-    sni: %q%s
-    %s`, name, serverIP, p, portsLine, pass, tlsSNI, clashObfs, clashTLS))
+		hy2Proxy = append(hy2Proxy,
+			yamlKV{"password", pass},
+			yamlKV{"sni", tlsSNI},
+		)
+		if cfg.HY2Obfs != "" {
+			hy2Proxy = append(hy2Proxy,
+				yamlKV{"obfs", "salamander"},
+				yamlKV{"obfs-password", cfg.HY2Obfs},
+			)
+		}
+		hy2Proxy = append(hy2Proxy, clashTLSKV(hexPin))
+		clashProxies = append(clashProxies, hy2Proxy)
 		clashNames = append(clashNames, name)
 		sbHy2 := map[string]any{
 			"type":     "hysteria2",
@@ -383,24 +404,22 @@ func Generate(cfg *config.Config, xrKeys *xray.Keys, sbKeys *singbox.Keys, serve
 	if p := cfg.Ports[config.ProtoTUPT]; p > 0 {
 		name := prefix + "tuic"
 		pass := cred(cfg.Passwords, config.ProtoTUPT, cfg.UUID)
-		clashTLS := "skip-cert-verify: true"
-		if hexPin != "" {
-			clashTLS = fmt.Sprintf("fingerprint: %q", hexPin)
-		}
 		link := fmt.Sprintf("tuic://%s@%s:%d?congestion_control=bbr&alpn=h3&sni=%s&allow_insecure=1#%s",
 			url.UserPassword(cfg.UUID, pass).String(), host, p, url.QueryEscape(tlsSNI), url.PathEscape(name))
 		allLinks = append(allLinks, link)
 		srLinks = append(srLinks, link)
-		clashProxies = append(clashProxies, fmt.Sprintf(`  - name: %q
-    type: tuic
-    server: %q
-    port: %d
-    uuid: %q
-    password: %q
-    alpn: [h3]
-    sni: %q
-    congestion-controller: bbr
-    %s`, name, serverIP, p, cfg.UUID, pass, tlsSNI, clashTLS))
+		clashProxies = append(clashProxies, yamlObject{
+			{"name", name},
+			{"type", "tuic"},
+			{"server", serverIP},
+			{"port", p},
+			{"uuid", cfg.UUID},
+			{"password", pass},
+			{"alpn", []string{"h3"}},
+			{"sni", tlsSNI},
+			{"congestion-controller", "bbr"},
+			clashTLSKV(hexPin),
+		})
 		clashNames = append(clashNames, name)
 		sbOutbounds = append(sbOutbounds, map[string]any{
 			"type":               "tuic",
@@ -418,23 +437,21 @@ func Generate(cfg *config.Config, xrKeys *xray.Keys, sbKeys *singbox.Keys, serve
 	if p := cfg.Ports[config.ProtoANPT]; p > 0 {
 		name := prefix + "anytls"
 		pass := cred(cfg.Passwords, config.ProtoANPT, cfg.UUID)
-		clashTLS := "skip-cert-verify: true"
-		if hexPin != "" {
-			clashTLS = fmt.Sprintf("fingerprint: %q", hexPin)
-		}
 		link := fmt.Sprintf("anytls://%s@%s:%d?insecure=1&sni=%s#%s",
 			url.User(pass).String(), host, p, url.QueryEscape(tlsSNI), url.PathEscape(name))
 		allLinks = append(allLinks, link)
 		srLinks = append(srLinks, link)
-		clashProxies = append(clashProxies, fmt.Sprintf(`  - name: %q
-    type: anytls
-    server: %q
-    port: %d
-    password: %q
-    client-fingerprint: chrome
-    sni: %q
-    %s
-    udp: true`, name, serverIP, p, pass, tlsSNI, clashTLS))
+		clashProxies = append(clashProxies, yamlObject{
+			{"name", name},
+			{"type", "anytls"},
+			{"server", serverIP},
+			{"port", p},
+			{"password", pass},
+			{"client-fingerprint", "chrome"},
+			{"sni", tlsSNI},
+			clashTLSKV(hexPin),
+			{"udp", true},
+		})
 		clashNames = append(clashNames, name)
 		sbOutbounds = append(sbOutbounds, map[string]any{
 			"type":        "anytls",
@@ -485,13 +502,15 @@ func Generate(cfg *config.Config, xrKeys *xray.Keys, sbKeys *singbox.Keys, serve
 		link := fmt.Sprintf("ss://%s@%s:%d#%s", auth, host, p, url.PathEscape(name))
 		allLinks = append(allLinks, link)
 		srLinks = append(srLinks, link)
-		clashProxies = append(clashProxies, fmt.Sprintf(`  - name: %q
-    type: ss
-    server: %q
-    port: %d
-    cipher: 2022-blake3-aes-128-gcm
-    password: %q
-    udp: true`, name, serverIP, p, sbKeys.SS2022Key))
+		clashProxies = append(clashProxies, yamlObject{
+			{"name", name},
+			{"type", "ss"},
+			{"server", serverIP},
+			{"port", p},
+			{"cipher", "2022-blake3-aes-128-gcm"},
+			{"password", sbKeys.SS2022Key},
+			{"udp", true},
+		})
 		clashNames = append(clashNames, name)
 		sbOutbounds = append(sbOutbounds, map[string]any{
 			"type":        "shadowsocks",
@@ -512,13 +531,15 @@ func Generate(cfg *config.Config, xrKeys *xray.Keys, sbKeys *singbox.Keys, serve
 		link := fmt.Sprintf("socks://%s@%s:%d#%s", auth, host, p, url.PathEscape(name))
 		allLinks = append(allLinks, link)
 		srLinks = append(srLinks, link)
-		clashProxies = append(clashProxies, fmt.Sprintf(`  - name: %q
-    type: socks5
-    server: %q
-    port: %d
-    username: %q
-    password: %q
-    udp: true`, name, serverIP, p, user, pass))
+		clashProxies = append(clashProxies, yamlObject{
+			{"name", name},
+			{"type", "socks5"},
+			{"server", serverIP},
+			{"port", p},
+			{"username", user},
+			{"password", pass},
+			{"udp", true},
+		})
 		clashNames = append(clashNames, name)
 		sbOutbounds = append(sbOutbounds, map[string]any{
 			"type":        "socks",
@@ -553,24 +574,21 @@ func Generate(cfg *config.Config, xrKeys *xray.Keys, sbKeys *singbox.Keys, serve
 		link := "vmess://" + base64.StdEncoding.EncodeToString(vmJSON)
 		allLinks = append(allLinks, link)
 		srLinks = append(srLinks, link)
-		clashTLS := "skip-cert-verify: true"
-		if hexPin != "" {
-			clashTLS = fmt.Sprintf("fingerprint: %q", hexPin)
-		}
-		clashProxies = append(clashProxies, fmt.Sprintf(`  - name: %q
-    type: vmess
-    server: %q
-    port: %d
-    uuid: %q
-    alterId: 0
-    cipher: auto
-    udp: true
-    tls: true
-    servername: %q
-    %s
-    network: ws
-    ws-opts:
-      path: %q`, name, serverIP, p, cfg.UUID, tlsSNI, clashTLS, path))
+		clashProxies = append(clashProxies, yamlObject{
+			{"name", name},
+			{"type", "vmess"},
+			{"server", serverIP},
+			{"port", p},
+			{"uuid", cfg.UUID},
+			{"alterId", 0},
+			{"cipher", "auto"},
+			{"udp", true},
+			{"tls", true},
+			{"servername", tlsSNI},
+			clashTLSKV(hexPin),
+			{"network", "ws"},
+			{"ws-opts", yamlObject{{"path", path}}},
+		})
 		clashNames = append(clashNames, name)
 		sbOutbounds = append(sbOutbounds, map[string]any{
 			"type":        "vmess",
@@ -588,22 +606,20 @@ func Generate(cfg *config.Config, xrKeys *xray.Keys, sbKeys *singbox.Keys, serve
 	if p := cfg.Ports[config.ProtoTRPT]; p > 0 {
 		name := prefix + "trojan-tls"
 		pass := cred(cfg.Passwords, config.ProtoTRPT, cfg.UUID)
-		clashTLS := "skip-cert-verify: true"
-		if hexPin != "" {
-			clashTLS = fmt.Sprintf("fingerprint: %q", hexPin)
-		}
 		link := fmt.Sprintf("trojan://%s@%s:%d?security=tls&sni=%s&allowInsecure=1#%s",
 			url.User(pass).String(), host, p, url.QueryEscape(tlsSNI), url.PathEscape(name))
 		allLinks = append(allLinks, link)
 		srLinks = append(srLinks, link)
-		clashProxies = append(clashProxies, fmt.Sprintf(`  - name: %q
-    type: trojan
-    server: %q
-    port: %d
-    password: %q
-    sni: %q
-    %s
-    udp: true`, name, serverIP, p, pass, tlsSNI, clashTLS))
+		clashProxies = append(clashProxies, yamlObject{
+			{"name", name},
+			{"type", "trojan"},
+			{"server", serverIP},
+			{"port", p},
+			{"password", pass},
+			{"sni", tlsSNI},
+			clashTLSKV(hexPin),
+			{"udp", true},
+		})
 		clashNames = append(clashNames, name)
 		sbOutbounds = append(sbOutbounds, map[string]any{
 			"type":        "trojan",
@@ -620,22 +636,29 @@ func Generate(cfg *config.Config, xrKeys *xray.Keys, sbKeys *singbox.Keys, serve
 		name := prefix + "ss2022-shadowtls"
 		stPass := cred(cfg.Passwords, config.ProtoSTPT, cfg.UUID)
 		auth := base64.RawURLEncoding.EncodeToString([]byte("2022-blake3-aes-128-gcm:" + sbKeys.SS2022Key))
-		pluginOpts := fmt.Sprintf(`{"host":%q,"password":%q,"version":"3"}`, cfg.RealitySNI, stPass)
+		pluginOpts, _ := json.Marshal(map[string]string{
+			"host":     cfg.RealitySNI,
+			"password": stPass,
+			"version":  "3",
+		})
 		link := fmt.Sprintf("ss://%s@%s:%d?shadow-tls=%s#%s",
-			auth, host, p, url.QueryEscape(base64.StdEncoding.EncodeToString([]byte(pluginOpts))), url.PathEscape(name))
+			auth, host, p, url.QueryEscape(base64.StdEncoding.EncodeToString(pluginOpts)), url.PathEscape(name))
 		allLinks = append(allLinks, link)
 		srLinks = append(srLinks, link)
-		clashProxies = append(clashProxies, fmt.Sprintf(`  - name: %q
-    type: ss
-    server: %q
-    port: %d
-    cipher: 2022-blake3-aes-128-gcm
-    password: %q
-    plugin: shadow-tls
-    plugin-opts:
-      host: %q
-      password: %q
-      version: 3`, name, serverIP, p, sbKeys.SS2022Key, cfg.RealitySNI, stPass))
+		clashProxies = append(clashProxies, yamlObject{
+			{"name", name},
+			{"type", "ss"},
+			{"server", serverIP},
+			{"port", p},
+			{"cipher", "2022-blake3-aes-128-gcm"},
+			{"password", sbKeys.SS2022Key},
+			{"plugin", "shadow-tls"},
+			{"plugin-opts", yamlObject{
+				{"host", cfg.RealitySNI},
+				{"password", stPass},
+				{"version", 3},
+			}},
+		})
 		clashNames = append(clashNames, name)
 		stOutTag := name + "-st"
 		sbOutbounds = append(sbOutbounds, map[string]any{
@@ -672,18 +695,20 @@ func Generate(cfg *config.Config, xrKeys *xray.Keys, sbKeys *singbox.Keys, serve
 		pass := cred(cfg.Passwords, config.ProtoHTPT, cfg.UUID)
 		link := fmt.Sprintf("https://%s@%s:%d#%s", url.UserPassword(user, pass).String(), host, p, url.PathEscape(name))
 		allLinks = append(allLinks, link)
-		clashProxies = append(clashProxies, fmt.Sprintf(`  - name: %q
-    type: http
-    server: %q
-    port: %d
-    username: %q
-    password: %q
-    tls: true
-    skip-cert-verify: true`, name, serverIP, p, user, pass))
+		clashProxies = append(clashProxies, yamlObject{
+			{"name", name},
+			{"type", "http"},
+			{"server", serverIP},
+			{"port", p},
+			{"username", user},
+			{"password", pass},
+			{"tls", true},
+			{"skip-cert-verify", true},
+		})
 		clashNames = append(clashNames, name)
 	}
 
-	appendArgoNodes(cfg, encVal, clashEnc, prefix, &allLinks, &srLinks, &clashProxies, &clashNames, &sbOutbounds, &sbTags)
+	appendArgoNodes(cfg, encVal, prefix, &allLinks, &srLinks, &clashProxies, &clashNames, &sbOutbounds, &sbTags)
 
 	var summary strings.Builder
 	summary.WriteString("=== Single Node Links ===\n")
@@ -772,106 +797,37 @@ var aiProxyExactDomains = []string{
 	"openaiapi-site.azureedge.net",
 }
 
-func buildClashYAML(proxies, names []string) string {
-	var b strings.Builder
-	b.WriteString(`mixed-port: 7890
-allow-lan: true
-mode: rule
-log-level: info
-ipv6: false
-unified-delay: true
-
-dns:
-  enable: true
-  listen: 0.0.0.0:1053
-  ipv6: false
-  prefer-h3: false
-  respect-rules: true
-  use-system-hosts: false
-  cache-algorithm: arc
-  enhanced-mode: fake-ip
-  fake-ip-range: 198.18.0.1/16
-  fake-ip-filter:
-    - "+.lan"
-    - "+.local"
-    - "+.msftconnecttest.com"
-    - "+.msftncsi.com"
-    - "localhost.ptlogin2.qq.com"
-    - "localhost.sec.qq.com"
-    - "+.in-addr.arpa"
-    - "+.ip6.arpa"
-    - "time.*.com"
-    - "time.*.gov"
-    - "pool.ntp.org"
-    - "localhost.work.weixin.qq.com"
-  default-nameserver:
-    - 223.5.5.5
-    - 119.29.29.29
-  proxy-server-nameserver:
-    - https://223.5.5.5/dns-query
-    - https://doh.pub/dns-query
-  direct-nameserver:
-    - https://223.5.5.5/dns-query
-    - https://doh.pub/dns-query
-  nameserver:
-    - https://dns.google/dns-query
-    - https://1.1.1.1/dns-query
-  nameserver-policy:
-    "+.cn":
-      - https://223.5.5.5/dns-query
-      - https://doh.pub/dns-query
-    "+.qq.com":
-      - https://223.5.5.5/dns-query
-      - https://doh.pub/dns-query
-    "+.taobao.com":
-      - https://223.5.5.5/dns-query
-      - https://doh.pub/dns-query
-    "+.jd.com":
-      - https://223.5.5.5/dns-query
-      - https://doh.pub/dns-query
-    "+.bilibili.com":
-      - https://223.5.5.5/dns-query
-      - https://doh.pub/dns-query
-    "+.baidu.com":
-      - https://223.5.5.5/dns-query
-      - https://doh.pub/dns-query
-    "+.163.com":
-      - https://223.5.5.5/dns-query
-      - https://doh.pub/dns-query
-    "+.waveshare.net":
-      - https://223.5.5.5/dns-query
-      - https://doh.pub/dns-query
-    "docs.waveshare.net":
-      - https://223.5.5.5/dns-query
-      - https://doh.pub/dns-query
-
-proxies:
-`)
-	if len(proxies) == 0 {
-		b.WriteString("  []\n")
-	} else {
-		for _, p := range proxies {
-			b.WriteString(p + "\n")
-		}
-	}
-	b.WriteString("\nproxy-groups:\n  - name: 🚀 PROXY\n    type: select\n    proxies:\n      - ⚡ AUTO\n")
-	for _, n := range names {
-		b.WriteString(fmt.Sprintf("      - %q\n", n))
-	}
-	b.WriteString("  - name: ⚡ AUTO\n    type: url-test\n    url: http://www.gstatic.com/generate_204\n    interval: 300\n    proxies:\n")
-	for _, n := range names {
-		b.WriteString(fmt.Sprintf("      - %q\n", n))
-	}
-	b.WriteString("  - name: 🎯 DIRECT\n    type: select\n    proxies:\n      - DIRECT\n")
-	b.WriteString("\nrules:\n  - IP-CIDR,127.0.0.0/8,🎯 DIRECT,no-resolve\n  - IP-CIDR,10.0.0.0/8,🎯 DIRECT,no-resolve\n  - IP-CIDR,172.16.0.0/12,🎯 DIRECT,no-resolve\n  - IP-CIDR,192.168.0.0/16,🎯 DIRECT,no-resolve\n  - IP-CIDR,223.5.5.5/32,🎯 DIRECT,no-resolve\n  - IP-CIDR,119.29.29.29/32,🎯 DIRECT,no-resolve\n  - DOMAIN,dns.alidns.com,🎯 DIRECT\n  - DOMAIN,doh.pub,🎯 DIRECT\n  - DOMAIN,dns.google,🚀 PROXY\n  - IP-CIDR,1.1.1.1/32,🚀 PROXY,no-resolve\n  - IP-CIDR,8.8.8.8/32,🚀 PROXY,no-resolve\n  - IP-CIDR,8.8.4.4/32,🚀 PROXY,no-resolve\n")
-	for _, d := range aiProxyDomainSuffixes {
-		b.WriteString("  - DOMAIN-SUFFIX," + d + ",🚀 PROXY\n")
-	}
-	for _, d := range aiProxyExactDomains {
-		b.WriteString("  - DOMAIN," + d + ",🚀 PROXY\n")
-	}
-	b.WriteString("  - DOMAIN-SUFFIX,cn,🎯 DIRECT\n  - DOMAIN-SUFFIX,waveshare.net,🎯 DIRECT\n  - DOMAIN,docs.waveshare.net,🎯 DIRECT\n  - GEOIP,CN,🎯 DIRECT\n  - MATCH,🚀 PROXY\n")
-	return b.String()
+var appleDirectDomainSuffixes = []string{
+	"apple.com",
+	"apple.com.cn",
+	"apple.co",
+	"apple.news",
+	"apple.dev",
+	"icloud.com",
+	"icloud.com.cn",
+	"icloud-content.com",
+	"apple-cloudkit.com",
+	"apple-dns.net",
+	"apple-livephotoskit.com",
+	"apple-mapkit.com",
+	"apzones.com",
+	"cdn-apple.com",
+	"aaplimg.com",
+	"mzstatic.com",
+	"itunes.com",
+	"me.com",
+	"mac.com",
+	"applemusic.com",
+	"beatsbydre.com",
+	"shazam.com",
+	"webkit.org",
+	"swift.org",
+	"apple.com.akadns.net",
+	"icloud.com.akadns.net",
+	"itunes-apple.com.akadns.net",
+	"push-apple.com.akadns.net",
+	"apple.com.edgekey.net",
+	"apple.com.edgesuite.net",
 }
 
 func buildSingboxClientJSON(outbounds []map[string]any, tags []string) ([]byte, error) {
@@ -935,7 +891,8 @@ func buildSingboxClientJSON(outbounds []map[string]any, tags []string) ([]byte, 
 				{"domain": aiProxyExactDomains, "server": "dns-remote"},
 				{"domain": []string{"docs.waveshare.net"}, "server": "dns-direct"},
 				{"domain_suffix": []string{"waveshare.net"}, "server": "dns-direct"},
-				{"rule_set": "geosite-cn", "server": "dns-direct"},
+				{"domain_suffix": appleDirectDomainSuffixes, "server": "dns-direct"},
+				{"rule_set": []string{"geosite-cn", "geosite-apple"}, "server": "dns-direct"},
 			},
 			"strategy": "ipv4_only",
 			"final":    "dns-remote",
@@ -961,6 +918,13 @@ func buildSingboxClientJSON(outbounds []map[string]any, tags []string) ([]byte, 
 					"url":         "https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-cn.srs",
 					"http_client": "http-client",
 				},
+				{
+					"tag":         "geosite-apple",
+					"type":        "remote",
+					"format":      "binary",
+					"url":         "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-apple.srs",
+					"http_client": "http-client",
+				},
 			},
 			"rules": []map[string]any{
 				{"action": "sniff"},
@@ -970,7 +934,8 @@ func buildSingboxClientJSON(outbounds []map[string]any, tags []string) ([]byte, 
 				{"domain": aiProxyExactDomains, "outbound": finalTag},
 				{"domain": []string{"docs.waveshare.net"}, "outbound": "direct"},
 				{"domain_suffix": []string{"waveshare.net"}, "outbound": "direct"},
-				{"rule_set": []string{"geosite-cn", "geoip-cn"}, "outbound": "direct"},
+				{"domain_suffix": appleDirectDomainSuffixes, "outbound": "direct"},
+				{"rule_set": []string{"geosite-cn", "geoip-cn", "geosite-apple"}, "outbound": "direct"},
 			},
 			"default_domain_resolver": "dns-direct",
 			"final":                   finalTag,
@@ -1035,11 +1000,18 @@ func cred(m map[config.ProtoKey]string, k config.ProtoKey, fallback string) stri
 	return fallback
 }
 
-func clashEncLine(encVal string) string {
-	if encVal == "" || encVal == "none" {
-		return ""
+func clashTLSKV(hexPin string) yamlKV {
+	if hexPin != "" {
+		return yamlKV{"fingerprint", hexPin}
 	}
-	return fmt.Sprintf("\n    encryption: %q", encVal)
+	return yamlKV{"skip-cert-verify", true}
+}
+
+func appendVLESSEncryption(base yamlObject, encVal string, rest ...yamlKV) yamlObject {
+	if encVal != "" && encVal != "none" {
+		base = append(base, yamlKV{"encryption", encVal})
+	}
+	return append(base, rest...)
 }
 
 func writePrivateFile(path string, data []byte) error {
@@ -1049,7 +1021,7 @@ func writePrivateFile(path string, data []byte) error {
 	return os.WriteFile(path, data, 0o600)
 }
 
-func appendArgoNodes(cfg *config.Config, encVal, clashEnc, prefix string, allLinks, srLinks, clashProxies, clashNames *[]string, sbOutbounds *[]map[string]any, sbTags *[]string) {
+func appendArgoNodes(cfg *config.Config, encVal, prefix string, allLinks, srLinks *[]string, clashProxies *[]yamlObject, clashNames *[]string, sbOutbounds *[]map[string]any, sbTags *[]string) {
 	if cfg == nil {
 		return
 	}
@@ -1087,20 +1059,23 @@ func appendArgoNodes(cfg *config.Config, encVal, clashEnc, prefix string, allLin
 				cfg.UUID, epHost, url.QueryEscape(encVal), url.QueryEscape(argoDomain), url.QueryEscape(argoDomain), url.QueryEscape(path), url.PathEscape(name))
 			*allLinks = append(*allLinks, link)
 			*srLinks = append(*srLinks, link)
-			*clashProxies = append(*clashProxies, fmt.Sprintf(`  - name: %q
-    type: vless
-    server: %q
-    port: 443
-    uuid: %q%s
-    network: ws
-    tls: true
-    udp: true
-    servername: %q
-    client-fingerprint: chrome
-    ws-opts:
-      path: %q
-      headers:
-        Host: %q`, name, ep, cfg.UUID, clashEnc, argoDomain, path, argoDomain))
+			*clashProxies = append(*clashProxies, appendVLESSEncryption(yamlObject{
+				{"name", name},
+				{"type", "vless"},
+				{"server", ep},
+				{"port", 443},
+				{"uuid", cfg.UUID},
+			}, encVal,
+				yamlKV{"network", "ws"},
+				yamlKV{"tls", true},
+				yamlKV{"udp", true},
+				yamlKV{"servername", argoDomain},
+				yamlKV{"client-fingerprint", "chrome"},
+				yamlKV{"ws-opts", yamlObject{
+					{"path", path},
+					{"headers", yamlObject{{"Host", argoDomain}}},
+				}},
+			))
 			*clashNames = append(*clashNames, name)
 			*sbOutbounds = append(*sbOutbounds, map[string]any{
 				"type":        "vless",
@@ -1145,22 +1120,24 @@ func appendArgoNodes(cfg *config.Config, encVal, clashEnc, prefix string, allLin
 			link := "vmess://" + base64.StdEncoding.EncodeToString(vmJSON)
 			*allLinks = append(*allLinks, link)
 			*srLinks = append(*srLinks, link)
-			*clashProxies = append(*clashProxies, fmt.Sprintf(`  - name: %q
-    type: vmess
-    server: %q
-    port: 443
-    uuid: %q
-    alterId: 0
-    cipher: auto
-    udp: true
-    tls: true
-    servername: %q
-    client-fingerprint: chrome
-    network: ws
-    ws-opts:
-      path: %q
-      headers:
-        Host: %q`, name, ep, cfg.UUID, argoDomain, path, argoDomain))
+			*clashProxies = append(*clashProxies, yamlObject{
+				{"name", name},
+				{"type", "vmess"},
+				{"server", ep},
+				{"port", 443},
+				{"uuid", cfg.UUID},
+				{"alterId", 0},
+				{"cipher", "auto"},
+				{"udp", true},
+				{"tls", true},
+				{"servername", argoDomain},
+				{"client-fingerprint", "chrome"},
+				{"network", "ws"},
+				{"ws-opts", yamlObject{
+					{"path", path},
+					{"headers", yamlObject{{"Host", argoDomain}}},
+				}},
+			})
 			*clashNames = append(*clashNames, name)
 			*sbOutbounds = append(*sbOutbounds, map[string]any{
 				"type":        "vmess",

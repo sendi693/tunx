@@ -196,6 +196,9 @@ func TestGenerateAllFormats(t *testing.T) {
 	if !strings.Contains(string(clashYAML), "DOMAIN-SUFFIX,chatgpt.com,🚀 PROXY") || !strings.Contains(string(clashYAML), "DOMAIN-SUFFIX,claude.ai,🚀 PROXY") {
 		t.Fatalf("clash.yaml missing ChatGPT/Claude proxy rules:\n%s", string(clashYAML))
 	}
+	if !strings.Contains(string(clashYAML), "DOMAIN-SUFFIX,apple.com,🎯 DIRECT") || !strings.Contains(string(clashYAML), "DOMAIN-SUFFIX,icloud.com,🎯 DIRECT") || !strings.Contains(string(clashYAML), `"+.apple.com"`) {
+		t.Fatalf("clash.yaml missing Apple direct rules or nameserver-policy:\n%s", string(clashYAML))
+	}
 	if strings.Contains(string(clashYAML), "fallback-filter:") {
 		t.Fatalf("clash.yaml should not use domestic-primary fallback-filter that leaks foreign queries:\n%s", string(clashYAML))
 	}
@@ -240,6 +243,9 @@ func TestGenerateAllFormats(t *testing.T) {
 	}
 	if !strings.Contains(string(sbJSON), `"chatgpt.com"`) || !strings.Contains(string(sbJSON), `"claude.ai"`) {
 		t.Fatalf("singbox.json missing ChatGPT/Claude proxy rules:\n%s", string(sbJSON))
+	}
+	if !strings.Contains(string(sbJSON), `"geosite-apple"`) || !strings.Contains(string(sbJSON), `"apple.com"`) || !strings.Contains(string(sbJSON), `"icloud.com"`) {
+		t.Fatalf("singbox.json missing Apple direct rules:\n%s", string(sbJSON))
 	}
 	if strings.Contains(string(sbJSON), `"tun-in"`) {
 		t.Fatalf("singbox.json should not hardcode a tun inbound:\n%s", string(sbJSON))

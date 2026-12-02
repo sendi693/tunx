@@ -41,9 +41,9 @@ const (
 	ProtoMXPT ProtoKey = "mxpt" // Mixed (SOCKS5 + HTTP)
 	ProtoHTPT ProtoKey = "htpt" // HTTP Proxy
 
-	DefaultHY2JumpPorts    = "20000:30000"
-	DefaultHY2HopInterval  = "60s"
-	DefaultHY2HopSeconds   = 60
+	DefaultHY2JumpPorts   = "20000:30000"
+	DefaultHY2HopInterval = "60s"
+	DefaultHY2HopSeconds  = 60
 )
 
 // WarpPolicy describes how Sing-box and Xray route outbound traffic.

@@ -6,13 +6,13 @@ import (
 )
 
 type versionSpec struct {
-	dataBytes  int
-	eccPerBlk  int
-	g1Blocks   int
-	g1Data     int
-	g2Blocks   int
-	g2Data     int
-	align      []int
+	dataBytes int
+	eccPerBlk int
+	g1Blocks  int
+	g1Data    int
+	g2Blocks  int
+	g2Data    int
+	align     []int
 }
 
 // Level-L specifications for QR versions 1..20 (supports up to 858 bytes).
