@@ -75,9 +75,9 @@ type Config struct {
 	HY2Obfs           string
 	NamePrefix        string
 	IPExport          string // "", "4", "6"
-	OpenPorts         bool
-	VLESSEnc          bool
-	Hy2_block_private bool
+	OpenPorts       bool
+	VLESSEnc        bool
+	HY2BlockPrivate bool
 
 	// Subscription server
 	SubEnabled bool
@@ -107,12 +107,6 @@ type Config struct {
 	Usernames map[ProtoKey]string
 }
 
-var allProtos = []ProtoKey{
-	ProtoVLPT, ProtoXHPT, ProtoVXPT, ProtoVWPT, ProtoXUPT, ProtoXCPT, ProtoVWST, ProtoVGRT, ProtoVHPT, ProtoTRRP,
-	ProtoVMPT, ProtoVMST, ProtoTRPT, ProtoHYPT, ProtoTUPT, ProtoANPT, ProtoARPT, ProtoNVPT, ProtoSTPT, ProtoSSPT, ProtoSOPT, ProtoMXPT, ProtoHTPT,
-	ProtoSNPT,
-}
-
 // EffectiveHY2JumpPorts returns the active Hysteria2 port-hopping specification.
 // When Hysteria2 is enabled and no explicit range or opt-out ("off"/"none"/"-")
 // is set, it defaults to DefaultHY2JumpPorts ("20000:30000").
@@ -132,28 +126,23 @@ func EffectiveHY2JumpPorts(c *Config) string {
 	}
 }
 
-// FormatSingboxPortRanges converts a tunx port-hopping spec (e.g. "20000:30000 35000 40000-41000")
-// into sing-box hysteria2 server_ports entries (e.g. ["20000:30000", "35000", "40000:41000"]).
-func FormatSingboxPortRanges(raw string) []string {
-	cleaned := strings.ReplaceAll(strings.TrimSpace(raw), ",", " ")
-	fields := strings.Fields(cleaned)
+func formatPortRanges(raw, oldSep, newSep string) []string {
+	fields := strings.Fields(strings.ReplaceAll(strings.TrimSpace(raw), ",", " "))
 	out := make([]string, 0, len(fields))
 	for _, f := range fields {
-		out = append(out, strings.ReplaceAll(f, "-", ":"))
+		out = append(out, strings.ReplaceAll(f, oldSep, newSep))
 	}
 	return out
 }
 
-// FormatDashPortRanges converts a tunx port-hopping spec (e.g. "20000:30000 35000")
-// into dash-delimited port range entries (e.g. ["20000-30000", "35000"]) for Hysteria2 URIs and Mihomo.
+// FormatSingboxPortRanges converts a tunx port-hopping spec into sing-box server_ports entries.
+func FormatSingboxPortRanges(raw string) []string {
+	return formatPortRanges(raw, "-", ":")
+}
+
+// FormatDashPortRanges converts a tunx port-hopping spec into dash-delimited port range entries.
 func FormatDashPortRanges(raw string) []string {
-	cleaned := strings.ReplaceAll(strings.TrimSpace(raw), ",", " ")
-	fields := strings.Fields(cleaned)
-	out := make([]string, 0, len(fields))
-	for _, f := range fields {
-		out = append(out, strings.ReplaceAll(f, ":", "-"))
-	}
-	return out
+	return formatPortRanges(raw, ":", "-")
 }
 
 // NormalizeArgoProto maps CLI/env Argo target names to internal ProtoKey values ("vwpt", "vmpt", "vxpt"),
@@ -299,7 +288,8 @@ func InitializeFromEnv() (*Config, error) {
 		usedPorts[p] = true
 	}
 
-	for _, k := range allProtos {
+	for _, s := range AllProtocolSpecs {
+		k := s.Key
 		raw, set := os.LookupEnv(string(k))
 		if !set {
 			continue
@@ -338,8 +328,8 @@ func InitializeFromEnv() (*Config, error) {
 	}
 	if (cfg.WarpPolicy.SingboxEnabled || cfg.WarpPolicy.XrayEnabled) &&
 		cfg.WarpPriv != "" {
-		warp_v6 := net.ParseIP(cfg.WarpV6)
-		if warp_v6 == nil || warp_v6.To4() != nil {
+		warpV6 := net.ParseIP(cfg.WarpV6)
+		if warpV6 == nil || warpV6.To4() != nil {
 			return nil, fmt.Errorf(
 				"warp_v6 must be an IPv6 address without a prefix",
 			)
@@ -348,7 +338,7 @@ func InitializeFromEnv() (*Config, error) {
 			os.Getenv("warp_res"),
 			readFileTrim(filepath.Join(baseDir, "warp_res")),
 		)
-		cfg.WarpRes, err = parse_warp_reserved(rawRes)
+		cfg.WarpRes, err = parseWarpReserved(rawRes)
 		if err != nil {
 			return nil, err
 		}
@@ -394,7 +384,8 @@ func ValidateConfig(c *Config) error {
 		return fmt.Errorf("unsupported warp mode %q", c.WarpRaw)
 	}
 	usedPorts := make(map[int]string, len(c.Ports)+1)
-	for _, k := range allProtos {
+	for _, s := range AllProtocolSpecs {
+		k := s.Key
 		p := c.Ports[k]
 		if p == 0 {
 			continue
@@ -418,32 +409,8 @@ func ValidateConfig(c *Config) error {
 	return nil
 }
 
-// HasXray returns true if any Xray-core protocol is enabled.
-func (c *Config) HasXray() bool {
-	for _, k := range []ProtoKey{ProtoVLPT, ProtoXHPT, ProtoVXPT, ProtoVWPT, ProtoXUPT, ProtoXCPT, ProtoVWST, ProtoVGRT, ProtoVHPT, ProtoTRRP} {
-		if c.Ports[k] > 0 {
-			return true
-		}
-	}
-	return false
-}
-
-// HasSingbox returns true if any Sing-box protocol is enabled.
-func (c *Config) HasSingbox() bool {
-	for _, k := range []ProtoKey{ProtoVMPT, ProtoVMST, ProtoTRPT, ProtoHYPT, ProtoTUPT, ProtoANPT, ProtoARPT, ProtoNVPT, ProtoSTPT, ProtoSSPT, ProtoSOPT, ProtoMXPT, ProtoHTPT} {
-		if c.Ports[k] > 0 {
-			return true
-		}
-	}
-	return false
-}
-
-// HasSnell returns true if Snell v6 is enabled.
-func (c *Config) HasSnell() bool {
-	return c.Ports[ProtoSNPT] > 0
-}
-
 // ParseWarpPolicy maps the 15 WARP routing modes into explicit Sing-box & Xray policies.
+// Modes are compositions of s[4|6] (Sing-box) and/or x[4|6] (Xray) in either order.
 func ParseWarpPolicy(mode string) WarpPolicy {
 	all := []string{"0.0.0.0/0", "::/0"}
 	v4 := []string{"0.0.0.0/0"}
@@ -453,52 +420,50 @@ func ParseWarpPolicy(mode string) WarpPolicy {
 		SingboxStrat: "ipv4_only",
 		XrayStrat:    "ForceIPv4",
 	}
-
-	switch mode {
-	case "sx", "xs":
-		p.SingboxEnabled, p.SingboxIPs = true, all
-		p.XrayEnabled, p.XrayIPs = true, all
-	case "s":
-		p.SingboxEnabled, p.SingboxIPs = true, all
-	case "s4":
-		p.SingboxEnabled, p.SingboxIPs, p.SingboxStrat = true, v4, "prefer_ipv4"
-	case "s6":
-		p.SingboxEnabled, p.SingboxIPs, p.SingboxStrat = true, v6, "prefer_ipv6"
-	case "x":
-		p.XrayEnabled, p.XrayIPs = true, all
-	case "x4":
-		p.XrayEnabled, p.XrayIPs, p.XrayStrat = true, v4, "ForceIPv4"
-	case "x6":
-		p.XrayEnabled, p.XrayIPs, p.XrayStrat = true, v6, "ForceIPv6"
-	case "s4x4", "x4s4":
-		p.SingboxEnabled, p.SingboxIPs, p.SingboxStrat = true, v4, "prefer_ipv4"
-		p.XrayEnabled, p.XrayIPs, p.XrayStrat = true, v4, "ForceIPv4"
-	case "s4x6", "x6s4":
-		p.SingboxEnabled, p.SingboxIPs, p.SingboxStrat = true, v4, "prefer_ipv4"
-		p.XrayEnabled, p.XrayIPs, p.XrayStrat = true, v6, "ForceIPv6"
-	case "s6x4", "x4s6":
-		p.SingboxEnabled, p.SingboxIPs, p.SingboxStrat = true, v6, "prefer_ipv6"
-		p.XrayEnabled, p.XrayIPs, p.XrayStrat = true, v4, "ForceIPv4"
-	case "s6x6", "x6s6":
-		p.SingboxEnabled, p.SingboxIPs, p.SingboxStrat = true, v6, "prefer_ipv6"
-		p.XrayEnabled, p.XrayIPs, p.XrayStrat = true, v6, "ForceIPv6"
-	case "sx4", "x4s":
-		p.SingboxEnabled, p.SingboxIPs = true, all
-		p.XrayEnabled, p.XrayIPs, p.XrayStrat = true, v4, "ForceIPv4"
-	case "sx6", "x6s":
-		p.SingboxEnabled, p.SingboxIPs = true, all
-		p.XrayEnabled, p.XrayIPs, p.XrayStrat = true, v6, "ForceIPv6"
-	case "xs4", "s4x":
-		p.SingboxEnabled, p.SingboxIPs, p.SingboxStrat = true, v4, "prefer_ipv4"
-		p.XrayEnabled, p.XrayIPs = true, all
-	case "xs6", "s6x":
-		p.SingboxEnabled, p.SingboxIPs, p.SingboxStrat = true, v6, "prefer_ipv6"
-		p.XrayEnabled, p.XrayIPs = true, all
+	i := 0
+	for i < len(mode) {
+		ch := mode[i]
+		if ch != 's' && ch != 'x' {
+			return WarpPolicy{SingboxStrat: "ipv4_only", XrayStrat: "ForceIPv4"}
+		}
+		i++
+		var fam byte
+		if i < len(mode) && (mode[i] == '4' || mode[i] == '6') {
+			fam = mode[i]
+			i++
+		}
+		if ch == 's' {
+			if p.SingboxEnabled {
+				return WarpPolicy{SingboxStrat: "ipv4_only", XrayStrat: "ForceIPv4"}
+			}
+			p.SingboxEnabled = true
+			switch fam {
+			case '4':
+				p.SingboxIPs, p.SingboxStrat = v4, "prefer_ipv4"
+			case '6':
+				p.SingboxIPs, p.SingboxStrat = v6, "prefer_ipv6"
+			default:
+				p.SingboxIPs = all
+			}
+		} else {
+			if p.XrayEnabled {
+				return WarpPolicy{SingboxStrat: "ipv4_only", XrayStrat: "ForceIPv4"}
+			}
+			p.XrayEnabled = true
+			switch fam {
+			case '4':
+				p.XrayIPs, p.XrayStrat = v4, "ForceIPv4"
+			case '6':
+				p.XrayIPs, p.XrayStrat = v6, "ForceIPv6"
+			default:
+				p.XrayIPs = all
+			}
+		}
 	}
 	return p
 }
 
-func parse_warp_reserved(raw string) ([]int, error) {
+func parseWarpReserved(raw string) ([]int, error) {
 	raw = strings.TrimSpace(raw)
 	raw = strings.TrimPrefix(raw, "[")
 	raw = strings.TrimSuffix(raw, "]")

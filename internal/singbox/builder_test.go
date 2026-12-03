@@ -98,7 +98,7 @@ func TestBuildConfigSpecCompliance(t *testing.T) {
 		)
 	}
 
-	cfg.Hy2_block_private = true
+	cfg.HY2BlockPrivate = true
 	doc = BuildConfig(cfg, keys, "/tmp/cert.crt", "/tmp/private.key")
 	if len(doc.Route.Rules) != 4 {
 		t.Fatalf(
@@ -108,7 +108,7 @@ func TestBuildConfigSpecCompliance(t *testing.T) {
 	}
 	rejectRule := doc.Route.Rules[3]
 	if doc.Route.Rules[1].Action != "resolve" ||
-		rejectRule.Action != "reject" || len(rejectRule.Inbound) != 1 || rejectRule.Inbound[0] != hy2_inbound_tag {
+		rejectRule.Action != "reject" || len(rejectRule.Inbound) != 1 || rejectRule.Inbound[0] != hy2InboundTag {
 		t.Fatalf(
 			"expected private destination rejection after resolution for Hysteria2, got %+v",
 			doc.Route.Rules,
@@ -146,7 +146,7 @@ func TestArgoInboundBindsLoopback(t *testing.T) {
 				*ib.Users[0].AlterID != 0 {
 				t.Fatalf("expected vmess user alterId=0, got %+v", ib.Users)
 			}
-		case hy2_inbound_tag:
+		case hy2InboundTag:
 			if ib.Listen != "::" {
 				t.Fatalf(
 					"expected non-Argo hy2-sb to bind ::, got %v",

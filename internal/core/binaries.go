@@ -102,7 +102,7 @@ func ensureCoreBinary(baseDir string, force bool, spec coreDownloadSpec) (string
 		}
 		return binPath, nil
 	}
-	if err := install_core_binary(baseDir, spec.kind, spec.configName, func(path string) error {
+	if err := installCoreBinary(baseDir, spec.kind, spec.configName, func(path string) error {
 		return spec.extract(tmpFile, path)
 	}); err != nil {
 		return "", fmt.Errorf("extract %s: %w", spec.kind, err)
@@ -223,9 +223,9 @@ func EnsureCloudflared(baseDir string, force bool) (string, error) {
 	})
 }
 
-func with_core_lock(base_dir, kind string, action func() error) error {
+func withCoreLock(baseDir, kind string, action func() error) error {
 	lock, err := os.OpenFile(
-		filepath.Join(base_dir, "."+kind+".lock"),
+		filepath.Join(baseDir, "."+kind+".lock"),
 		os.O_CREATE|os.O_RDWR,
 		0o600,
 	)
@@ -239,28 +239,23 @@ func with_core_lock(base_dir, kind string, action func() error) error {
 	return action()
 }
 
-func validate_core_candidate(
-	base_dir, kind, config_name, candidate string,
-) error {
-	if config_name == "" {
+func validateCoreCandidate(baseDir, kind, configName, candidate string) error {
+	if configName == "" {
 		return nil
 	}
-	config_path := filepath.Join(base_dir, config_name)
-	if _, err := os.Stat(config_path); err != nil {
+	configPath := filepath.Join(baseDir, configName)
+	if _, err := os.Stat(configPath); err != nil {
 		if os.IsNotExist(err) {
 			return nil
 		}
 		return err
 	}
-	return ValidateConfig(candidate, config_path, kind)
+	return ValidateConfig(candidate, configPath, kind)
 }
 
-func install_core_binary(
-	base_dir, kind, config_name string,
-	extract func(string) error,
-) error {
-	return with_core_lock(base_dir, kind, func() error {
-		stage, err := os.MkdirTemp(base_dir, "."+kind+"-upgrade-")
+func installCoreBinary(baseDir, kind, configName string, extract func(string) error) error {
+	return withCoreLock(baseDir, kind, func() error {
+		stage, err := os.MkdirTemp(baseDir, "."+kind+"-upgrade-")
 		if err != nil {
 			return err
 		}
@@ -269,17 +264,17 @@ func install_core_binary(
 		if err := extract(candidate); err != nil {
 			return err
 		}
-		if err := validate_core_candidate(base_dir, kind, config_name, candidate); err != nil {
+		if err := validateCoreCandidate(baseDir, kind, configName, candidate); err != nil {
 			return err
 		}
-		active := filepath.Join(base_dir, kind)
-		active_hash, err := core_binary_hash(active)
+		active := filepath.Join(baseDir, kind)
+		activeHash, err := coreBinaryHash(active)
 		if err == nil {
-			candidate_hash, err := core_binary_hash(candidate)
+			candidateHash, err := coreBinaryHash(candidate)
 			if err != nil {
 				return err
 			}
-			if active_hash == candidate_hash {
+			if activeHash == candidateHash {
 				return nil
 			}
 		} else if !os.IsNotExist(err) {
@@ -296,7 +291,7 @@ func install_core_binary(
 	})
 }
 
-func core_binary_hash(path string) (string, error) {
+func coreBinaryHash(path string) (string, error) {
 	file, err := os.Open(path)
 	if err != nil {
 		return "", err
@@ -309,11 +304,11 @@ func core_binary_hash(path string) (string, error) {
 	return string(hash.Sum(nil)), nil
 }
 
-func rollback_core(base_dir, kind, config_name string) error {
-	return with_core_lock(base_dir, kind, func() error {
-		active := filepath.Join(base_dir, kind)
+func rollbackCore(baseDir, kind, configName string) error {
+	return withCoreLock(baseDir, kind, func() error {
+		active := filepath.Join(baseDir, kind)
 		previous := active + ".previous"
-		if err := validate_core_candidate(base_dir, kind, config_name, previous); err != nil {
+		if err := validateCoreCandidate(baseDir, kind, configName, previous); err != nil {
 			return err
 		}
 		return os.Rename(previous, active)
@@ -321,14 +316,14 @@ func rollback_core(base_dir, kind, config_name string) error {
 }
 
 // RestorePreviousCore validates and restores the previous installed core.
-func RestorePreviousCore(base_dir, kind string) error {
+func RestorePreviousCore(baseDir, kind string) error {
 	switch kind {
 	case "xray":
-		return rollback_core(base_dir, kind, "xr.json")
+		return rollbackCore(baseDir, kind, "xr.json")
 	case "sing-box":
-		return rollback_core(base_dir, kind, "sb.json")
+		return rollbackCore(baseDir, kind, "sb.json")
 	case "snell", "snell-server":
-		return rollback_core(base_dir, "snell-server", "")
+		return rollbackCore(baseDir, "snell-server", "")
 	default:
 		return fmt.Errorf("unsupported rollback core: %s", kind)
 	}

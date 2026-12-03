@@ -30,7 +30,7 @@ func TestCoreUpgradeAndRollback(t *testing.T) {
 		}
 	}
 	upgrade := func(content string) error {
-		return install_core_binary(
+		return installCoreBinary(
 			base_dir,
 			"xray",
 			"xr.json",

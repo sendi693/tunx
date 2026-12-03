@@ -11,8 +11,8 @@ import (
 
 const hy2HopComment = "tunx-hy2-hop"
 
-// Manage_tcp_rate_limit manages a dedicated runtime-only nftables table.
-func Manage_tcp_rate_limit(action string, port int) error {
+// ManageTCPRateLimit manages a dedicated runtime-only nftables table.
+func ManageTCPRateLimit(action string, port int) error {
 	table := fmt.Sprintf("tunx_tcp_%d", port)
 	var cmd *exec.Cmd
 	switch action {

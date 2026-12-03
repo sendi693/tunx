@@ -24,7 +24,7 @@ func SelfUpdate(baseDir, targetBin string) (bool, error) {
 	}
 
 	var updated bool
-	err := with_core_lock(baseDir, "tunx", func() error {
+	err := withCoreLock(baseDir, "tunx", func() error {
 		arch, err := Arch()
 		if err != nil {
 			return err
@@ -54,10 +54,12 @@ func SelfUpdate(baseDir, targetBin string) (bool, error) {
 			}
 		}
 
-		data, err := httpGetBytes(url)
+		tmpDL, actualSHA, err := downloadToTempWithSHA256(baseDir, url)
 		if err != nil {
 			return fmt.Errorf("download tunx: %w", err)
 		}
+		defer os.Remove(tmpDL)
+
 		if expectedSHA == "" {
 			if shaBytes, shaErr := httpGetBytes(url + ".sha256"); shaErr == nil {
 				expectedSHA = parseChecksumText(string(shaBytes), checksumAsset)
@@ -66,7 +68,7 @@ func SelfUpdate(baseDir, targetBin string) (bool, error) {
 				}
 			}
 		}
-		if err := verifyDownloadChecksum("tunx", "TUNX_BIN_SHA256", data, expectedSHA); err != nil {
+		if err := verifyHexChecksum("tunx", "TUNX_BIN_SHA256", actualSHA, expectedSHA); err != nil {
 			return err
 		}
 
@@ -77,7 +79,10 @@ func SelfUpdate(baseDir, targetBin string) (bool, error) {
 		defer os.RemoveAll(stage)
 
 		candidate := filepath.Join(stage, "tunx")
-		if err := os.WriteFile(candidate, data, 0o700); err != nil {
+		if err := os.Rename(tmpDL, candidate); err != nil {
+			return err
+		}
+		if err := os.Chmod(candidate, 0o700); err != nil {
 			return err
 		}
 		if out, err := exec.Command(candidate, "version").CombinedOutput(); err != nil {
@@ -89,9 +94,9 @@ func SelfUpdate(baseDir, targetBin string) (bool, error) {
 		}
 
 		targetExists := false
-		if targetHash, err := core_binary_hash(targetBin); err == nil {
+		if targetHash, err := coreBinaryHash(targetBin); err == nil {
 			targetExists = true
-			candidateHash, err := core_binary_hash(candidate)
+			candidateHash, err := coreBinaryHash(candidate)
 			if err != nil {
 				return err
 			}
@@ -160,7 +165,7 @@ func SelfRollback(baseDir, targetBin string) error {
 		targetBin = filepath.Join(baseDir, "tunx")
 	}
 
-	return with_core_lock(baseDir, "tunx", func() error {
+	return withCoreLock(baseDir, "tunx", func() error {
 		previous := targetBin + ".previous"
 		if _, err := os.Stat(previous); err != nil {
 			if os.IsNotExist(err) {

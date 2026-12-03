@@ -8,42 +8,6 @@ import (
 	"strings"
 )
 
-// FriendlyToProtoKey maps human-readable config/CLI names to internal ProtoKey.
-var FriendlyToProtoKey = map[string]ProtoKey{
-	"vless_reality":       ProtoVLPT,
-	"vless_xhttp_reality": ProtoXHPT,
-	"vless_xhttp":         ProtoVXPT,
-	"vless_ws":            ProtoVWPT,
-	"vless_xhttp_h3":      ProtoXUPT,
-	"vless_xhttp_h2":      ProtoXCPT,
-	"vless_ws_tls":        ProtoVWST,
-	"vless_grpc_reality":  ProtoVGRT,
-	"vless_httpupgrade":   ProtoVHPT,
-	"trojan_reality":      ProtoTRRP,
-	"vmess_ws":            ProtoVMPT,
-	"vmess_ws_tls":        ProtoVMST,
-	"trojan":              ProtoTRPT,
-	"hysteria2":           ProtoHYPT,
-	"tuic":                ProtoTUPT,
-	"anytls":              ProtoANPT,
-	"any_reality":         ProtoARPT,
-	"naive":               ProtoNVPT,
-	"shadowtls":           ProtoSTPT,
-	"ss2022":              ProtoSSPT,
-	"socks5":              ProtoSOPT,
-	"mixed":               ProtoMXPT,
-	"http":                ProtoHTPT,
-	"snell":               ProtoSNPT,
-}
-
-var protoKeyToFriendly = func() map[ProtoKey]string {
-	m := make(map[ProtoKey]string, len(FriendlyToProtoKey))
-	for k, v := range FriendlyToProtoKey {
-		m[v] = k
-	}
-	return m
-}()
-
 // ArgoConfig represents Cloudflare Argo tunnel settings in ~/.tunx/tunx.json.
 type ArgoConfig struct {
 	Protocol string `json:"protocol,omitempty"`
@@ -60,20 +24,20 @@ type FileConfig struct {
 		Port    int    `json:"port,omitempty"`
 		Token   string `json:"token,omitempty"`
 	} `json:"subscription"`
-	RealitySNI        string      `json:"reality_sni,omitempty"`
-	Warp              string      `json:"warp,omitempty"`
-	HY2JumpPorts      string      `json:"hy2_jump_ports,omitempty"`
-	HY2Obfs           string      `json:"hy2_obfs,omitempty"`
-	CDNDomain         string      `json:"cdn_domain,omitempty"`
-	NamePrefix        string      `json:"name_prefix,omitempty"`
-	IPExport          string      `json:"ip_export,omitempty"`
-	ALNS              bool        `json:"alns,omitempty"`
-	VLESSEnc          bool        `json:"vless_enc,omitempty"`
-	Hy2_block_private bool        `json:"hy2_block_private,omitempty"`
-	SnellMode         string      `json:"snell_mode,omitempty"`
-	SnellDNSIPPref    string      `json:"snell_dns_ip_preference,omitempty"`
-	CFIPs             []string    `json:"cf_ips,omitempty"`
-	Argo              *ArgoConfig `json:"argo,omitempty"`
+	RealitySNI      string      `json:"reality_sni,omitempty"`
+	Warp            string      `json:"warp,omitempty"`
+	HY2JumpPorts    string      `json:"hy2_jump_ports,omitempty"`
+	HY2Obfs         string      `json:"hy2_obfs,omitempty"`
+	CDNDomain       string      `json:"cdn_domain,omitempty"`
+	NamePrefix      string      `json:"name_prefix,omitempty"`
+	IPExport        string      `json:"ip_export,omitempty"`
+	ALNS            bool        `json:"alns,omitempty"`
+	VLESSEnc        bool        `json:"vless_enc,omitempty"`
+	HY2BlockPrivate bool        `json:"hy2_block_private,omitempty"`
+	SnellMode       string      `json:"snell_mode,omitempty"`
+	SnellDNSIPPref  string      `json:"snell_dns_ip_preference,omitempty"`
+	CFIPs           []string    `json:"cf_ips,omitempty"`
+	Argo            *ArgoConfig `json:"argo,omitempty"`
 }
 
 // WriteFileAtomic writes data to path atomically by writing to a temporary file
@@ -166,8 +130,8 @@ func SaveToFile(c *Config) error {
 		NamePrefix:        c.NamePrefix,
 		IPExport:          c.IPExport,
 		ALNS:              c.ALNS,
-		VLESSEnc:          c.VLESSEnc,
-		Hy2_block_private: c.Hy2_block_private,
+		VLESSEnc:        c.VLESSEnc,
+		HY2BlockPrivate: c.HY2BlockPrivate,
 		SnellMode:         c.SnellMode,
 		SnellDNSIPPref:    c.SnellDNSIPPref,
 		CFIPs:             c.CFIPs,
@@ -271,7 +235,7 @@ func ApplyFileConfig(c *Config, fc *FileConfig) error {
 	if os.Getenv("vless_enc") == "" && fc.VLESSEnc {
 		c.VLESSEnc = true
 	}
-	c.Hy2_block_private = fc.Hy2_block_private
+	c.HY2BlockPrivate = fc.HY2BlockPrivate
 	if os.Getenv("snell_mode") == "" && fc.SnellMode != "" {
 		mode, err := NormalizeSnellMode(fc.SnellMode)
 		if err != nil {
@@ -311,35 +275,24 @@ func ApplyFileConfig(c *Config, fc *FileConfig) error {
 
 // EnsureCredentials allocates or loads independent passwords/usernames for enabled protocols.
 func EnsureCredentials(c *Config) error {
-	for _, k := range []ProtoKey{ProtoHYPT, ProtoTUPT, ProtoANPT, ProtoARPT, ProtoNVPT, ProtoSOPT, ProtoTRPT, ProtoTRRP, ProtoSTPT, ProtoMXPT, ProtoHTPT, ProtoSNPT} {
-		if c.Ports[k] == 0 || c.Passwords[k] != "" {
+	for _, s := range AllProtocolSpecs {
+		if c.Ports[s.Key] == 0 {
 			continue
 		}
-		pass, err := ensureSecret(
-			c.BaseDir,
-			"pass_"+string(k),
-			string(k)+"_pass",
-			16,
-		)
-		if err != nil {
-			return err
+		if s.NeedsPass && c.Passwords[s.Key] == "" {
+			pass, err := ensureSecret(c.BaseDir, "pass_"+string(s.Key), string(s.Key)+"_pass", 16)
+			if err != nil {
+				return err
+			}
+			c.Passwords[s.Key] = pass
 		}
-		c.Passwords[k] = pass
-	}
-	for _, k := range []ProtoKey{ProtoNVPT, ProtoSOPT, ProtoMXPT, ProtoHTPT} {
-		if c.Ports[k] == 0 || c.Usernames[k] != "" {
-			continue
+		if s.NeedsUser && c.Usernames[s.Key] == "" {
+			user, err := ensureSecret(c.BaseDir, "user_"+string(s.Key), string(s.Key)+"_user", 8)
+			if err != nil {
+				return err
+			}
+			c.Usernames[s.Key] = user
 		}
-		user, err := ensureSecret(
-			c.BaseDir,
-			"user_"+string(k),
-			string(k)+"_user",
-			8,
-		)
-		if err != nil {
-			return err
-		}
-		c.Usernames[k] = user
 	}
 	return nil
 }

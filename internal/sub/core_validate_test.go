@@ -164,7 +164,7 @@ func buildCoreValidationFixture(t *testing.T) coreValidationFixture {
 		ArgoProto:         "vless-ws",
 		ArgoDomain:        "argo.example.org",
 		CFIPs:             []string{"104.16.1.1"},
-		Hy2_block_private: true,
+		HY2BlockPrivate: true,
 		WarpPolicy:        config.ParseWarpPolicy(""),
 		Ports: map[config.ProtoKey]int{
 			config.ProtoVLPT: 14443,

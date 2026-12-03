@@ -78,8 +78,7 @@ func EnsureKeys(cfg *config.Config, xrayBin string) (*Keys, error) {
 		if err != nil {
 			return nil, fmt.Errorf("xray vlessenc: %w", err)
 		}
-		k.Decryption = ""
-		k.Encryption = ""
+		k.Decryption, k.Encryption = "", ""
 		for _, line := range strings.Split(string(out), "\n") {
 			trimmed := strings.TrimSpace(line)
 			if strings.HasPrefix(trimmed, `"decryption":`) {
@@ -91,10 +90,10 @@ func EnsureKeys(cfg *config.Config, xrayBin string) (*Keys, error) {
 		if k.Decryption == "" || k.Encryption == "" || k.Decryption == "none" || k.Encryption == "none" {
 			return nil, fmt.Errorf("xray vlessenc output is missing encryption or decryption settings")
 		}
-		if err := os.WriteFile(filepath.Join(kdir, "dekey"), []byte(k.Decryption+"\n"), 0o600); err != nil {
+		if err := config.WriteFileAtomic(filepath.Join(kdir, "dekey"), []byte(k.Decryption+"\n"), 0o600); err != nil {
 			return nil, fmt.Errorf("persist VLESS decryption setting: %w", err)
 		}
-		if err := os.WriteFile(filepath.Join(kdir, "enkey"), []byte(k.Encryption+"\n"), 0o644); err != nil {
+		if err := config.WriteFileAtomic(filepath.Join(kdir, "enkey"), []byte(k.Encryption+"\n"), 0o600); err != nil {
 			return nil, fmt.Errorf("persist VLESS encryption setting: %w", err)
 		}
 	}
@@ -105,224 +104,104 @@ func EnsureKeys(cfg *config.Config, xrayBin string) (*Keys, error) {
 }
 
 // BuildConfig constructs a spec-compliant Xray-core configuration.
-func BuildConfig(
-	cfg *config.Config,
-	keys *Keys,
-	certFile, keyFile string,
-) *Config {
+func BuildConfig(cfg *config.Config, keys *Keys, certFile, keyFile string) *Config {
 	inbounds := []Inbound{}
 	argoProto, _ := config.NormalizeArgoProto(cfg.ArgoProto)
-
-	if port := cfg.Ports[config.ProtoVLPT]; port > 0 {
-		inbounds = append(inbounds, Inbound{
-			Tag:      "reality-vision",
-			Listen:   "::",
-			Port:     port,
-			Protocol: "vless",
-			Settings: &InboundSettings{
-				Clients: []InboundClient{
-					{ID: cfg.UUID, Flow: "xtls-rprx-vision"},
-				},
-				Decryption: keys.Decryption,
-			},
-			StreamSettings: &StreamSettings{
-				Network:         "tcp",
-				Security:        "reality",
-				RealitySettings: newRealitySettings(cfg.RealitySNI, keys),
-			},
-			Sniffing: newDefaultSniffing(),
-		})
-	}
-
-	if port := cfg.Ports[config.ProtoXHPT]; port > 0 {
-		inbounds = append(inbounds, Inbound{
-			Tag:      "xhttp-reality",
-			Listen:   "::",
-			Port:     port,
-			Protocol: "vless",
-			Settings: &InboundSettings{
-				Clients:    []InboundClient{{ID: cfg.UUID}},
-				Decryption: keys.Decryption,
-			},
-			StreamSettings: &StreamSettings{
-				Network:         "xhttp",
-				Security:        "reality",
-				RealitySettings: newRealitySettings(cfg.RealitySNI, keys),
-				XHTTPSettings: &XHTTPSettings{
-					Path:          "/" + cfg.UUID + "-xh",
-					Mode:          "auto",
-					XPaddingBytes: "100-1000",
-				},
-			},
-			Sniffing: newDefaultSniffing(),
-		})
-	}
-
-	if port := cfg.Ports[config.ProtoVXPT]; port > 0 {
-		listen := "::"
-		if argoProto == string(config.ProtoVXPT) {
-			listen = "127.0.0.1"
+	listenAddr := func(k config.ProtoKey) string {
+		if argoProto == string(k) {
+			return "127.0.0.1"
 		}
+		return "::"
+	}
+	addVLESS := func(tag, listen string, port int, flow, dec string, stream *StreamSettings) {
 		inbounds = append(inbounds, Inbound{
-			Tag:      "vless-xhttp",
+			Tag:      tag,
 			Listen:   listen,
 			Port:     port,
 			Protocol: "vless",
 			Settings: &InboundSettings{
-				Clients:    []InboundClient{{ID: cfg.UUID}},
-				Decryption: keys.Decryption,
+				Clients:    []InboundClient{{ID: cfg.UUID, Flow: flow}},
+				Decryption: dec,
 			},
-			StreamSettings: &StreamSettings{
-				Network: "xhttp",
-				XHTTPSettings: &XHTTPSettings{
-					Path:          "/" + cfg.UUID + "-vx",
-					Mode:          "auto",
-					XPaddingBytes: "100-1000",
-				},
-			},
-			Sniffing: newDefaultSniffing(),
+			StreamSettings: stream,
+			Sniffing:       newDefaultSniffing(),
 		})
 	}
-
-	if port := cfg.Ports[config.ProtoVWPT]; port > 0 {
-		listen := "::"
-		if argoProto == string(config.ProtoVWPT) {
-			listen = "127.0.0.1"
+	tlsSettings := func(alpn []string) *TLSSettings {
+		return &TLSSettings{
+			ALPN:         alpn,
+			Certificates: []TLSCertificate{{CertificateFile: certFile, KeyFile: keyFile}},
 		}
-		inbounds = append(inbounds, Inbound{
-			Tag:      "vless-ws",
-			Listen:   listen,
-			Port:     port,
-			Protocol: "vless",
-			Settings: &InboundSettings{
-				Clients:    []InboundClient{{ID: cfg.UUID}},
-				Decryption: keys.Decryption,
-			},
-			StreamSettings: &StreamSettings{
-				Network: "ws",
-				WSSettings: &WSSettings{
-					Path: "/" + cfg.UUID + "-vw",
-				},
-			},
-			Sniffing: newDefaultSniffing(),
+	}
+
+	if p := cfg.Ports[config.ProtoVLPT]; p > 0 {
+		addVLESS("reality-vision", "::", p, "xtls-rprx-vision", keys.Decryption, &StreamSettings{
+			Network: "tcp", Security: "reality", RealitySettings: newRealitySettings(cfg.RealitySNI, keys),
 		})
 	}
-
-	if port := cfg.Ports[config.ProtoXUPT]; port > 0 {
-		inbounds = append(
-			inbounds,
-			buildXHTTPTLS(
-				"xhttp-h3",
-				port,
-				cfg.UUID,
-				"/"+cfg.UUID+"-xu",
-				[]string{"h3"},
-				certFile,
-				keyFile,
-			),
-		)
-	}
-	if port := cfg.Ports[config.ProtoXCPT]; port > 0 {
-		inbounds = append(
-			inbounds,
-			buildXHTTPTLS(
-				"xhttp-h23",
-				port,
-				cfg.UUID,
-				"/"+cfg.UUID+"-xc",
-				[]string{"h2", "http/1.1"},
-				certFile,
-				keyFile,
-			),
-		)
-	}
-
-	if port := cfg.Ports[config.ProtoVWST]; port > 0 {
-		inbounds = append(inbounds, Inbound{
-			Tag:      "vless-ws-tls",
-			Listen:   "::",
-			Port:     port,
-			Protocol: "vless",
-			Settings: &InboundSettings{
-				Clients:    []InboundClient{{ID: cfg.UUID}},
-				Decryption: keys.Decryption,
-			},
-			StreamSettings: &StreamSettings{
-				Network:  "ws",
-				Security: "tls",
-				TLSSettings: &TLSSettings{
-					ALPN: []string{"http/1.1"},
-					Certificates: []TLSCertificate{
-						{CertificateFile: certFile, KeyFile: keyFile},
-					},
-				},
-				WSSettings: &WSSettings{
-					Path: "/" + cfg.UUID + "-vws",
-				},
-			},
-			Sniffing: newDefaultSniffing(),
+	if p := cfg.Ports[config.ProtoXHPT]; p > 0 {
+		addVLESS("xhttp-reality", "::", p, "", keys.Decryption, &StreamSettings{
+			Network: "xhttp", Security: "reality",
+			RealitySettings: newRealitySettings(cfg.RealitySNI, keys),
+			XHTTPSettings:   &XHTTPSettings{Path: "/" + cfg.UUID + "-xh", Mode: "auto", XPaddingBytes: "100-1000"},
 		})
 	}
-
-	if port := cfg.Ports[config.ProtoVGRT]; port > 0 {
-		inbounds = append(inbounds, Inbound{
-			Tag:      "vless-grpc-reality",
-			Listen:   "::",
-			Port:     port,
-			Protocol: "vless",
-			Settings: &InboundSettings{
-				Clients:    []InboundClient{{ID: cfg.UUID}},
-				Decryption: keys.Decryption,
-			},
-			StreamSettings: &StreamSettings{
-				Network:         "grpc",
-				Security:        "reality",
-				RealitySettings: newRealitySettings(cfg.RealitySNI, keys),
-				GRPCSettings: &GRPCSettings{
-					ServiceName: cfg.UUID + "-grpc",
-				},
-			},
-			Sniffing: newDefaultSniffing(),
+	if p := cfg.Ports[config.ProtoVXPT]; p > 0 {
+		addVLESS("vless-xhttp", listenAddr(config.ProtoVXPT), p, "", keys.Decryption, &StreamSettings{
+			Network:       "xhttp",
+			XHTTPSettings: &XHTTPSettings{Path: "/" + cfg.UUID + "-vx", Mode: "auto", XPaddingBytes: "100-1000"},
 		})
 	}
-
-	if port := cfg.Ports[config.ProtoVHPT]; port > 0 {
-		inbounds = append(inbounds, Inbound{
-			Tag:      "vless-httpupgrade",
-			Listen:   "::",
-			Port:     port,
-			Protocol: "vless",
-			Settings: &InboundSettings{
-				Clients:    []InboundClient{{ID: cfg.UUID}},
-				Decryption: keys.Decryption,
-			},
-			StreamSettings: &StreamSettings{
-				Network: "httpupgrade",
-				HTTPUpgradeSettings: &HTTPUpgradeSettings{
-					Path: "/" + cfg.UUID + "-hu",
-				},
-			},
-			Sniffing: newDefaultSniffing(),
+	if p := cfg.Ports[config.ProtoVWPT]; p > 0 {
+		addVLESS("vless-ws", listenAddr(config.ProtoVWPT), p, "", keys.Decryption, &StreamSettings{
+			Network:    "ws",
+			WSSettings: &WSSettings{Path: "/" + cfg.UUID + "-vw"},
 		})
 	}
-
-	if port := cfg.Ports[config.ProtoTRRP]; port > 0 {
+	if p := cfg.Ports[config.ProtoXUPT]; p > 0 {
+		addVLESS("xhttp-h3", "::", p, "", "none", &StreamSettings{
+			Network: "xhttp", Security: "tls",
+			XHTTPSettings: &XHTTPSettings{Mode: "auto", Path: "/" + cfg.UUID + "-xu", XPaddingBytes: "100-1000"},
+			TLSSettings:   tlsSettings([]string{"h3"}),
+		})
+	}
+	if p := cfg.Ports[config.ProtoXCPT]; p > 0 {
+		addVLESS("xhttp-h23", "::", p, "", "none", &StreamSettings{
+			Network: "xhttp", Security: "tls",
+			XHTTPSettings: &XHTTPSettings{Mode: "auto", Path: "/" + cfg.UUID + "-xc", XPaddingBytes: "100-1000"},
+			TLSSettings:   tlsSettings([]string{"h2", "http/1.1"}),
+		})
+	}
+	if p := cfg.Ports[config.ProtoVWST]; p > 0 {
+		addVLESS("vless-ws-tls", "::", p, "", keys.Decryption, &StreamSettings{
+			Network: "ws", Security: "tls",
+			TLSSettings: tlsSettings([]string{"http/1.1"}),
+			WSSettings:  &WSSettings{Path: "/" + cfg.UUID + "-vws"},
+		})
+	}
+	if p := cfg.Ports[config.ProtoVGRT]; p > 0 {
+		addVLESS("vless-grpc-reality", "::", p, "", keys.Decryption, &StreamSettings{
+			Network: "grpc", Security: "reality",
+			RealitySettings: newRealitySettings(cfg.RealitySNI, keys),
+			GRPCSettings:    &GRPCSettings{ServiceName: cfg.UUID + "-grpc"},
+		})
+	}
+	if p := cfg.Ports[config.ProtoVHPT]; p > 0 {
+		addVLESS("vless-httpupgrade", "::", p, "", keys.Decryption, &StreamSettings{
+			Network:             "httpupgrade",
+			HTTPUpgradeSettings: &HTTPUpgradeSettings{Path: "/" + cfg.UUID + "-hu"},
+		})
+	}
+	if p := cfg.Ports[config.ProtoTRRP]; p > 0 {
 		pass := cfg.Passwords[config.ProtoTRRP]
 		if pass == "" {
 			pass = cfg.UUID
 		}
 		inbounds = append(inbounds, Inbound{
-			Tag:      "trojan-reality",
-			Listen:   "::",
-			Port:     port,
-			Protocol: "trojan",
-			Settings: &InboundSettings{
-				Clients: []InboundClient{{Password: pass}},
-			},
+			Tag: "trojan-reality", Listen: "::", Port: p, Protocol: "trojan",
+			Settings: &InboundSettings{Clients: []InboundClient{{Password: pass}}},
 			StreamSettings: &StreamSettings{
-				Network:         "tcp",
-				Security:        "reality",
-				RealitySettings: newRealitySettings(cfg.RealitySNI, keys),
+				Network: "tcp", Security: "reality", RealitySettings: newRealitySettings(cfg.RealitySNI, keys),
 			},
 			Sniffing: newDefaultSniffing(),
 		})
@@ -330,165 +209,81 @@ func BuildConfig(
 
 	outbounds := []Outbound{
 		{
-			Tag:      "direct",
-			Protocol: "freedom",
-			StreamSettings: &StreamSettings{
-				Sockopt: &Sockopt{
-					DomainStrategy: cfg.WarpPolicy.XrayStrat,
-				},
-			},
+			Tag: "direct", Protocol: "freedom",
+			StreamSettings: &StreamSettings{Sockopt: &Sockopt{DomainStrategy: cfg.WarpPolicy.XrayStrat}},
 		},
-		{
-			Tag:      "block",
-			Protocol: "blackhole",
-		},
+		{Tag: "block", Protocol: "blackhole"},
 	}
 
 	rules := []Rule{
 		{
-			Type: "field",
-			IP: []string{
-				"127.0.0.0/8",
-				"::1/128",
-				"169.254.0.0/16",
-				"fe80::/10",
-			},
+			Type:        "field",
+			IP:          []string{"127.0.0.0/8", "::1/128", "169.254.0.0/16", "fe80::/10"},
 			OutboundTag: "block",
 		},
 	}
 	if cfg.WarpPolicy.XrayEnabled && cfg.WarpPriv != "" {
 		outbounds = append(outbounds,
 			Outbound{
-				Tag:      "x-warp-out",
-				Protocol: "wireguard",
+				Tag: "x-warp-out", Protocol: "wireguard",
 				Settings: &OutboundSettings{
 					SecretKey: cfg.WarpPriv,
 					Address:   []string{"172.16.0.2/32", cfg.WarpV6 + "/128"},
-					Peers: []WireGuardPeer{
-						{
-							PublicKey:  "bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=",
-							AllowedIPs: []string{"0.0.0.0/0", "::/0"},
-							Endpoint:   "engage.cloudflareclient.com:2408",
-						},
-					},
+					Peers: []WireGuardPeer{{
+						PublicKey:  "bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=",
+						AllowedIPs: []string{"0.0.0.0/0", "::/0"},
+						Endpoint:   "engage.cloudflareclient.com:2408",
+					}},
 					NoKernelTun: true,
 					Reserved:    cfg.WarpRes,
 				},
 			},
 			Outbound{
-				Tag:      "warp-out",
-				Protocol: "freedom",
+				Tag: "warp-out", Protocol: "freedom",
 				StreamSettings: &StreamSettings{
-					Sockopt: &Sockopt{
-						DomainStrategy: cfg.WarpPolicy.XrayStrat,
-						DialerProxy:    "x-warp-out",
-					},
+					Sockopt: &Sockopt{DomainStrategy: cfg.WarpPolicy.XrayStrat, DialerProxy: "x-warp-out"},
 				},
 			},
 		)
 		rules = append(rules, Rule{
-			Type:        "field",
-			IP:          cfg.WarpPolicy.XrayIPs,
-			Network:     "tcp,udp",
-			OutboundTag: "warp-out",
+			Type: "field", IP: cfg.WarpPolicy.XrayIPs, Network: "tcp,udp", OutboundTag: "warp-out",
 		})
 	}
-	rules = append(rules, Rule{
-		Type:        "field",
-		Network:     "tcp,udp",
-		OutboundTag: "direct",
-	})
+	rules = append(rules, Rule{Type: "field", Network: "tcp,udp", OutboundTag: "direct"})
 
 	return &Config{
 		Log:       &Log{LogLevel: "warning"},
 		Inbounds:  inbounds,
 		Outbounds: outbounds,
-		Routing: &Routing{
-			DomainStrategy: "IPOnDemand",
-			Rules:          rules,
-		},
+		Routing:   &Routing{DomainStrategy: "IPOnDemand", Rules: rules},
 	}
 }
 
 // WriteConfig serializes xr.json cleanly with indentation.
-func WriteConfig(
-	cfg *config.Config,
-	keys *Keys,
-	certFile, keyFile string,
-) (string, error) {
-	doc := BuildConfig(cfg, keys, certFile, keyFile)
-	data, err := json.MarshalIndent(doc, "", "  ")
+func WriteConfig(cfg *config.Config, keys *Keys, certFile, keyFile string) (string, error) {
+	data, err := json.MarshalIndent(BuildConfig(cfg, keys, certFile, keyFile), "", "  ")
 	if err != nil {
 		return "", err
 	}
 	outPath := filepath.Join(cfg.BaseDir, "xr.json")
-	if err := config.WriteFileAtomic(outPath, append(data, '\n'), 0o600); err != nil {
-		return "", err
-	}
-	return outPath, nil
+	return outPath, config.WriteFileAtomic(outPath, append(data, '\n'), 0o600)
 }
 
 func newDefaultSniffing() *Sniffing {
-	return &Sniffing{
-		Enabled:      true,
-		DestOverride: []string{"http", "tls", "quic"},
-		MetadataOnly: false,
-	}
+	return &Sniffing{Enabled: true, DestOverride: []string{"http", "tls", "quic"}}
 }
 
 func newRealitySettings(sni string, keys *Keys) *RealitySettings {
+	limit := &FallbackLimit{AfterBytes: 0, BytesPerSec: 65536, BurstBytesPerSec: 131072}
 	return &RealitySettings{
-		Target:       sni + ":443",
-		ServerNames:  []string{sni},
-		PrivateKey:   keys.PrivateKey,
-		ShortIDs:     []string{keys.ShortID},
-		MinClientVer: "0.0.0",
-		MaxTimeDiff:  300000,
-		LimitFallbackUpload: &FallbackLimit{
-			AfterBytes:       0,
-			BytesPerSec:      65536,
-			BurstBytesPerSec: 131072,
-		},
-		LimitFallbackDownload: &FallbackLimit{
-			AfterBytes:       0,
-			BytesPerSec:      65536,
-			BurstBytesPerSec: 131072,
-		},
-	}
-}
-
-func buildXHTTPTLS(
-	tag string,
-	port int,
-	uuid, path string,
-	alpn []string,
-	certFile, keyFile string,
-) Inbound {
-	return Inbound{
-		Tag:      tag,
-		Listen:   "::",
-		Port:     port,
-		Protocol: "vless",
-		Settings: &InboundSettings{
-			Clients:    []InboundClient{{ID: uuid}},
-			Decryption: "none",
-		},
-		StreamSettings: &StreamSettings{
-			Network:  "xhttp",
-			Security: "tls",
-			XHTTPSettings: &XHTTPSettings{
-				Mode:          "auto",
-				Path:          path,
-				XPaddingBytes: "100-1000",
-			},
-			TLSSettings: &TLSSettings{
-				ALPN: alpn,
-				Certificates: []TLSCertificate{
-					{CertificateFile: certFile, KeyFile: keyFile},
-				},
-			},
-		},
-		Sniffing: newDefaultSniffing(),
+		Target:                sni + ":443",
+		ServerNames:           []string{sni},
+		PrivateKey:            keys.PrivateKey,
+		ShortIDs:              []string{keys.ShortID},
+		MinClientVer:          "0.0.0",
+		MaxTimeDiff:           300000,
+		LimitFallbackUpload:   limit,
+		LimitFallbackDownload: limit,
 	}
 }
 
@@ -517,11 +312,10 @@ func validShortID(value string) bool {
 }
 
 func extractJSONStringVal(line string) string {
-	parts := strings.SplitN(line, ":", 2)
-	if len(parts) != 2 {
+	_, val, ok := strings.Cut(line, ":")
+	if !ok {
 		return ""
 	}
-	v := strings.TrimSpace(parts[1])
-	v = strings.TrimSuffix(v, ",")
+	v := strings.TrimSuffix(strings.TrimSpace(val), ",")
 	return strings.Trim(v, `"`)
 }

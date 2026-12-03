@@ -61,7 +61,7 @@ func main() {
 	case "upgrade":
 		runUpgrade(args)
 	case "firewall":
-		fatalIf(run_firewall(args))
+		fatalIf(runFirewall(args))
 	case "rollback":
 		if len(args) != 1 {
 			fatalIf(fmt.Errorf("usage: tunx rollback <xray|sing-box|snell>"))
@@ -255,28 +255,10 @@ func runUp(args []string) {
 	}
 
 	fs := flag.NewFlagSet("up", flag.ExitOnError)
-	vlpt := fs.Int("vless-reality", 0, "VLESS-TCP-Reality port")
-	xhpt := fs.Int("vless-xhttp-reality", 0, "VLESS-XHTTP-Reality port")
-	vxpt := fs.Int("vless-xhttp", 0, "VLESS-XHTTP port")
-	vwpt := fs.Int("vless-ws", 0, "VLESS-WS port")
-	vwst := fs.Int("vless-ws-tls", 0, "VLESS-WS-TLS port")
-	vgrt := fs.Int("vless-grpc-reality", 0, "VLESS-gRPC-Reality port")
-	vhpt := fs.Int("vless-httpupgrade", 0, "VLESS-HTTPUpgrade port")
-	trrp := fs.Int("trojan-reality", 0, "Trojan-TCP-Reality port")
-	vmpt := fs.Int("vmess-ws", 0, "VMess-WS port")
-	vmst := fs.Int("vmess-ws-tls", 0, "VMess-WS-TLS port")
-	trpt := fs.Int("trojan", 0, "Trojan-TCP-TLS port")
-	hypt := fs.Int("hy2", 0, "Hysteria2 port")
-	tupt := fs.Int("tuic", 0, "TUIC v5 port")
-	anpt := fs.Int("anytls", 0, "AnyTLS port")
-	arpt := fs.Int("any-reality", 0, "Any-Reality port")
-	nvpt := fs.Int("naive", 0, "NaiveProxy port")
-	stpt := fs.Int("shadowtls", 0, "ShadowTLS v3 + Shadowsocks-2022 port")
-	sspt := fs.Int("ss2022", 0, "Shadowsocks-2022 port")
-	sopt := fs.Int("socks5", 0, "SOCKS5 port")
-	mxpt := fs.Int("mixed", 0, "Mixed (SOCKS5 + HTTP) port")
-	htpt := fs.Int("http", 0, "HTTP(S) proxy port")
-	snpt := fs.Int("snell", 0, "Snell v6 port")
+	protoFlags := make(map[config.ProtoKey]*int, len(config.AllProtocolSpecs))
+	for _, spec := range config.AllProtocolSpecs {
+		protoFlags[spec.Key] = fs.Int(spec.CLIFlag, 0, spec.Description)
+	}
 	snellMode := fs.String(
 		"snell-mode",
 		"",
@@ -313,9 +295,9 @@ func runUp(args []string) {
 		false,
 		"Disable Xray VLESS Encryption",
 	)
-	hy2_block_private := fs.Bool(
+	hy2BlockPrivate := fs.Bool(
 		"hy2-block-private",
-		cfg.Hy2_block_private,
+		cfg.HY2BlockPrivate,
 		"Reject private Hysteria2 destinations",
 	)
 	argo := fs.String(
@@ -358,33 +340,19 @@ func runUp(args []string) {
 	visited := make(map[string]bool)
 	fs.Visit(func(f *flag.Flag) { visited[f.Name] = true })
 
-	setPortIfFlag := func(val int, key config.ProtoKey) {
-		if val > 0 && val <= 65535 {
-			cfg.Ports[key] = val
+	for _, spec := range config.AllProtocolSpecs {
+		if !visited[spec.CLIFlag] {
+			continue
+		}
+		val := *protoFlags[spec.Key]
+		if val == 0 {
+			delete(cfg.Ports, spec.Key)
+		} else if val > 0 && val <= 65535 {
+			cfg.Ports[spec.Key] = val
+		} else {
+			fatalIf(fmt.Errorf("invalid port %d for --%s", val, spec.CLIFlag))
 		}
 	}
-	setPortIfFlag(*vlpt, config.ProtoVLPT)
-	setPortIfFlag(*xhpt, config.ProtoXHPT)
-	setPortIfFlag(*vxpt, config.ProtoVXPT)
-	setPortIfFlag(*vwpt, config.ProtoVWPT)
-	setPortIfFlag(*vwst, config.ProtoVWST)
-	setPortIfFlag(*vgrt, config.ProtoVGRT)
-	setPortIfFlag(*vhpt, config.ProtoVHPT)
-	setPortIfFlag(*trrp, config.ProtoTRRP)
-	setPortIfFlag(*vmpt, config.ProtoVMPT)
-	setPortIfFlag(*vmst, config.ProtoVMST)
-	setPortIfFlag(*trpt, config.ProtoTRPT)
-	setPortIfFlag(*hypt, config.ProtoHYPT)
-	setPortIfFlag(*tupt, config.ProtoTUPT)
-	setPortIfFlag(*anpt, config.ProtoANPT)
-	setPortIfFlag(*arpt, config.ProtoARPT)
-	setPortIfFlag(*nvpt, config.ProtoNVPT)
-	setPortIfFlag(*stpt, config.ProtoSTPT)
-	setPortIfFlag(*sspt, config.ProtoSSPT)
-	setPortIfFlag(*sopt, config.ProtoSOPT)
-	setPortIfFlag(*mxpt, config.ProtoMXPT)
-	setPortIfFlag(*htpt, config.ProtoHTPT)
-	setPortIfFlag(*snpt, config.ProtoSNPT)
 	if *snellMode != "" {
 		mode, err := config.NormalizeSnellMode(*snellMode)
 		fatalIf(err)
@@ -457,7 +425,7 @@ func runUp(args []string) {
 	if *noVlessEnc {
 		cfg.VLESSEnc = false
 	}
-	cfg.Hy2_block_private = *hy2_block_private
+	cfg.HY2BlockPrivate = *hy2BlockPrivate
 	if *argo != "" {
 		norm, err := config.NormalizeArgoProto(*argo)
 		fatalIf(err)
@@ -531,33 +499,7 @@ func runUp(args []string) {
 }
 
 func needsAutoSNI(cfg *config.Config) bool {
-	if cfg == nil {
-		return false
-	}
-	sniProtos := []config.ProtoKey{
-		config.ProtoVLPT,
-		config.ProtoXHPT,
-		config.ProtoVGRT,
-		config.ProtoTRRP,
-		config.ProtoARPT,
-		config.ProtoHYPT,
-		config.ProtoTUPT,
-		config.ProtoANPT,
-		config.ProtoXUPT,
-		config.ProtoXCPT,
-		config.ProtoVWST,
-		config.ProtoVMST,
-		config.ProtoTRPT,
-		config.ProtoSTPT,
-		config.ProtoNVPT,
-		config.ProtoHTPT,
-	}
-	for _, k := range sniProtos {
-		if cfg.Ports[k] > 0 {
-			return true
-		}
-	}
-	return false
+	return cfg.NeedsSNI()
 }
 
 func runStatus(args []string) {
@@ -775,7 +717,7 @@ func runBackup(args []string) {
 	fmt.Printf("Deployment backup: %s\n", archivePath)
 }
 
-func run_firewall(args []string) error {
+func runFirewall(args []string) error {
 	if len(args) != 2 {
 		return fmt.Errorf("usage: tunx firewall <add|status|remove> <tcp-port>")
 	}
@@ -783,7 +725,7 @@ func run_firewall(args []string) error {
 	if err != nil || port < 1 || port > 65535 {
 		return fmt.Errorf("invalid TCP port %q", args[1])
 	}
-	return core.Manage_tcp_rate_limit(args[0], port)
+	return core.ManageTCPRateLimit(args[0], port)
 }
 
 func runUninstall(args []string, force bool) {
