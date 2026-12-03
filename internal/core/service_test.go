@@ -182,6 +182,10 @@ func TestStopAllProcessMatchingExcludesSelfAndTunx(t *testing.T) {
 		"107",
 		baseDir+"/xray\x00run\x00-c\x00"+baseDir+"/xr.json\x00",
 	) // selfPID
+	writeProc(
+		"108",
+		baseDir+"/snell-server\x00-c\x00"+baseDir+"/snell.conf\x00",
+	)
 
 	var matched []int
 	for _, pat := range stopProcessPatterns(baseDir) {
@@ -193,12 +197,12 @@ func TestStopAllProcessMatchingExcludesSelfAndTunx(t *testing.T) {
 	}
 	sort.Ints(matched)
 
-	want := []int{101, 102, 103, 104}
+	want := []int{101, 102, 103, 104, 108}
 	if !reflect.DeepEqual(matched, want) {
 		t.Fatalf("matched PIDs = %v, want %v", matched, want)
 	}
 
-	wantServices := []string{"xr", "sb", "argo", "tunx-sub"}
+	wantServices := []string{"xr", "sb", "snell", "argo", "tunx-sub"}
 	if !reflect.DeepEqual(managedServices, wantServices) {
 		t.Fatalf("managedServices = %v, want %v", managedServices, wantServices)
 	}
