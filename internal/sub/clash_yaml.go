@@ -168,6 +168,8 @@ func buildClashYAML(proxies []clashProxy, names []string) ([]byte, error) {
 		"https://doh.pub/dns-query",
 	}
 
+	directSuffixes := directDomainSuffixes()
+
 	policyKeys := []string{
 		"+.cn",
 		"+.qq.com",
@@ -179,7 +181,7 @@ func buildClashYAML(proxies []clashProxy, names []string) ([]byte, error) {
 		"+.waveshare.net",
 		"docs.waveshare.net",
 	}
-	for _, d := range appleDirectDomainSuffixes {
+	for _, d := range directSuffixes {
 		policyKeys = append(policyKeys, "+."+d)
 	}
 	policies := make(clashNameserverPolicy, 0, len(policyKeys))
@@ -207,7 +209,7 @@ func buildClashYAML(proxies []clashProxy, names []string) ([]byte, error) {
 	for _, d := range aiProxyExactDomains {
 		rules = append(rules, "DOMAIN,"+d+",🚀 PROXY")
 	}
-	for _, d := range appleDirectDomainSuffixes {
+	for _, d := range directSuffixes {
 		rules = append(rules, "DOMAIN-SUFFIX,"+d+",🎯 DIRECT")
 	}
 	rules = append(rules,

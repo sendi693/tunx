@@ -70,7 +70,56 @@ var appleDirectDomainSuffixes = []string{
 	"apple.com.edgesuite.net",
 }
 
+// douyinDirectDomainSuffixes covers Douyin and the ByteDance mainland
+// CDN/API domains it depends on. They are pinned to the domestic split
+// because their CDN hostnames can resolve to overseas nodes when queried
+// through a remote resolver, which makes the GEOIP,CN fallback proxy them.
+// Overseas siblings (tiktok.com, tiktokcdn.com, byteoversea.com, ...) must
+// stay out of this list so they keep using the proxy.
+var douyinDirectDomainSuffixes = []string{
+	// Douyin app, web, live and payment
+	"douyin.com",
+	"iesdouyin.com",
+	"douyinvod.com",
+	"douyinpic.com",
+	"douyincdn.com",
+	"douyinstatic.com",
+	"douyinpay.com",
+	// Shared ByteDance mainland infrastructure
+	"amemv.com",
+	"snssdk.com",
+	"byteimg.com",
+	"pstatp.com",
+	"bytedance.com",
+	"volccdn.com",
+	// Douyin e-commerce and sibling apps
+	"jinritemai.com",
+	"ixigua.com",
+	"toutiao.com",
+}
+
+// deepseekDirectDomainSuffixes covers DeepSeek's own service hosts
+// (chat./api./platform./cdn.deepseek.com). The suffix also keeps its DNS
+// domestic so a remote resolver cannot hand back a foreign edge node that
+// GEOIP,CN would then proxy. deepseek.ai is deliberately absent: DeepSeek
+// states www.deepseek.com is its only official site and deepseek.ai belongs
+// to a third party.
+var deepseekDirectDomainSuffixes = []string{
+	"deepseek.com",
+}
+
+// directDomainSuffixes is the single list of suffixes that must always
+// resolve and connect directly, never through GEOIP,CN or the proxy.
+func directDomainSuffixes() []string {
+	out := make([]string, 0, len(appleDirectDomainSuffixes)+len(douyinDirectDomainSuffixes)+len(deepseekDirectDomainSuffixes))
+	out = append(out, appleDirectDomainSuffixes...)
+	out = append(out, douyinDirectDomainSuffixes...)
+	return append(out, deepseekDirectDomainSuffixes...)
+}
+
 func buildSingboxClientJSON(outbounds []sbOutbound, tags []string) ([]byte, error) {
+	directSuffixes := directDomainSuffixes()
+
 	allOuts := make([]sbOutbound, 0, len(outbounds)+3)
 	if len(tags) > 0 {
 		allOuts = append(allOuts, sbOutbound{
@@ -129,7 +178,7 @@ func buildSingboxClientJSON(outbounds []sbOutbound, tags []string) ([]byte, erro
 				{Domain: aiProxyExactDomains, Server: "dns-remote"},
 				{Domain: []string{"docs.waveshare.net"}, Server: "dns-direct"},
 				{DomainSuffix: []string{"waveshare.net"}, Server: "dns-direct"},
-				{DomainSuffix: appleDirectDomainSuffixes, Server: "dns-direct"},
+				{DomainSuffix: directSuffixes, Server: "dns-direct"},
 				{RuleSet: []string{"geosite-cn", "geosite-apple"}, Server: "dns-direct"},
 			},
 			Strategy: "ipv4_only",
@@ -172,7 +221,7 @@ func buildSingboxClientJSON(outbounds []sbOutbound, tags []string) ([]byte, erro
 				{Domain: aiProxyExactDomains, Outbound: finalTag},
 				{Domain: []string{"docs.waveshare.net"}, Outbound: "direct"},
 				{DomainSuffix: []string{"waveshare.net"}, Outbound: "direct"},
-				{DomainSuffix: appleDirectDomainSuffixes, Outbound: "direct"},
+				{DomainSuffix: directSuffixes, Outbound: "direct"},
 				{RuleSet: []string{"geosite-cn", "geoip-cn", "geosite-apple"}, Outbound: "direct"},
 			},
 			DefaultDomainResolver: "dns-direct",

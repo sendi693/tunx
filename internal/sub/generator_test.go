@@ -198,7 +198,7 @@ func TestGenerateAllFormats(t *testing.T) {
 		}
 		return false
 	}
-	if !hasPolicy("+.cn") || !hasPolicy("+.apple.com") || !hasPolicy("docs.waveshare.net") {
+	if !hasPolicy("+.cn") || !hasPolicy("+.apple.com") || !hasPolicy("+.douyin.com") || !hasPolicy("+.deepseek.com") || !hasPolicy("docs.waveshare.net") {
 		t.Fatalf("clash.yaml missing leak-free nameserver-policy entries: %+v", parsedClash.DNS.NameserverPolicy)
 	}
 	hasRule := func(want string) bool {
@@ -220,6 +220,9 @@ func TestGenerateAllFormats(t *testing.T) {
 		"DOMAIN-SUFFIX,claude.ai,🚀 PROXY",
 		"DOMAIN-SUFFIX,apple.com,🎯 DIRECT",
 		"DOMAIN-SUFFIX,icloud.com,🎯 DIRECT",
+		"DOMAIN-SUFFIX,douyin.com,🎯 DIRECT",
+		"DOMAIN-SUFFIX,douyinvod.com,🎯 DIRECT",
+		"DOMAIN-SUFFIX,deepseek.com,🎯 DIRECT",
 	} {
 		if !hasRule(wantRule) {
 			t.Fatalf("clash.yaml missing rule %q", wantRule)
@@ -284,6 +287,12 @@ func TestGenerateAllFormats(t *testing.T) {
 	}
 	if !strings.Contains(string(sbJSON), `"geosite-apple"`) || !strings.Contains(string(sbJSON), `"apple.com"`) || !strings.Contains(string(sbJSON), `"icloud.com"`) {
 		t.Fatalf("singbox.json missing Apple direct rules:\n%s", string(sbJSON))
+	}
+	if !strings.Contains(string(sbJSON), `"douyin.com"`) || !strings.Contains(string(sbJSON), `"douyinvod.com"`) || !strings.Contains(string(sbJSON), `"snssdk.com"`) {
+		t.Fatalf("singbox.json missing Douyin domestic direct rules:\n%s", string(sbJSON))
+	}
+	if !strings.Contains(string(sbJSON), `"deepseek.com"`) {
+		t.Fatalf("singbox.json missing DeepSeek domestic direct rules:\n%s", string(sbJSON))
 	}
 	if strings.Contains(string(sbJSON), `"tun-in"`) {
 		t.Fatalf("singbox.json should not hardcode a tun inbound:\n%s", string(sbJSON))

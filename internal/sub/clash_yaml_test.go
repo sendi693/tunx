@@ -274,6 +274,54 @@ func TestBuildClashYAMLEmptyProxies(t *testing.T) {
 	}
 }
 
+// TestBuildClashYAMLDomesticDirectSuffixes guards the domestic split for
+// every domain that must never fall through to GEOIP,CN or MATCH: each one
+// needs both a domestic nameserver-policy entry and a DIRECT rule.
+func TestBuildClashYAMLDomesticDirectSuffixes(t *testing.T) {
+	raw, err := buildClashYAML(nil, nil)
+	if err != nil {
+		t.Fatalf("buildClashYAML failed: %v", err)
+	}
+	var parsed clashConfig
+	if err := yaml.Unmarshal(raw, &parsed); err != nil {
+		t.Fatalf("yaml.Unmarshal failed: %v\n%s", err, string(raw))
+	}
+
+	policies := make(map[string]bool, len(parsed.DNS.NameserverPolicy))
+	for _, entry := range parsed.DNS.NameserverPolicy {
+		policies[entry.Key] = true
+	}
+	rules := make(map[string]bool, len(parsed.Rules))
+	for _, r := range parsed.Rules {
+		rules[r] = true
+	}
+
+	directSuffixes := directDomainSuffixes()
+	if len(directSuffixes) == 0 {
+		t.Fatal("no direct domain suffixes configured")
+	}
+	for _, d := range directSuffixes {
+		if !policies["+."+d] {
+			t.Fatalf("missing domestic nameserver-policy entry for %q", d)
+		}
+		if want := "DOMAIN-SUFFIX," + d + ",🎯 DIRECT"; !rules[want] {
+			t.Fatalf("missing direct rule %q", want)
+		}
+	}
+
+	// Douyin must stay on the domestic split, not the proxy.
+	if !rules["DOMAIN-SUFFIX,douyin.com,🎯 DIRECT"] || !rules["DOMAIN-SUFFIX,douyinvod.com,🎯 DIRECT"] {
+		t.Fatalf("douyin domains are not routed direct: %v", parsed.Rules)
+	}
+	// DeepSeek is domestic; only its official .com suffix is pinned direct.
+	if !rules["DOMAIN-SUFFIX,deepseek.com,🎯 DIRECT"] || !policies["+.deepseek.com"] {
+		t.Fatalf("deepseek.com is not routed direct: %v", parsed.Rules)
+	}
+	if rules["DOMAIN-SUFFIX,deepseek.ai,🎯 DIRECT"] {
+		t.Fatal("deepseek.ai is third-party and must not be pinned direct")
+	}
+}
+
 func TestBuildClashYAMLDeterministicOrder(t *testing.T) {
 	raw1, err := buildClashYAML(nil, nil)
 	if err != nil {
