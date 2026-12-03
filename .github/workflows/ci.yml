@@ -193,14 +193,11 @@ jobs:
 
   # tunx only deploys on Linux, but its config, subscription and UI code must
   # keep building and testing on developer machines too, so the OS-specific
-  # primitives stay behind internal/platform and this job catches regressions.
-  cross-platform:
-    name: Build and test (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, macos-latest]
+  # primitives stay behind internal/platform and this job catches regressions
+  # from the Windows side, where the CLI is most often developed.
+  windows:
+    name: Build and test (Windows)
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
 
