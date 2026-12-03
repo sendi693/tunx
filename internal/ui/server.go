@@ -7,6 +7,7 @@ import (
 	"embed"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"mime"
 	"net"
@@ -16,6 +17,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"tunx/internal/config"
@@ -71,15 +73,29 @@ func generateToken() (string, error) {
 
 // Serve starts the embedded Web UI HTTP server on listenAddr (e.g. "127.0.0.1:18081").
 func Serve(listenAddr, baseDir string, hooks Hooks) error {
+	return ServeContext(context.Background(), listenAddr, baseDir, hooks)
+}
+
+// ServeContext starts the embedded Web UI HTTP server and shuts down gracefully on ctx cancel.
+func ServeContext(ctx context.Context, listenAddr, baseDir string, hooks Hooks) error {
 	token, err := generateToken()
 	if err != nil {
 		return err
 	}
 	var allowedHosts []string
-	if h, _, err := net.SplitHostPort(listenAddr); err == nil {
+	if h, port, err := net.SplitHostPort(listenAddr); err == nil {
 		h = strings.TrimSpace(h)
-		if h != "" && h != "0.0.0.0" && h != "::" && h != "*" {
+		if h == "0.0.0.0" || h == "::" || h == "*" || h == "" {
+			allowedHosts = append(allowedHosts, "*")
+		} else {
 			allowedHosts = append(allowedHosts, h)
+		}
+		if h == "127.0.0.1" || h == "localhost" || h == "::1" {
+			fmt.Printf(
+				"SSH tunnel tip: ssh -L %s:%s root@<your-vps-ip>\n",
+				port,
+				listenAddr,
+			)
 		}
 	}
 	handler := NewHandlerWithToken(baseDir, hooks, token, allowedHosts...)
@@ -88,25 +104,25 @@ func Serve(listenAddr, baseDir string, hooks Hooks) error {
 		listenAddr,
 		token,
 	)
-	if strings.HasPrefix(listenAddr, "127.0.0.1:") ||
-		strings.HasPrefix(listenAddr, "localhost:") {
-		port := strings.SplitN(listenAddr, ":", 2)[1]
-		fmt.Printf(
-			"SSH tunnel tip: ssh -L %s:%s root@<your-vps-ip>\n",
-			port,
-			listenAddr,
-		)
-	}
 	srv := &http.Server{
 		Addr:              listenAddr,
 		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
-		WriteTimeout:      60 * time.Second,
+		WriteTimeout:      180 * time.Second,
 		IdleTimeout:       60 * time.Second,
 		MaxHeaderBytes:    1 << 20,
 	}
-	return srv.ListenAndServe()
+	go func() {
+		<-ctx.Done()
+		shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(shutCtx)
+	}()
+	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
 }
 
 // NewHandler constructs the HTTP handler for the Web UI and JSON APIs with a random auth token.
@@ -132,18 +148,26 @@ func NewHandlerWithToken(
 			panic(err)
 		}
 	}
+	allowAnyHost := false
 	allowedHosts := map[string]bool{
 		"localhost": true,
 		"127.0.0.1": true,
 		"::1":       true,
 	}
 	for _, h := range extraAllowedHosts {
+		if h == "*" {
+			allowAnyHost = true
+			continue
+		}
 		if norm, ok := normalizeHost(h); ok {
 			allowedHosts[norm] = true
 		}
 	}
 
-	var opMu sync.Mutex
+	var (
+		opMu     sync.RWMutex
+		scanning atomic.Bool
+	)
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
@@ -182,7 +206,10 @@ func NewHandlerWithToken(
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		writeJSON(w, http.StatusOK, buildState(baseDir))
+		opMu.RLock()
+		st := buildState(baseDir)
+		opMu.RUnlock()
+		writeJSON(w, http.StatusOK, st)
 	})
 
 	mux.HandleFunc("/api/qr", func(w http.ResponseWriter, r *http.Request) {
@@ -213,15 +240,17 @@ func NewHandlerWithToken(
 				http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 				return
 			}
+			if !scanning.CompareAndSwap(false, true) {
+				writeError(w, http.StatusTooManyRequests, "SNI scan already in progress")
+				return
+			}
+			defer scanning.Store(false)
+
 			ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
 			defer cancel()
 			cands, err := reality.ScanSubnet(ctx, reality.ScanOptions{})
 			if err != nil {
-				writeJSON(
-					w,
-					http.StatusBadRequest,
-					map[string]string{"error": err.Error()},
-				)
+				writeError(w, http.StatusBadRequest, err.Error())
 				return
 			}
 			out := make([]scanCandidate, 0, len(cands))
@@ -248,39 +277,47 @@ func NewHandlerWithToken(
 		}
 		var fc config.FileConfig
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&fc); err != nil {
-			writeJSON(
-				w,
-				http.StatusBadRequest,
-				map[string]string{"error": err.Error()},
-			)
+			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
 
 		opMu.Lock()
 		defer opMu.Unlock()
 
+		// Preserve CLI-configured fields that the Web UI form does not expose.
+		prevBytes, prevErr := os.ReadFile(config.ConfigFilePath(baseDir))
+		if existing, err := config.LoadFileConfig(baseDir); err == nil {
+			if fc.Argo == nil && existing.Argo != nil {
+				fc.Argo = existing.Argo
+			}
+			if len(fc.CFIPs) == 0 && len(existing.CFIPs) > 0 {
+				fc.CFIPs = existing.CFIPs
+			}
+			if fc.CDNDomain == "" && existing.CDNDomain != "" {
+				fc.CDNDomain = existing.CDNDomain
+			}
+			if !fc.ALNS && existing.ALNS {
+				fc.ALNS = existing.ALNS
+			}
+			if fc.Subscription.Token == "" && existing.Subscription.Token != "" {
+				fc.Subscription.Token = existing.Subscription.Token
+			}
+		}
+
 		cfg, err := config.InitializeFromEnv()
 		if err != nil {
-			writeJSON(
-				w,
-				http.StatusInternalServerError,
-				map[string]string{"error": err.Error()},
-			)
+			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
 		// Reset ports/flags from UI payload rather than merging stale ports.
 		cfg.Ports = make(map[config.ProtoKey]int)
 		cfg.SubEnabled = false
 		if err := config.ApplyFileConfig(cfg, &fc); err != nil {
-			writeJSON(
-				w,
-				http.StatusBadRequest,
-				map[string]string{"error": err.Error()},
-			)
+			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
 		if fc.RealitySNI != "" {
-			cfg.RealitySNI = fc.RealitySNI
+			cfg.RealitySNI = strings.TrimSpace(fc.RealitySNI)
 		}
 		cfg.WarpRaw = strings.TrimSpace(fc.Warp)
 		cfg.WarpPolicy = config.ParseWarpPolicy(cfg.WarpRaw)
@@ -292,11 +329,7 @@ func NewHandlerWithToken(
 		if fc.SnellMode != "" {
 			mode, err := config.NormalizeSnellMode(fc.SnellMode)
 			if err != nil {
-				writeJSON(
-					w,
-					http.StatusBadRequest,
-					map[string]string{"error": err.Error()},
-				)
+				writeError(w, http.StatusBadRequest, err.Error())
 				return
 			}
 			cfg.SnellMode = mode
@@ -306,11 +339,7 @@ func NewHandlerWithToken(
 		if fc.SnellDNSIPPref != "" {
 			pref, err := config.NormalizeSnellDNSIPPref(fc.SnellDNSIPPref)
 			if err != nil {
-				writeJSON(
-					w,
-					http.StatusBadRequest,
-					map[string]string{"error": err.Error()},
-				)
+				writeError(w, http.StatusBadRequest, err.Error())
 				return
 			}
 			cfg.SnellDNSIPPref = pref
@@ -319,38 +348,27 @@ func NewHandlerWithToken(
 		}
 
 		if !cfg.HasXray() && !cfg.HasSingbox() && !cfg.HasSnell() {
-			writeJSON(
-				w,
-				http.StatusBadRequest,
-				map[string]string{
-					"error": "at least one protocol must be enabled",
-				},
-			)
+			writeError(w, http.StatusBadRequest, "at least one protocol must be enabled")
+			return
+		}
+		if err := config.ValidateConfig(cfg); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
 		if err := config.EnsureCredentials(cfg); err != nil {
-			writeJSON(
-				w,
-				http.StatusInternalServerError,
-				map[string]string{"error": err.Error()},
-			)
+			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
 		if err := config.SaveToFile(cfg); err != nil {
-			writeJSON(
-				w,
-				http.StatusInternalServerError,
-				map[string]string{"error": err.Error()},
-			)
+			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
 		if hooks.Deploy != nil {
 			if err := hooks.Deploy(r.Context(), cfg); err != nil {
-				writeJSON(
-					w,
-					http.StatusInternalServerError,
-					map[string]string{"error": err.Error()},
-				)
+				if prevErr == nil {
+					_ = config.WriteFileAtomic(config.ConfigFilePath(baseDir), prevBytes, 0o600)
+				}
+				writeError(w, http.StatusInternalServerError, err.Error())
 				return
 			}
 		}
@@ -366,11 +384,7 @@ func NewHandlerWithToken(
 			Action string `json:"action"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body); err != nil {
-			writeJSON(
-				w,
-				http.StatusBadRequest,
-				map[string]string{"error": err.Error()},
-			)
+			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
 
@@ -381,31 +395,19 @@ func NewHandlerWithToken(
 		case "restart":
 			if hooks.Restart != nil {
 				if err := hooks.Restart(baseDir); err != nil {
-					writeJSON(
-						w,
-						http.StatusInternalServerError,
-						map[string]string{"error": err.Error()},
-					)
+					writeError(w, http.StatusInternalServerError, err.Error())
 					return
 				}
 			}
 		case "stop":
 			if hooks.Stop != nil {
 				if err := hooks.Stop(baseDir); err != nil {
-					writeJSON(
-						w,
-						http.StatusInternalServerError,
-						map[string]string{"error": err.Error()},
-					)
+					writeError(w, http.StatusInternalServerError, err.Error())
 					return
 				}
 			}
 		default:
-			writeJSON(
-				w,
-				http.StatusBadRequest,
-				map[string]string{"error": "unknown action"},
-			)
+			writeError(w, http.StatusBadRequest, "unknown action")
 			return
 		}
 		writeJSON(w, http.StatusOK, buildState(baseDir))
@@ -413,39 +415,23 @@ func NewHandlerWithToken(
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		host, ok := normalizeHost(r.Host)
-		if !ok || !allowedHosts[host] {
+		if !ok || (!allowAnyHost && !allowedHosts[host]) {
 			http.Error(w, "forbidden host", http.StatusForbidden)
 			return
 		}
 
 		if strings.HasPrefix(r.URL.Path, "/api/") {
 			if !isAuthorized(r, token) {
-				writeJSON(
-					w,
-					http.StatusUnauthorized,
-					map[string]string{"error": "unauthorized"},
-				)
+				writeError(w, http.StatusUnauthorized, "unauthorized")
 				return
 			}
 			if r.Method == http.MethodPost {
 				if !isSameOrigin(r) {
-					writeJSON(
-						w,
-						http.StatusForbidden,
-						map[string]string{
-							"error": "cross-origin request blocked",
-						},
-					)
+					writeError(w, http.StatusForbidden, "cross-origin request blocked")
 					return
 				}
 				if !isJSONContentType(r.Header.Get("Content-Type")) {
-					writeJSON(
-						w,
-						http.StatusUnsupportedMediaType,
-						map[string]string{
-							"error": "Content-Type must be application/json",
-						},
-					)
+					writeError(w, http.StatusUnsupportedMediaType, "Content-Type must be application/json")
 					return
 				}
 			}
@@ -547,28 +533,10 @@ func buildState(baseDir string) stateResponse {
 
 	links, subs := parseSummary(filepath.Join(baseDir, "jh.txt"))
 	return stateResponse{
-		Services: map[string]bool{
-			"xray": core.IsServiceRunning(
-				"xr",
-				filepath.Join(baseDir, "xray"),
-			),
-			"singbox": core.IsServiceRunning(
-				"sb",
-				filepath.Join(baseDir, "sing-box"),
-			),
-			"snell": core.IsServiceRunning(
-				"snell",
-				filepath.Join(baseDir, "snell-server"),
-			),
-			"cloudflared": core.IsServiceRunning(
-				"argo",
-				filepath.Join(baseDir, "cloudflared"),
-			),
-			"sub": core.IsServiceRunning("tunx-sub", "serve-sub"),
-		},
-		Config: fc,
-		Links:  links,
-		Subs:   subs,
+		Services: core.ServiceStatuses(baseDir),
+		Config:   fc,
+		Links:    links,
+		Subs:     subs,
 	}
 }
 
@@ -611,6 +579,10 @@ func parseSummary(jhPath string) ([]linkItem, []subItem) {
 		}
 	}
 	return links, subs
+}
+
+func writeError(w http.ResponseWriter, status int, msg string) {
+	writeJSON(w, status, map[string]string{"error": msg})
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

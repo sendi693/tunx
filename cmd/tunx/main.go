@@ -3,12 +3,16 @@ package main
 import (
 	"bufio"
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
+	"syscall"
 	"time"
 
 	"tunx/internal/config"
@@ -20,6 +24,10 @@ import (
 )
 
 var version = "dev"
+
+func signalContext() (context.Context, context.CancelFunc) {
+	return signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+}
 
 func main() {
 	if len(os.Args) < 2 {
@@ -58,9 +66,9 @@ func main() {
 		if len(args) != 1 {
 			fatalIf(fmt.Errorf("usage: tunx rollback <xray|sing-box|snell>"))
 		}
-		home, err := os.UserHomeDir()
+		baseDir, err := config.BaseDir()
 		fatalIf(err)
-		fatalIf(core.RestorePreviousCore(filepath.Join(home, ".tunx"), args[0]))
+		fatalIf(core.RestorePreviousCore(baseDir, args[0]))
 		fmt.Printf(
 			"[OK] Restored %s on disk. Restart to activate it.\n",
 			args[0],
@@ -228,7 +236,9 @@ func runInit() {
 	goAns := prompt(reader, "Deploy and start services now? [Y/n]: ")
 	if goAns == "" || strings.EqualFold(goAns, "y") ||
 		strings.EqualFold(goAns, "yes") {
-		fatalIf(deployConfig(context.Background(), cfg))
+		ctx, stop := signalContext()
+		defer stop()
+		fatalIf(deployConfig(ctx, cfg))
 	}
 }
 
@@ -237,8 +247,11 @@ func runUp(args []string) {
 	fatalIf(err)
 
 	// Load existing ~/.tunx/tunx.json as base if present
+	prevBytes, prevErr := os.ReadFile(config.ConfigFilePath(cfg.BaseDir))
 	if fc, err := config.LoadFileConfig(cfg.BaseDir); err == nil {
 		fatalIf(config.ApplyFileConfig(cfg, fc))
+	} else if !errors.Is(err, os.ErrNotExist) {
+		fatalIf(fmt.Errorf("parse %s: %w", config.ConfigFilePath(cfg.BaseDir), err))
 	}
 
 	fs := flag.NewFlagSet("up", flag.ExitOnError)
@@ -338,7 +351,12 @@ func runUp(args []string) {
 
 	if len(args) > 0 {
 		_ = fs.Parse(args)
+		if fs.NArg() > 0 {
+			fatalIf(fmt.Errorf("unexpected arguments: %s", strings.Join(fs.Args(), " ")))
+		}
 	}
+	visited := make(map[string]bool)
+	fs.Visit(func(f *flag.Flag) { visited[f.Name] = true })
 
 	setPortIfFlag := func(val int, key config.ProtoKey) {
 		if val > 0 && val <= 65535 {
@@ -395,8 +413,11 @@ func runUp(args []string) {
 		}
 	}
 	if *warp != "" {
-		cfg.WarpRaw = *warp
-		cfg.WarpPolicy = config.ParseWarpPolicy(*warp)
+		cfg.WarpRaw = strings.TrimSpace(*warp)
+		cfg.WarpPolicy = config.ParseWarpPolicy(cfg.WarpRaw)
+		if !cfg.WarpPolicy.SingboxEnabled && !cfg.WarpPolicy.XrayEnabled {
+			fatalIf(fmt.Errorf("unsupported warp mode %q", *warp))
+		}
 	}
 	if *name != "" {
 		cfg.NamePrefix = *name
@@ -408,7 +429,14 @@ func runUp(args []string) {
 	}
 	if *hyObfs != "" {
 		if strings.EqualFold(*hyObfs, "auto") {
-			cfg.HY2Obfs = strings.ReplaceAll(cfg.UUID, "-", "")[:16]
+			clean := strings.ReplaceAll(cfg.UUID, "-", "")
+			if len(clean) >= 16 {
+				cfg.HY2Obfs = clean[:16]
+			} else {
+				u, err := config.GenerateUUIDv4()
+				fatalIf(err)
+				cfg.HY2Obfs = strings.ReplaceAll(u, "-", "")[:16]
+			}
 		} else {
 			cfg.HY2Obfs = *hyObfs
 		}
@@ -463,7 +491,9 @@ func runUp(args []string) {
 	if *argoToken != "" {
 		cfg.ArgoToken = strings.TrimSpace(*argoToken)
 	}
-	cfg.ArgoUDP = *argoUDP
+	if visited["argo-udp"] {
+		cfg.ArgoUDP = *argoUDP
+	}
 	if *cfip != "" {
 		if strings.EqualFold(strings.TrimSpace(*cfip), "off") ||
 			strings.EqualFold(strings.TrimSpace(*cfip), "none") ||
@@ -482,11 +512,21 @@ func runUp(args []string) {
 		os.Exit(1)
 	}
 
+	fatalIf(config.ValidateConfig(cfg))
 	fatalIf(config.EnsureCredentials(cfg))
 	fatalIf(config.SaveToFile(cfg))
-	fatalIf(deployConfig(context.Background(), cfg))
+	ctx, stop := signalContext()
+	defer stop()
+	if err := deployConfig(ctx, cfg); err != nil {
+		if prevErr == nil {
+			_ = config.WriteFileAtomic(config.ConfigFilePath(cfg.BaseDir), prevBytes, 0o600)
+		}
+		fatalIf(err)
+	}
 	if *showQR {
-		printSummaryQR(filepath.Join(cfg.BaseDir, "jh.txt"))
+		if b, err := os.ReadFile(filepath.Join(cfg.BaseDir, "jh.txt")); err == nil {
+			printSummaryQRContent(string(b))
+		}
 	}
 }
 
@@ -525,24 +565,23 @@ func runStatus(args []string) {
 	showQR := fs.Bool("qr", false, "Print terminal QR codes for node links")
 	if len(args) > 0 {
 		_ = fs.Parse(args)
+		if fs.NArg() > 0 {
+			fatalIf(fmt.Errorf("unexpected arguments: %s", strings.Join(fs.Args(), " ")))
+		}
 	}
 
 	baseDir, err := config.BaseDir()
 	fatalIf(err)
 
 	fmt.Println("=== Service Status ===")
-	printSvc := func(label, svc, pat string) {
+	statuses := core.ServiceStatuses(baseDir)
+	for _, svc := range core.ManagedServiceDescriptors(baseDir) {
 		state := "Stopped"
-		if core.IsServiceRunning(svc, pat) {
+		if statuses[svc.Key] {
 			state = "Running"
 		}
-		fmt.Printf("  %-14s %s\n", label+":", state)
+		fmt.Printf("  %-14s %s\n", svc.Label+":", state)
 	}
-	printSvc("xray", "xr", filepath.Join(baseDir, "xray"))
-	printSvc("sing-box", "sb", filepath.Join(baseDir, "sing-box"))
-	printSvc("snell", "snell", filepath.Join(baseDir, "snell-server"))
-	printSvc("cloudflared", "argo", filepath.Join(baseDir, "cloudflared"))
-	printSvc("sub-server", "tunx-sub", "serve-sub")
 	fmt.Println()
 
 	jh := filepath.Join(baseDir, "jh.txt")
@@ -553,38 +592,41 @@ func runStatus(args []string) {
 		)
 		return
 	}
-	fmt.Print(string(b))
+	content := string(b)
+	fmt.Print(content)
 	if *showQR {
-		printSummaryQR(jh)
+		printSummaryQRContent(content)
 	}
 }
 
-func printSummaryQR(jhPath string) {
-	b, err := os.ReadFile(jhPath)
-	if err != nil {
-		return
+func printSummaryQRContent(content string) {
+	prefixes := []string{
+		"vless://", "vmess://", "trojan://", "hysteria2://",
+		"tuic://", "anytls://", "naive+https://", "ss://",
+		"socks://", "http://", "https://", "snell://",
 	}
-	for _, line := range strings.Split(string(b), "\n") {
+	for _, line := range strings.Split(content, "\n") {
 		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, "vless://") || strings.HasPrefix(line, "vmess://") ||
-			strings.HasPrefix(line, "hysteria2://") ||
-			strings.HasPrefix(line, "tuic://") ||
-			strings.HasPrefix(line, "anytls://") ||
-			strings.HasPrefix(line, "ss://") ||
-			strings.HasPrefix(line, "socks://") ||
-			strings.HasPrefix(line, "snell://") {
-			code, err := qr.RenderTerminal(line)
-			if err != nil {
-				fmt.Fprintf(os.Stderr, "[WARN] QR render skipped: %v\n", err)
-				continue
+		matched := false
+		for _, p := range prefixes {
+			if strings.HasPrefix(line, p) {
+				matched = true
+				break
 			}
-			label := line
-			if idx := strings.LastIndex(line, "#"); idx >= 0 &&
-				idx+1 < len(line) {
-				label = line[idx+1:]
-			}
-			fmt.Printf("\n=== QR: %s ===\n%s", label, code)
 		}
+		if !matched {
+			continue
+		}
+		code, err := qr.RenderTerminal(line)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "[WARN] QR render skipped: %v\n", err)
+			continue
+		}
+		label := line
+		if idx := strings.LastIndex(line, "#"); idx >= 0 && idx+1 < len(line) {
+			label = line[idx+1:]
+		}
+		fmt.Printf("\n=== QR: %s ===\n%s", label, code)
 	}
 }
 
@@ -627,11 +669,28 @@ func restartServices(baseDir string) error {
 			return err
 		}
 	}
-	if fc, err := config.LoadFileConfig(baseDir); err == nil &&
-		fc.Subscription.Enabled {
-		if exe, err := os.Executable(); err == nil && exe != "" {
-			if err := core.StartService("tunx-sub", exe, []string{"serve-sub"}); err != nil {
-				return err
+	fc, fcErr := config.LoadFileConfig(baseDir)
+	if fcErr == nil {
+		cfg := &config.Config{
+			BaseDir: baseDir,
+			Ports:   make(map[config.ProtoKey]int),
+		}
+		if err := config.ApplyFileConfig(cfg, fc); err == nil {
+			applyOrClearHY2Hopping(cfg)
+			if cfg.ArgoProto != "" {
+				cfBin := filepath.Join(baseDir, "cloudflared")
+				if _, err := os.Stat(cfBin); err == nil {
+					if err := startArgoService(context.Background(), cfg, cfBin); err != nil {
+						return err
+					}
+				}
+			}
+		}
+		if fc.Subscription.Enabled {
+			if exe, err := os.Executable(); err == nil && exe != "" {
+				if err := core.StartService("tunx-sub", exe, []string{"serve-sub"}); err != nil {
+					return err
+				}
 			}
 		}
 	}
@@ -647,8 +706,29 @@ func runUpgrade(args []string) {
 			targets = append(targets, "snell")
 		}
 	}
+	if len(targets) == 1 {
+		mustUpgrade(targets[0])
+		return
+	}
+	var (
+		wg    sync.WaitGroup
+		errMu sync.Mutex
+		errs  []error
+	)
 	for _, t := range targets {
-		mustUpgrade(t)
+		wg.Add(1)
+		go func(kind string) {
+			defer wg.Done()
+			if err := upgradeCore(kind); err != nil {
+				errMu.Lock()
+				errs = append(errs, err)
+				errMu.Unlock()
+			}
+		}(t)
+	}
+	wg.Wait()
+	if len(errs) > 0 {
+		fatalIf(errors.Join(errs...))
 	}
 }
 
@@ -728,41 +808,48 @@ func runUninstall(args []string, force bool) {
 	}
 	core.ClearHY2PortHopping()
 	core.StopAll(baseDir)
-	_ = os.RemoveAll(baseDir)
+	fatalIf(os.RemoveAll(baseDir))
 	fmt.Println("[OK] Uninstalled tunx and removed", baseDir)
 }
 
 func mustUpgrade(kind string) {
+	fatalIf(upgradeCore(kind))
+}
+
+func upgradeCore(kind string) error {
 	baseDir, err := config.BaseDir()
-	fatalIf(err)
+	if err != nil {
+		return err
+	}
 	switch kind {
 	case "xray":
 		p, err := core.EnsureXray(baseDir, true)
-		fatalIf(err)
+		if err != nil {
+			return err
+		}
 		fmt.Println("[OK] Xray binary ready on disk. Restart to activate:", p)
 	case "sing-box":
 		p, err := core.EnsureSingbox(baseDir, true)
-		fatalIf(err)
-		fmt.Println(
-			"[OK] Sing-box binary ready on disk. Restart to activate:",
-			p,
-		)
+		if err != nil {
+			return err
+		}
+		fmt.Println("[OK] Sing-box binary ready on disk. Restart to activate:", p)
 	case "cloudflared":
 		p, err := core.EnsureCloudflared(baseDir, true)
-		fatalIf(err)
+		if err != nil {
+			return err
+		}
 		fmt.Println("[OK] Upgraded cloudflared:", p)
 	case "snell", "snell-server":
 		p, err := core.EnsureSnell(baseDir, true)
-		fatalIf(err)
+		if err != nil {
+			return err
+		}
 		fmt.Println("[OK] Snell binary ready on disk. Restart to activate:", p)
 	default:
-		fmt.Fprintf(
-			os.Stderr,
-			"Unknown core %q (supported: xray, sing-box, snell, cloudflared)\n",
-			kind,
-		)
-		os.Exit(1)
+		return fmt.Errorf("unknown core %q (supported: xray, sing-box, snell, cloudflared)", kind)
 	}
+	return nil
 }
 
 func runServeSub() {
@@ -770,7 +857,9 @@ func runServeSub() {
 	fatalIf(err)
 	port, err := config.ReadSubscriptionPort(baseDir)
 	fatalIf(err)
-	fatalIf(sub.Serve(port, filepath.Join(baseDir, "sub")))
+	ctx, stop := signalContext()
+	defer stop()
+	fatalIf(sub.ServeContext(ctx, port, filepath.Join(baseDir, "sub")))
 }
 
 func runUI(args []string) {
@@ -778,12 +867,17 @@ func runUI(args []string) {
 	listen := fs.String("listen", "127.0.0.1:18081", "Web UI listen address")
 	if len(args) > 0 {
 		_ = fs.Parse(args)
+		if fs.NArg() > 0 {
+			fatalIf(fmt.Errorf("unexpected arguments: %s", strings.Join(fs.Args(), " ")))
+		}
 	}
 
 	baseDir, err := config.BaseDir()
 	fatalIf(err)
 
-	fatalIf(ui.Serve(*listen, baseDir, ui.Hooks{
+	ctx, stop := signalContext()
+	defer stop()
+	fatalIf(ui.ServeContext(ctx, *listen, baseDir, ui.Hooks{
 		Deploy: func(ctx context.Context, c *config.Config) error {
 			return deployConfig(ctx, c)
 		},
@@ -802,7 +896,9 @@ func autoSelectSNI() (string, error) {
 	fmt.Println(
 		"Scanning local /24 subnet for Reality SNI candidates (TLS 1.3 + h2, non-CDN)...",
 	)
-	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	sigCtx, stop := signalContext()
+	defer stop()
+	ctx, cancel := context.WithTimeout(sigCtx, 45*time.Second)
 	defer cancel()
 	best, err := reality.SelectBestSNI(ctx, reality.ScanOptions{})
 	if err != nil {
@@ -827,16 +923,21 @@ func runScanSNI(args []string) {
 	)
 	conc := fs.Int(
 		"concurrency",
-		15,
-		"Max concurrent TLS probes (capped at 20)",
+		64,
+		"Max concurrent TLS probes (capped at 128)",
 	)
 	top := fs.Int("top", 10, "Max candidates to display")
 	if len(args) > 0 {
 		_ = fs.Parse(args)
+		if fs.NArg() > 0 {
+			fatalIf(fmt.Errorf("unexpected arguments: %s", strings.Join(fs.Args(), " ")))
+		}
 	}
 
 	fmt.Println("Scanning local /24 subnet for Reality SNI candidates...")
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	sigCtx, stop := signalContext()
+	defer stop()
+	ctx, cancel := context.WithTimeout(sigCtx, 60*time.Second)
 	defer cancel()
 
 	candidates, err := reality.ScanSubnet(ctx, reality.ScanOptions{

@@ -167,10 +167,11 @@ func ValidateConfig(binPath, cfgPath, kind string) error {
 }
 
 type serviceSpec struct {
-	Name    string
-	BinPath string
-	Args    []string
-	HomeDir string
+	Name     string
+	BinPath  string
+	Args     []string
+	HomeDir  string
+	ExtraEnv []string
 }
 
 var systemdUnitTmpl = template.Must(template.New("systemd").Parse(`[Unit]
@@ -181,7 +182,8 @@ After=network.target
 Type=simple
 NoNewPrivileges=yes
 TimeoutStartSec=0
-Environment={{.HomeEnv}}
+Environment={{.HomeEnv}}{{range .ExtraEnvs}}
+Environment={{.}}{{end}}
 ExecStart={{.ExecStart}}
 Restart=on-failure
 RestartSec=5s
@@ -198,7 +200,8 @@ description="{{.Description}}"
 command="{{.Command}}"
 command_args="{{.CommandArgs}}"
 command_background=yes
-pidfile="/run/{{.Name}}.pid"
+pidfile="/run/{{.Name}}.pid"{{range .ExtraEnvs}}
+export {{.}}{{end}}
 depend() {
   need net
 }
@@ -226,6 +229,11 @@ func validateServiceSpec(spec serviceSpec) error {
 	for _, a := range spec.Args {
 		if strings.ContainsRune(a, '\x00') {
 			return fmt.Errorf("service argument must not contain NUL byte")
+		}
+	}
+	for _, e := range spec.ExtraEnv {
+		if strings.ContainsAny(e, "\x00\r\n") || !strings.Contains(e, "=") {
+			return fmt.Errorf("invalid service environment entry")
 		}
 	}
 	return nil
@@ -310,13 +318,19 @@ func renderSystemdUnit(spec serviceSpec) (string, error) {
 	for _, a := range spec.Args {
 		execParts = append(execParts, quoteSystemdArg(a))
 	}
+	extraEnvs := make([]string, 0, len(spec.ExtraEnv))
+	for _, e := range spec.ExtraEnv {
+		extraEnvs = append(extraEnvs, quoteSystemdArg(e))
+	}
 	data := struct {
 		Name      string
 		HomeEnv   string
+		ExtraEnvs []string
 		ExecStart string
 	}{
 		Name:      spec.Name,
 		HomeEnv:   quoteSystemdArg("HOME=" + homeDir),
+		ExtraEnvs: extraEnvs,
 		ExecStart: strings.Join(execParts, " "),
 	}
 	var buf bytes.Buffer
@@ -334,16 +348,25 @@ func renderOpenRCScript(spec serviceSpec) (string, error) {
 	for _, a := range spec.Args {
 		quotedArgs = append(quotedArgs, quoteShellArg(a))
 	}
+	extraEnvs := make([]string, 0, len(spec.ExtraEnv))
+	for _, e := range spec.ExtraEnv {
+		k, v, ok := strings.Cut(e, "=")
+		if ok {
+			extraEnvs = append(extraEnvs, k+"="+quoteShellArg(v))
+		}
+	}
 	data := struct {
 		Name        string
 		Description string
 		Command     string
 		CommandArgs string
+		ExtraEnvs   []string
 	}{
 		Name:        spec.Name,
 		Description: escapeDoubleQuotedShell(spec.Name + " service"),
 		Command:     escapeDoubleQuotedShell(spec.BinPath),
 		CommandArgs: escapeDoubleQuotedShell(strings.Join(quotedArgs, " ")),
+		ExtraEnvs:   extraEnvs,
 	}
 	var buf bytes.Buffer
 	if err := openRCScriptTmpl.Execute(&buf, data); err != nil {
@@ -352,7 +375,7 @@ func renderOpenRCScript(spec serviceSpec) (string, error) {
 	return buf.String(), nil
 }
 
-func startDetached(binPath string, args []string) error {
+func startDetached(binPath string, args, extraEnv []string) error {
 	devNull, err := os.OpenFile(os.DevNull, os.O_RDWR, 0)
 	if err != nil {
 		return err
@@ -360,6 +383,9 @@ func startDetached(binPath string, args []string) error {
 	defer devNull.Close()
 
 	cmd := exec.Command(binPath, args...)
+	if len(extraEnv) > 0 {
+		cmd.Env = append(os.Environ(), extraEnv...)
+	}
 	cmd.Stdin = nil
 	cmd.Stdout = devNull
 	cmd.Stderr = devNull
@@ -369,10 +395,16 @@ func startDetached(binPath string, args []string) error {
 
 // StartService starts a core daemon via systemd (root), OpenRC (root), or detached background process.
 func StartService(name, binPath string, args []string) error {
+	return StartServiceWithEnv(name, binPath, args, nil)
+}
+
+// StartServiceWithEnv starts a core daemon with additional environment variables (e.g. secrets).
+func StartServiceWithEnv(name, binPath string, args, extraEnv []string) error {
 	spec := serviceSpec{
-		Name:    name,
-		BinPath: binPath,
-		Args:    args,
+		Name:     name,
+		BinPath:  binPath,
+		Args:     args,
+		ExtraEnv: extraEnv,
 	}
 	if platform.IsRoot() && hasSystemd() {
 		homeDir, err := os.UserHomeDir()
@@ -399,14 +431,14 @@ func StartService(name, binPath string, args []string) error {
 			return err
 		}
 		rcPath := fmt.Sprintf("/etc/init.d/%s", name)
-		if err := os.WriteFile(rcPath, []byte(rc), 0o755); err != nil {
+		if err := os.WriteFile(rcPath, []byte(rc), 0o700); err != nil {
 			return err
 		}
 		_ = exec.Command("rc-update", "add", name, "default").Run()
 		return exec.Command("rc-service", name, "restart").Run()
 	}
 
-	return startDetached(binPath, args)
+	return startDetached(binPath, args, extraEnv)
 }
 
 var managedServices = []string{"xr", "sb", "snell", "argo", "tunx-sub"}
@@ -465,11 +497,35 @@ func killProcessesByPattern(pattern string, selfPID int) {
 		return
 	}
 	pids, err := findMatchingPIDs("/proc", pattern, selfPID)
+	usedProc := err == nil
 	if err != nil {
 		pids = findMatchingPIDsViaPgrep(pattern, selfPID)
 	}
+	if len(pids) == 0 {
+		return
+	}
 	for _, pid := range pids {
 		_ = platform.TerminatePID(pid)
+	}
+	if usedProc {
+		waitPIDsExit("/proc", pids, 2*time.Second)
+	}
+}
+
+func waitPIDsExit(procRoot string, pids []int, timeout time.Duration) {
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		alive := false
+		for _, pid := range pids {
+			if _, err := os.Stat(filepath.Join(procRoot, strconv.Itoa(pid))); err == nil {
+				alive = true
+				break
+			}
+		}
+		if !alive {
+			return
+		}
+		time.Sleep(25 * time.Millisecond)
 	}
 }
 
@@ -519,17 +575,97 @@ func findMatchingPIDsViaPgrep(pattern string, selfPID int) []int {
 	return pids
 }
 
+// ServiceDescriptor defines a tunx-managed background service.
+type ServiceDescriptor struct {
+	Key     string // short UI/status key (e.g. "xray", "singbox", "snell", "cloudflared", "sub")
+	Label   string // display label for CLI status
+	Unit    string // systemd/openrc service name
+	Pattern string // process cmdline pattern
+}
+
+// ManagedServiceDescriptors returns the canonical list of tunx services for baseDir.
+func ManagedServiceDescriptors(baseDir string) []ServiceDescriptor {
+	return []ServiceDescriptor{
+		{Key: "xray", Label: "xray", Unit: "xr", Pattern: filepath.Join(baseDir, "xray")},
+		{Key: "singbox", Label: "sing-box", Unit: "sb", Pattern: filepath.Join(baseDir, "sing-box")},
+		{Key: "snell", Label: "snell", Unit: "snell", Pattern: filepath.Join(baseDir, "snell-server")},
+		{Key: "cloudflared", Label: "cloudflared", Unit: "argo", Pattern: filepath.Join(baseDir, "cloudflared")},
+		{Key: "sub", Label: "sub-server", Unit: "tunx-sub", Pattern: "serve-sub"},
+	}
+}
+
+// ServiceStatuses checks all managed services in a single /proc pass (0 forks when /proc is available).
+func ServiceStatuses(baseDir string) map[string]bool {
+	descs := ManagedServiceDescriptors(baseDir)
+	statuses := make(map[string]bool, len(descs))
+
+	selfPID := os.Getpid()
+	cmdlines, procErr := readAllProcCmdlines("/proc", selfPID)
+	useSystemd := platform.IsRoot() && hasSystemd()
+
+	for _, d := range descs {
+		if procErr == nil {
+			for _, cmd := range cmdlines {
+				if strings.Contains(cmd, d.Pattern) {
+					statuses[d.Key] = true
+					break
+				}
+			}
+			if statuses[d.Key] {
+				continue
+			}
+		}
+		if useSystemd {
+			if exec.Command("systemctl", "is-active", "--quiet", d.Unit).Run() == nil {
+				statuses[d.Key] = true
+				continue
+			}
+		}
+		if procErr != nil && d.Pattern != "" {
+			if len(findMatchingPIDsViaPgrep(d.Pattern, selfPID)) > 0 {
+				statuses[d.Key] = true
+			}
+		}
+	}
+	return statuses
+}
+
+func readAllProcCmdlines(procRoot string, selfPID int) ([]string, error) {
+	entries, err := os.ReadDir(procRoot)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]string, 0, len(entries)/4)
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		pid, err := strconv.Atoi(entry.Name())
+		if err != nil || pid <= 0 || pid == selfPID {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(procRoot, entry.Name(), "cmdline"))
+		if err != nil || len(raw) == 0 {
+			continue
+		}
+		out = append(out, strings.TrimSpace(strings.ReplaceAll(string(raw), "\x00", " ")))
+	}
+	return out, nil
+}
+
 // IsServiceRunning checks whether a service or process is currently active.
 func IsServiceRunning(svcName, procPattern string) bool {
-	if platform.IsRoot() && hasSystemd() {
-		if exec.Command("systemctl", "is-active", "--quiet", svcName).
-			Run() ==
-			nil {
+	if procPattern != "" {
+		if pids, err := findMatchingPIDs("/proc", procPattern, os.Getpid()); err == nil {
+			if len(pids) > 0 {
+				return true
+			}
+		} else if len(findMatchingPIDsViaPgrep(procPattern, os.Getpid())) > 0 {
 			return true
 		}
 	}
-	if procPattern != "" {
-		if exec.Command("pgrep", "-f", procPattern).Run() == nil {
+	if platform.IsRoot() && hasSystemd() {
+		if exec.Command("systemctl", "is-active", "--quiet", svcName).Run() == nil {
 			return true
 		}
 	}
@@ -537,7 +673,10 @@ func IsServiceRunning(svcName, procPattern string) bool {
 }
 
 func hasSystemd() bool {
-	return exec.Command("pidof", "systemd").Run() == nil
+	if info, err := os.Stat("/run/systemd/system"); err == nil && info.IsDir() {
+		return true
+	}
+	return false
 }
 
 func hasOpenRC() bool {

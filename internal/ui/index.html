@@ -246,18 +246,13 @@ function setPill(id, name, on) {
   el.className = "pill" + (on ? " on" : "");
 }
 
-async function loadState() {
-  const res = await fetch("/api/state");
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    showMsg(data.error || ("Failed to load state (HTTP " + res.status + ")"), false);
-    return;
-  }
-  setPill("svc-xray", "xray", data.services.xray);
-  setPill("svc-singbox", "sing-box", data.services.singbox);
-  setPill("svc-snell", "snell", data.services.snell);
-  setPill("svc-cloudflared", "cloudflared", data.services.cloudflared);
-  setPill("svc-sub", "sub-server", data.services.sub);
+function renderState(data) {
+  const svcs = data.services || {};
+  setPill("svc-xray", "xray", svcs.xray);
+  setPill("svc-singbox", "sing-box", svcs.singbox);
+  setPill("svc-snell", "snell", svcs.snell);
+  setPill("svc-cloudflared", "cloudflared", svcs.cloudflared);
+  setPill("svc-sub", "sub-server", svcs.sub);
 
   const cfg = data.config || {};
   renderProtoGrid("xray-grid", XRAY_PROTOS, cfg.protocols || {});
@@ -278,6 +273,20 @@ async function loadState() {
   document.getElementById("snell_dns_ip_preference").value = cfg.snell_dns_ip_preference || "default";
 
   renderLinks(data.links || [], data.subs || []);
+}
+
+async function loadState() {
+  try {
+    const res = await fetch("/api/state");
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      showMsg(data.error || ("Failed to load state (HTTP " + res.status + ")"), false);
+      return;
+    }
+    renderState(data);
+  } catch (e) {
+    showMsg("Failed to load state: " + e.message, false);
+  }
 }
 
 function createCopyQRItem(title, value) {
@@ -336,19 +345,27 @@ function renderLinks(links, subs) {
 }
 
 async function copyText(t) {
-  await navigator.clipboard.writeText(t);
-  showMsg("Copied to clipboard.", true);
+  try {
+    await navigator.clipboard.writeText(t);
+    showMsg("Copied to clipboard.", true);
+  } catch (e) {
+    showMsg("Clipboard copy failed: " + e.message, false);
+  }
 }
 
 async function openQR(title, text) {
   document.getElementById("qr-title").textContent = title;
-  const res = await fetch("/api/qr?text=" + encodeURIComponent(text));
-  if (!res.ok) {
-    showMsg("Failed to render QR (HTTP " + res.status + ")", false);
-    return;
+  try {
+    const res = await fetch("/api/qr?text=" + encodeURIComponent(text));
+    if (!res.ok) {
+      showMsg("Failed to render QR (HTTP " + res.status + ")", false);
+      return;
+    }
+    document.getElementById("qr-svg").innerHTML = await res.text();
+    document.getElementById("qr-modal").classList.add("open");
+  } catch (e) {
+    showMsg("Failed to render QR: " + e.message, false);
   }
-  document.getElementById("qr-svg").innerHTML = await res.text();
-  document.getElementById("qr-modal").classList.add("open");
 }
 function closeQR() { document.getElementById("qr-modal").classList.remove("open"); }
 
@@ -473,7 +490,7 @@ async function applyConfig() {
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || "Apply failed");
     showMsg("Configuration saved and services deployed.", true);
-    await loadState();
+    renderState(data);
   } catch (e) {
     showMsg(e.message, false);
   } finally {
@@ -491,7 +508,7 @@ async function doAction(action) {
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || "Action failed");
     showMsg("Action '" + action + "' completed.", true);
-    await loadState();
+    renderState(data);
   } catch (e) {
     showMsg(e.message, false);
   }

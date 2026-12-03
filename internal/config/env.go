@@ -289,12 +289,14 @@ func InitializeFromEnv() (*Config, error) {
 	cfg.UUID = uuid
 	cfg.SubID = firstNonEmpty(os.Getenv("subid"), uuid)
 
+	usedPorts := make(map[int]bool)
 	if cfg.SubEnabled {
-		p, err := ensurePort(baseDir, "subport.log", os.Getenv("subpt"))
+		p, err := ensurePortAvoiding(baseDir, "subport.log", os.Getenv("subpt"), usedPorts)
 		if err != nil {
 			return nil, err
 		}
 		cfg.SubPort = p
+		usedPorts[p] = true
 	}
 
 	for _, k := range allProtos {
@@ -302,11 +304,12 @@ func InitializeFromEnv() (*Config, error) {
 		if !set {
 			continue
 		}
-		p, err := ensurePort(baseDir, "port_"+string(k), raw)
+		p, err := ensurePortAvoiding(baseDir, "port_"+string(k), raw, usedPorts)
 		if err != nil {
 			return nil, fmt.Errorf("protocol %s port: %w", k, err)
 		}
 		cfg.Ports[k] = p
+		usedPorts[p] = true
 	}
 
 	if err := EnsureCredentials(cfg); err != nil {
@@ -351,21 +354,68 @@ func InitializeFromEnv() (*Config, error) {
 		}
 	}
 	if cfg.RealitySNI != "" {
-		_ = os.WriteFile(
-			filepath.Join(baseDir, "ym_vl_re"),
-			[]byte(cfg.RealitySNI+"\n"),
-			0o644,
-		)
+		sniPath := filepath.Join(baseDir, "ym_vl_re")
+		if readFileTrim(sniPath) != cfg.RealitySNI {
+			_ = WriteFileAtomic(sniPath, []byte(cfg.RealitySNI+"\n"), 0o600)
+		}
 	}
 	if cfg.CDNDomain != "" {
-		_ = os.WriteFile(
-			filepath.Join(baseDir, "cdnym"),
-			[]byte(cfg.CDNDomain+"\n"),
-			0o644,
-		)
+		cdnPath := filepath.Join(baseDir, "cdnym")
+		if readFileTrim(cdnPath) != cfg.CDNDomain {
+			_ = WriteFileAtomic(cdnPath, []byte(cfg.CDNDomain+"\n"), 0o600)
+		}
 	}
 
 	return cfg, nil
+}
+
+// ValidateConfig verifies port bounds, port uniqueness, and rejects control characters
+// or unsupported enum values in runtime configuration.
+func ValidateConfig(c *Config) error {
+	if c == nil {
+		return fmt.Errorf("config must not be nil")
+	}
+	for name, val := range map[string]string{
+		"reality_sni":    c.RealitySNI,
+		"cdn_domain":     c.CDNDomain,
+		"name_prefix":    c.NamePrefix,
+		"argo_domain":    c.ArgoDomain,
+		"hy2_jump_ports": c.HYJumpPort,
+		"hy2_obfs":       c.HY2Obfs,
+	} {
+		if strings.ContainsAny(val, "\x00\r\n") {
+			return fmt.Errorf("%s must not contain control characters or newlines", name)
+		}
+	}
+	if c.IPExport != "" && c.IPExport != "4" && c.IPExport != "6" {
+		return fmt.Errorf("unsupported ip export stack %q (use 4, 6, or empty)", c.IPExport)
+	}
+	if c.WarpRaw != "" && !c.WarpPolicy.SingboxEnabled && !c.WarpPolicy.XrayEnabled {
+		return fmt.Errorf("unsupported warp mode %q", c.WarpRaw)
+	}
+	usedPorts := make(map[int]string, len(c.Ports)+1)
+	for _, k := range allProtos {
+		p := c.Ports[k]
+		if p == 0 {
+			continue
+		}
+		if p < 1 || p > 65535 {
+			return fmt.Errorf("protocol %s has invalid port %d", k, p)
+		}
+		if prev, dup := usedPorts[p]; dup {
+			return fmt.Errorf("port %d is assigned to both %s and %s", p, prev, k)
+		}
+		usedPorts[p] = string(k)
+	}
+	if c.SubEnabled {
+		if c.SubPort < 1 || c.SubPort > 65535 {
+			return fmt.Errorf("invalid subscription port %d", c.SubPort)
+		}
+		if prev, dup := usedPorts[c.SubPort]; dup {
+			return fmt.Errorf("subscription port %d conflicts with protocol %s", c.SubPort, prev)
+		}
+	}
+	return nil
 }
 
 // HasXray returns true if any Xray-core protocol is enabled.
@@ -474,17 +524,17 @@ func parse_warp_reserved(raw string) ([]int, error) {
 
 // SaveWarpCredentials persists WARP WireGuard credentials under baseDir with 0600 permissions.
 func SaveWarpCredentials(baseDir, priv, v6 string, res []int) error {
-	if err := os.WriteFile(filepath.Join(baseDir, "warp_priv"), []byte(strings.TrimSpace(priv)+"\n"), 0o600); err != nil {
+	if err := WriteFileAtomic(filepath.Join(baseDir, "warp_priv"), []byte(strings.TrimSpace(priv)+"\n"), 0o600); err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(baseDir, "warp_v6"), []byte(strings.TrimSpace(v6)+"\n"), 0o600); err != nil {
+	if err := WriteFileAtomic(filepath.Join(baseDir, "warp_v6"), []byte(strings.TrimSpace(v6)+"\n"), 0o600); err != nil {
 		return err
 	}
 	parts := make([]string, len(res))
 	for i, v := range res {
 		parts[i] = strconv.Itoa(v)
 	}
-	return os.WriteFile(
+	return WriteFileAtomic(
 		filepath.Join(baseDir, "warp_res"),
 		[]byte(strings.Join(parts, ",")+"\n"),
 		0o600,
@@ -494,7 +544,7 @@ func SaveWarpCredentials(baseDir, priv, v6 string, res []int) error {
 func ensureUUID(baseDir, raw string) (string, error) {
 	uuidFile := filepath.Join(baseDir, "uuid")
 	if raw = strings.TrimSpace(raw); raw != "" {
-		if err := os.WriteFile(uuidFile, []byte(raw+"\n"), 0o644); err != nil {
+		if err := WriteFileAtomic(uuidFile, []byte(raw+"\n"), 0o600); err != nil {
 			return "", err
 		}
 		return raw, nil
@@ -506,20 +556,24 @@ func ensureUUID(baseDir, raw string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := os.WriteFile(uuidFile, []byte(u+"\n"), 0o644); err != nil {
+	if err := WriteFileAtomic(uuidFile, []byte(u+"\n"), 0o600); err != nil {
 		return "", err
 	}
 	return u, nil
 }
 
 func ensurePort(baseDir, fileName, raw string) (int, error) {
+	return ensurePortAvoiding(baseDir, fileName, raw, nil)
+}
+
+func ensurePortAvoiding(baseDir, fileName, raw string, used map[int]bool) (int, error) {
 	portFile := filepath.Join(baseDir, fileName)
 	if raw = strings.TrimSpace(raw); raw != "" {
 		p, err := strconv.Atoi(raw)
 		if err != nil || p < 1 || p > 65535 {
 			return 0, fmt.Errorf("invalid port %q", raw)
 		}
-		if err := os.WriteFile(portFile, []byte(strconv.Itoa(p)+"\n"), 0o644); err != nil {
+		if err := WriteFileAtomic(portFile, []byte(strconv.Itoa(p)+"\n"), 0o600); err != nil {
 			return 0, err
 		}
 		return p, nil
@@ -530,15 +584,21 @@ func ensurePort(baseDir, fileName, raw string) (int, error) {
 			return p, nil
 		}
 	}
-	n, err := rand.Int(rand.Reader, big.NewInt(55535))
-	if err != nil {
-		return 0, err
+	for range 64 {
+		n, err := rand.Int(rand.Reader, big.NewInt(55535))
+		if err != nil {
+			return 0, err
+		}
+		p := int(n.Int64()) + 10000
+		if used != nil && used[p] {
+			continue
+		}
+		if err := WriteFileAtomic(portFile, []byte(strconv.Itoa(p)+"\n"), 0o600); err != nil {
+			return 0, err
+		}
+		return p, nil
 	}
-	p := int(n.Int64()) + 10000
-	if err := os.WriteFile(portFile, []byte(strconv.Itoa(p)+"\n"), 0o644); err != nil {
-		return 0, err
-	}
-	return p, nil
+	return 0, fmt.Errorf("failed to allocate unused port for %s", fileName)
 }
 
 func ensureSecret(
@@ -547,7 +607,7 @@ func ensureSecret(
 ) (string, error) {
 	secretFile := filepath.Join(baseDir, fileName)
 	if raw := strings.TrimSpace(os.Getenv(envKey)); raw != "" {
-		if err := os.WriteFile(secretFile, []byte(raw+"\n"), 0o600); err != nil {
+		if err := WriteFileAtomic(secretFile, []byte(raw+"\n"), 0o600); err != nil {
 			return "", err
 		}
 		return raw, nil
@@ -560,7 +620,7 @@ func ensureSecret(
 		return "", err
 	}
 	val := hex.EncodeToString(b)
-	if err := os.WriteFile(secretFile, []byte(val+"\n"), 0o600); err != nil {
+	if err := WriteFileAtomic(secretFile, []byte(val+"\n"), 0o600); err != nil {
 		return "", err
 	}
 	return val, nil

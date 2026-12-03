@@ -1,13 +1,13 @@
 package singbox
 
 import (
+	"crypto/ecdh"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -23,10 +23,10 @@ type Keys struct {
 	SS2022Key  string
 }
 
-// EnsureKeys generates or loads Reality keys and Shadowsocks-2022 key.
-func EnsureKeys(cfg *config.Config, sbBin string) (*Keys, error) {
+// EnsureKeys generates or loads Reality X25519 keys (pure Go) and Shadowsocks-2022 key.
+func EnsureKeys(cfg *config.Config, _ string) (*Keys, error) {
 	kdir := filepath.Join(cfg.BaseDir, "sbk")
-	if err := os.MkdirAll(kdir, 0o755); err != nil {
+	if err := os.MkdirAll(kdir, 0o700); err != nil {
 		return nil, err
 	}
 	k := &Keys{
@@ -36,58 +36,43 @@ func EnsureKeys(cfg *config.Config, sbBin string) (*Keys, error) {
 		SS2022Key:  readTrim(filepath.Join(cfg.BaseDir, "sskey")),
 	}
 
-	if cfg.Ports[config.ProtoARPT] > 0 && k.PrivateKey == "" {
-		out, err := exec.Command(sbBin, "generate", "reality-keypair").Output()
-		if err != nil {
-			return nil, fmt.Errorf("sing-box generate reality-keypair: %w", err)
-		}
-		for _, line := range strings.Split(string(out), "\n") {
-			parts := strings.SplitN(line, ":", 2)
-			if len(parts) != 2 {
-				continue
+	if cfg.Ports[config.ProtoARPT] > 0 {
+		if k.PrivateKey == "" || k.PublicKey == "" {
+			priv, err := ecdh.X25519().GenerateKey(rand.Reader)
+			if err != nil {
+				return nil, fmt.Errorf("generate sing-box reality X25519 key: %w", err)
 			}
-			key, val := strings.TrimSpace(
-				parts[0],
-			), strings.Trim(
-				strings.TrimSpace(parts[1]),
-				`"`,
-			)
-			if strings.Contains(key, "PrivateKey") {
-				k.PrivateKey = val
-			} else if strings.Contains(key, "PublicKey") {
-				k.PublicKey = val
+			k.PrivateKey = base64.RawURLEncoding.EncodeToString(priv.Bytes())
+			k.PublicKey = base64.RawURLEncoding.EncodeToString(priv.PublicKey().Bytes())
+			if err := config.WriteFileAtomic(filepath.Join(kdir, "private_key"), []byte(k.PrivateKey+"\n"), 0o600); err != nil {
+				return nil, fmt.Errorf("persist sing-box private key: %w", err)
+			}
+			if err := config.WriteFileAtomic(filepath.Join(kdir, "public_key"), []byte(k.PublicKey+"\n"), 0o600); err != nil {
+				return nil, fmt.Errorf("persist sing-box public key: %w", err)
 			}
 		}
-		var sid [4]byte
-		_, _ = rand.Read(sid[:])
-		k.ShortID = hex.EncodeToString(sid[:])
-		_ = os.WriteFile(
-			filepath.Join(kdir, "private_key"),
-			[]byte(k.PrivateKey+"\n"),
-			0o600,
-		)
-		_ = os.WriteFile(
-			filepath.Join(kdir, "public_key"),
-			[]byte(k.PublicKey+"\n"),
-			0o644,
-		)
-		_ = os.WriteFile(
-			filepath.Join(kdir, "short_id"),
-			[]byte(k.ShortID+"\n"),
-			0o644,
-		)
+		if k.ShortID == "" {
+			var sid [4]byte
+			if _, err := rand.Read(sid[:]); err != nil {
+				return nil, fmt.Errorf("generate sing-box short ID: %w", err)
+			}
+			k.ShortID = hex.EncodeToString(sid[:])
+			if err := config.WriteFileAtomic(filepath.Join(kdir, "short_id"), []byte(k.ShortID+"\n"), 0o600); err != nil {
+				return nil, fmt.Errorf("persist sing-box short ID: %w", err)
+			}
+		}
 	}
 
 	if (cfg.Ports[config.ProtoSSPT] > 0 || cfg.Ports[config.ProtoSTPT] > 0) &&
 		k.SS2022Key == "" {
 		var raw [16]byte
-		_, _ = rand.Read(raw[:])
+		if _, err := rand.Read(raw[:]); err != nil {
+			return nil, fmt.Errorf("generate ss2022 key: %w", err)
+		}
 		k.SS2022Key = base64.StdEncoding.EncodeToString(raw[:])
-		_ = os.WriteFile(
-			filepath.Join(cfg.BaseDir, "sskey"),
-			[]byte(k.SS2022Key+"\n"),
-			0o600,
-		)
+		if err := config.WriteFileAtomic(filepath.Join(cfg.BaseDir, "sskey"), []byte(k.SS2022Key+"\n"), 0o600); err != nil {
+			return nil, fmt.Errorf("persist ss2022 key: %w", err)
+		}
 	}
 
 	return k, nil

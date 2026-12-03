@@ -17,9 +17,9 @@ import (
 )
 
 const (
-	defaultConcurrency = 15
-	maxConcurrency     = 20
-	defaultTimeout     = 1500 * time.Millisecond
+	defaultConcurrency = 64
+	maxConcurrency     = 128
+	defaultTimeout     = 800 * time.Millisecond
 )
 
 var excludedKeywords = []string{
@@ -43,10 +43,15 @@ type ScanOptions struct {
 	Concurrency int
 	Timeout     time.Duration
 	Port        int // defaults to 443
+	MaxResults  int // stop scanning early once this many valid candidates are found (0 = scan all)
 }
 
-// SelectBestSNI scans the local /24 subnet and returns the lowest-latency valid candidate.
+// SelectBestSNI scans the local /24 subnet and returns the lowest-latency valid candidate,
+// stopping early once the fastest valid neighbors are found.
 func SelectBestSNI(ctx context.Context, opts ScanOptions) (Candidate, error) {
+	if opts.MaxResults <= 0 {
+		opts.MaxResults = 3
+	}
 	candidates, err := ScanSubnet(ctx, opts)
 	if err != nil {
 		return Candidate{}, err
@@ -107,6 +112,9 @@ func ScanSubnet(ctx context.Context, opts ScanOptions) ([]Candidate, error) {
 	}
 	close(jobs)
 
+	scanCtx, cancelScan := context.WithCancel(ctx)
+	defer cancelScan()
+
 	var (
 		mu      sync.Mutex
 		results []Candidate
@@ -118,13 +126,18 @@ func ScanSubnet(ctx context.Context, opts ScanOptions) ([]Candidate, error) {
 		go func() {
 			defer wg.Done()
 			for ip := range jobs {
-				if ctx.Err() != nil {
+				if scanCtx.Err() != nil {
 					return
 				}
-				if c, ok := probeNeighbor(ctx, ip, port, timeout); ok {
+				if c, ok := probeNeighbor(scanCtx, ip, port, timeout); ok {
 					mu.Lock()
 					results = append(results, c)
+					done := opts.MaxResults > 0 && len(results) >= opts.MaxResults
 					mu.Unlock()
+					if done {
+						cancelScan()
+						return
+					}
 				}
 			}
 		}()

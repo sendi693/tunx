@@ -25,8 +25,7 @@ func ReadSubscriptionPort(baseDir string) (int, error) {
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return 0, fmt.Errorf("read subscription settings: %w", err)
 	}
-	if fc != nil && fc.Subscription.Enabled && !envEnabled &&
-		fc.Subscription.Port != 0 {
+	if fc != nil && fc.Subscription.Enabled && fc.Subscription.Port != 0 {
 		if fc.Subscription.Port < 1 || fc.Subscription.Port > 65535 {
 			return 0, fmt.Errorf(
 				"invalid subscription port %d",

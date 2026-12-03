@@ -1,7 +1,9 @@
 package xray
 
 import (
+	"crypto/ecdh"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -21,10 +23,10 @@ type Keys struct {
 	Encryption string
 }
 
-// EnsureKeys generates or loads X25519 Reality keys and VLESS encryption keys via xray binary.
+// EnsureKeys generates or loads X25519 Reality keys (pure Go) and VLESS encryption keys.
 func EnsureKeys(cfg *config.Config, xrayBin string) (*Keys, error) {
 	kdir := filepath.Join(cfg.BaseDir, "xrk")
-	if err := os.MkdirAll(kdir, 0o755); err != nil {
+	if err := os.MkdirAll(kdir, 0o700); err != nil {
 		return nil, err
 	}
 	k := &Keys{
@@ -35,46 +37,31 @@ func EnsureKeys(cfg *config.Config, xrayBin string) (*Keys, error) {
 		Encryption: readTrim(filepath.Join(kdir, "enkey")),
 	}
 
-	need_reality := cfg.Ports[config.ProtoVLPT] > 0 ||
+	needReality := cfg.Ports[config.ProtoVLPT] > 0 ||
 		cfg.Ports[config.ProtoXHPT] > 0 ||
 		cfg.Ports[config.ProtoVGRT] > 0 ||
 		cfg.Ports[config.ProtoTRRP] > 0
-	if need_reality && (k.PrivateKey == "" || k.PublicKey == "") {
-		out, err := exec.Command(xrayBin, "x25519").Output()
+	if needReality && (k.PrivateKey == "" || k.PublicKey == "") {
+		priv, err := ecdh.X25519().GenerateKey(rand.Reader)
 		if err != nil {
-			return nil, fmt.Errorf("xray x25519: %w", err)
+			return nil, fmt.Errorf("generate reality X25519 key: %w", err)
 		}
-		for _, line := range strings.Split(string(out), "\n") {
-			parts := strings.SplitN(line, ":", 2)
-			if len(parts) != 2 {
-				continue
-			}
-			key, val := strings.TrimSpace(parts[0]), strings.TrimSpace(parts[1])
-			switch {
-			case strings.Contains(key, "PrivateKey"):
-				k.PrivateKey = val
-			case strings.Contains(key, "Password"),
-				strings.Contains(key, "PublicKey"):
-				k.PublicKey = val
-			}
-		}
-		if k.PrivateKey == "" || k.PublicKey == "" {
-			return nil, fmt.Errorf("xray x25519 output is missing a key")
-		}
-		if err := os.WriteFile(filepath.Join(kdir, "private_key"), []byte(k.PrivateKey+"\n"), 0o600); err != nil {
+		k.PrivateKey = base64.RawURLEncoding.EncodeToString(priv.Bytes())
+		k.PublicKey = base64.RawURLEncoding.EncodeToString(priv.PublicKey().Bytes())
+		if err := config.WriteFileAtomic(filepath.Join(kdir, "private_key"), []byte(k.PrivateKey+"\n"), 0o600); err != nil {
 			return nil, fmt.Errorf("persist Reality private key: %w", err)
 		}
-		if err := os.WriteFile(filepath.Join(kdir, "public_key"), []byte(k.PublicKey+"\n"), 0o644); err != nil {
+		if err := config.WriteFileAtomic(filepath.Join(kdir, "public_key"), []byte(k.PublicKey+"\n"), 0o600); err != nil {
 			return nil, fmt.Errorf("persist Reality public key: %w", err)
 		}
 	}
-	if need_reality && !valid_short_id(k.ShortID) {
-		short_id, err := generate_short_id()
+	if needReality && !validShortID(k.ShortID) {
+		shortID, err := generateShortID()
 		if err != nil {
 			return nil, err
 		}
-		k.ShortID = short_id
-		if err := os.WriteFile(filepath.Join(kdir, "short_id"), []byte(k.ShortID+"\n"), 0o644); err != nil {
+		k.ShortID = shortID
+		if err := config.WriteFileAtomic(filepath.Join(kdir, "short_id"), []byte(k.ShortID+"\n"), 0o600); err != nil {
 			return nil, fmt.Errorf("persist Reality short ID: %w", err)
 		}
 	}
@@ -513,15 +500,15 @@ func readTrim(path string) string {
 	return strings.TrimSpace(string(b))
 }
 
-func generate_short_id() (string, error) {
-	var short_id [4]byte
-	if _, err := rand.Read(short_id[:]); err != nil {
+func generateShortID() (string, error) {
+	var shortID [4]byte
+	if _, err := rand.Read(shortID[:]); err != nil {
 		return "", fmt.Errorf("generate Reality short ID: %w", err)
 	}
-	return hex.EncodeToString(short_id[:]), nil
+	return hex.EncodeToString(shortID[:]), nil
 }
 
-func valid_short_id(value string) bool {
+func validShortID(value string) bool {
 	if len(value) == 0 || len(value) > 16 || len(value)%2 != 0 {
 		return false
 	}

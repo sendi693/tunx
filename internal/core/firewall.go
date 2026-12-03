@@ -18,7 +18,8 @@ func Manage_tcp_rate_limit(action string, port int) error {
 	switch action {
 	case "add":
 		cmd = exec.Command("nft", "-f", "-")
-		cmd.Stdin = strings.NewReader(fmt.Sprintf(`create table inet %[1]s
+		cmd.Stdin = strings.NewReader(fmt.Sprintf(`add table inet %[1]s
+flush table inet %[1]s
 add set inet %[1]s sources4 { type ipv4_addr; flags dynamic,timeout; timeout 60s; size 65536; }
 add set inet %[1]s sources6 { type ipv6_addr; flags dynamic,timeout; timeout 60s; size 65536; }
 add chain inet %[1]s input { type filter hook input priority -5; policy accept; }

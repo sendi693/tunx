@@ -3,7 +3,6 @@ package core
 import (
 	"archive/tar"
 	"archive/zip"
-	"bytes"
 	"compress/gzip"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -21,6 +20,17 @@ import (
 	"tunx/internal/platform"
 )
 
+var (
+	metaHTTPClient = &http.Client{Timeout: 15 * time.Second}
+	dlHTTPClient   = &http.Client{Timeout: 90 * time.Second}
+	noRedirClient  = &http.Client{
+		Timeout: 15 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+)
+
 // Arch returns normalized cpu architecture ("amd64" or "arm64").
 func Arch() (string, error) {
 	switch runtime.GOARCH {
@@ -31,9 +41,19 @@ func Arch() (string, error) {
 	}
 }
 
-// EnsureXray downloads official Xray-core binary if missing or force=true.
-func EnsureXray(baseDir string, force bool) (string, error) {
-	binPath := filepath.Join(baseDir, "xray")
+type coreDownloadSpec struct {
+	kind           string
+	configName     string
+	shaEnv         string
+	urlEnv         string
+	checksumSuffix string
+	resolve        func(arch string) (url, assetName, expectedSHA string, err error)
+	extract        func(archivePath, dstPath string) error
+	directInstall  bool // true for cloudflared (no config validation/backup)
+}
+
+func ensureCoreBinary(baseDir string, force bool, spec coreDownloadSpec) (string, error) {
+	binPath := filepath.Join(baseDir, spec.kind)
 	if !force {
 		if _, err := os.Stat(binPath); err == nil {
 			return binPath, nil
@@ -43,102 +63,108 @@ func EnsureXray(baseDir string, force bool) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	xrayArch := map[string]string{"amd64": "64", "arm64": "arm64-v8a"}[arch]
-	assetName := fmt.Sprintf("Xray-linux-%s.zip", xrayArch)
-	url := fmt.Sprintf(
-		"https://github.com/XTLS/Xray-core/releases/latest/download/%s",
-		assetName,
-	)
-	expectedSHA := strings.TrimSpace(os.Getenv("TUNX_XRAY_SHA256"))
-	if mirror := os.Getenv("TUNX_XRAY_URL"); mirror != "" {
-		url = mirror
-	} else if expectedSHA == "" {
-		if ghURL, ghSHA, err := fetchGitHubAsset("XTLS/Xray-core", func(name string) bool { return name == assetName }); err == nil {
-			url = ghURL
-			expectedSHA = ghSHA
+
+	expectedSHA := strings.TrimSpace(os.Getenv(spec.shaEnv))
+	url := strings.TrimSpace(os.Getenv(spec.urlEnv))
+	var assetName string
+	if url != "" {
+		assetName = filepath.Base(url)
+	} else {
+		var resolvedSHA string
+		url, assetName, resolvedSHA, err = spec.resolve(arch)
+		if err != nil {
+			return "", err
+		}
+		if expectedSHA == "" {
+			expectedSHA = resolvedSHA
 		}
 	}
-	data, err := httpGetBytes(url)
+
+	// Stream download directly to a temp file while computing SHA-256 in a single pass.
+	tmpFile, actualSHA, err := downloadToTempWithSHA256(baseDir, url)
 	if err != nil {
-		return "", fmt.Errorf("download xray: %w", err)
+		return "", fmt.Errorf("download %s: %w", spec.kind, err)
 	}
-	if expectedSHA == "" {
-		if dgstBytes, dgstErr := httpGetBytes(url + ".dgst"); dgstErr == nil {
-			expectedSHA = parseChecksumText(string(dgstBytes), assetName)
+	defer os.Remove(tmpFile)
+
+	if expectedSHA == "" && spec.checksumSuffix != "" {
+		if shaBytes, shaErr := httpGetBytes(url + spec.checksumSuffix); shaErr == nil {
+			expectedSHA = parseChecksumText(string(shaBytes), assetName)
 		}
 	}
-	if err := verifyDownloadChecksum("xray", "TUNX_XRAY_SHA256", data, expectedSHA); err != nil {
+	if err := verifyHexChecksum(spec.kind, spec.shaEnv, actualSHA, expectedSHA); err != nil {
 		return "", err
 	}
-	if err := install_core_binary(baseDir, "xray", "xr.json", func(path string) error {
-		return extractZipBinary(data, "xray", path)
+
+	if spec.directInstall {
+		if err := spec.extract(tmpFile, binPath); err != nil {
+			return "", err
+		}
+		return binPath, nil
+	}
+	if err := install_core_binary(baseDir, spec.kind, spec.configName, func(path string) error {
+		return spec.extract(tmpFile, path)
 	}); err != nil {
-		return "", fmt.Errorf("extract xray: %w", err)
+		return "", fmt.Errorf("extract %s: %w", spec.kind, err)
 	}
 	return binPath, nil
 }
 
+// EnsureXray downloads official Xray-core binary if missing or force=true.
+func EnsureXray(baseDir string, force bool) (string, error) {
+	return ensureCoreBinary(baseDir, force, coreDownloadSpec{
+		kind:           "xray",
+		configName:     "xr.json",
+		shaEnv:         "TUNX_XRAY_SHA256",
+		urlEnv:         "TUNX_XRAY_URL",
+		checksumSuffix: ".dgst",
+		resolve: func(arch string) (string, string, string, error) {
+			xrayArch := map[string]string{"amd64": "64", "arm64": "arm64-v8a"}[arch]
+			asset := fmt.Sprintf("Xray-linux-%s.zip", xrayArch)
+			if ghURL, ghSHA, err := fetchGitHubAsset("XTLS/Xray-core", func(name string) bool { return name == asset }); err == nil {
+				return ghURL, asset, ghSHA, nil
+			}
+			return fmt.Sprintf("https://github.com/XTLS/Xray-core/releases/latest/download/%s", asset), asset, "", nil
+		},
+		extract: func(archivePath, dstPath string) error {
+			return extractZipBinaryFile(archivePath, "xray", dstPath)
+		},
+	})
+}
+
 // EnsureSingbox downloads official sing-box binary if missing or force=true.
 func EnsureSingbox(baseDir string, force bool) (string, error) {
-	binPath := filepath.Join(baseDir, "sing-box")
-	if !force {
-		if _, err := os.Stat(binPath); err == nil {
-			return binPath, nil
-		}
-	}
-	arch, err := Arch()
-	if err != nil {
-		return "", err
-	}
-	var url, assetName string
-	expectedSHA := strings.TrimSpace(os.Getenv("TUNX_SINGBOX_SHA256"))
-	if mirror := os.Getenv("TUNX_SINGBOX_URL"); mirror != "" {
-		url = mirror
-		assetName = filepath.Base(url)
-	} else {
-		suffix := fmt.Sprintf("-linux-%s.tar.gz", arch)
-		if ghURL, ghSHA, ghErr := fetchGitHubAsset("SagerNet/sing-box", func(name string) bool {
-			return strings.HasPrefix(name, "sing-box-") && strings.HasSuffix(name, suffix)
-		}); ghErr == nil {
-			url = ghURL
-			assetName = filepath.Base(url)
-			if expectedSHA == "" {
-				expectedSHA = ghSHA
+	return ensureCoreBinary(baseDir, force, coreDownloadSpec{
+		kind:           "sing-box",
+		configName:     "sb.json",
+		shaEnv:         "TUNX_SINGBOX_SHA256",
+		urlEnv:         "TUNX_SINGBOX_URL",
+		checksumSuffix: ".sha256",
+		resolve: func(arch string) (string, string, string, error) {
+			suffix := fmt.Sprintf("-linux-%s.tar.gz", arch)
+			if ghURL, ghSHA, err := fetchGitHubAsset("SagerNet/sing-box", func(name string) bool {
+				return strings.HasPrefix(name, "sing-box-") && strings.HasSuffix(name, suffix)
+			}); err == nil {
+				return ghURL, filepath.Base(ghURL), ghSHA, nil
 			}
-		} else {
 			tag, err := fetchLatestGitHubTag("SagerNet/sing-box")
 			if err != nil {
-				return "", fmt.Errorf("resolve sing-box version: %w", err)
+				return "", "", "", fmt.Errorf("resolve sing-box version: %w", err)
 			}
 			ver := strings.TrimPrefix(tag, "v")
-			assetName = fmt.Sprintf("sing-box-%s-linux-%s.tar.gz", ver, arch)
-			url = fmt.Sprintf("https://github.com/SagerNet/sing-box/releases/download/%s/%s", tag, assetName)
-			if expectedSHA == "" {
-				sumsURL := fmt.Sprintf("https://github.com/SagerNet/sing-box/releases/download/%s/SHA256SUMS", tag)
-				if sumsBytes, sumsErr := httpGetBytes(sumsURL); sumsErr == nil {
-					expectedSHA = parseChecksumText(string(sumsBytes), assetName)
-				}
+			asset := fmt.Sprintf("sing-box-%s-linux-%s.tar.gz", ver, arch)
+			url := fmt.Sprintf("https://github.com/SagerNet/sing-box/releases/download/%s/%s", tag, asset)
+			var sha string
+			sumsURL := fmt.Sprintf("https://github.com/SagerNet/sing-box/releases/download/%s/SHA256SUMS", tag)
+			if sumsBytes, sumsErr := httpGetBytes(sumsURL); sumsErr == nil {
+				sha = parseChecksumText(string(sumsBytes), asset)
 			}
-		}
-	}
-	data, err := httpGetBytes(url)
-	if err != nil {
-		return "", fmt.Errorf("download sing-box: %w", err)
-	}
-	if expectedSHA == "" {
-		if shaBytes, shaErr := httpGetBytes(url + ".sha256"); shaErr == nil {
-			expectedSHA = parseChecksumText(string(shaBytes), assetName)
-		}
-	}
-	if err := verifyDownloadChecksum("sing-box", "TUNX_SINGBOX_SHA256", data, expectedSHA); err != nil {
-		return "", err
-	}
-	if err := install_core_binary(baseDir, "sing-box", "sb.json", func(path string) error {
-		return extractTarGzBinary(data, "sing-box", path)
-	}); err != nil {
-		return "", fmt.Errorf("extract sing-box: %w", err)
-	}
-	return binPath, nil
+			return url, asset, sha, nil
+		},
+		extract: func(archivePath, dstPath string) error {
+			return extractTarGzBinaryFile(archivePath, "sing-box", dstPath)
+		},
+	})
 }
 
 const defaultSnellVersion = "v6.0.0"
@@ -150,48 +176,51 @@ var pinnedSnellSHA256 = map[string]string{
 
 // EnsureSnell downloads the official Snell v6 server binary if missing or force=true.
 func EnsureSnell(baseDir string, force bool) (string, error) {
-	binPath := filepath.Join(baseDir, "snell-server")
-	if !force {
-		if _, err := os.Stat(binPath); err == nil {
-			return binPath, nil
-		}
-	}
-	arch, err := Arch()
-	if err != nil {
-		return "", err
-	}
-	snellArch := map[string]string{"amd64": "amd64", "arm64": "aarch64"}[arch]
-	ver := strings.TrimSpace(os.Getenv("TUNX_SNELL_VERSION"))
-	if ver == "" {
-		ver = defaultSnellVersion
-	}
-	assetName := fmt.Sprintf("snell-server-%s-linux-%s.zip", ver, snellArch)
-	url := fmt.Sprintf("https://dl.nssurge.com/snell/%s", assetName)
-	expectedSHA := strings.TrimSpace(os.Getenv("TUNX_SNELL_SHA256"))
-	if mirror := strings.TrimSpace(os.Getenv("TUNX_SNELL_URL")); mirror != "" {
-		url = mirror
-		assetName = filepath.Base(url)
-	} else if expectedSHA == "" {
-		expectedSHA = pinnedSnellSHA256[assetName]
-	}
-	data, err := httpGetBytes(url)
-	if err != nil {
-		return "", fmt.Errorf("download snell-server: %w", err)
-	}
-	if expectedSHA == "" {
-		if shaBytes, shaErr := httpGetBytes(url + ".sha256"); shaErr == nil {
-			expectedSHA = parseChecksumText(string(shaBytes), assetName)
-		}
-	}
-	if err := verifyDownloadChecksum("snell-server", "TUNX_SNELL_SHA256", data, expectedSHA); err != nil {
-		return "", err
-	}
-	if err := install_core_binary(baseDir, "snell-server", "", func(path string) error {
-		return extractZipBinary(data, "snell-server", path)
-	}); err != nil {
-		return "", fmt.Errorf("extract snell-server: %w", err)
-	}
-	return binPath, nil
+	return ensureCoreBinary(baseDir, force, coreDownloadSpec{
+		kind:           "snell-server",
+		configName:     "",
+		shaEnv:         "TUNX_SNELL_SHA256",
+		urlEnv:         "TUNX_SNELL_URL",
+		checksumSuffix: ".sha256",
+		resolve: func(arch string) (string, string, string, error) {
+			snellArch := map[string]string{"amd64": "amd64", "arm64": "aarch64"}[arch]
+			ver := strings.TrimSpace(os.Getenv("TUNX_SNELL_VERSION"))
+			if ver == "" {
+				ver = defaultSnellVersion
+			}
+			asset := fmt.Sprintf("snell-server-%s-linux-%s.zip", ver, snellArch)
+			return fmt.Sprintf("https://dl.nssurge.com/snell/%s", asset), asset, pinnedSnellSHA256[asset], nil
+		},
+		extract: func(archivePath, dstPath string) error {
+			return extractZipBinaryFile(archivePath, "snell-server", dstPath)
+		},
+	})
+}
+
+// EnsureCloudflared downloads official cloudflared binary if missing or force=true.
+func EnsureCloudflared(baseDir string, force bool) (string, error) {
+	return ensureCoreBinary(baseDir, force, coreDownloadSpec{
+		kind:           "cloudflared",
+		shaEnv:         "TUNX_CF_SHA256",
+		urlEnv:         "TUNX_CF_URL",
+		checksumSuffix: ".sha256",
+		directInstall:  true,
+		resolve: func(arch string) (string, string, string, error) {
+			asset := fmt.Sprintf("cloudflared-linux-%s", arch)
+			if ghURL, ghSHA, err := fetchGitHubAsset("cloudflare/cloudflared", func(name string) bool { return name == asset }); err == nil {
+				return ghURL, asset, ghSHA, nil
+			}
+			return fmt.Sprintf("https://github.com/cloudflare/cloudflared/releases/latest/download/%s", asset), asset, "", nil
+		},
+		extract: func(srcPath, dstPath string) error {
+			f, err := os.Open(srcPath)
+			if err != nil {
+				return err
+			}
+			defer f.Close()
+			return writeExecutable(f, dstPath)
+		},
+	})
 }
 
 func with_core_lock(base_dir, kind string, action func() error) error {
@@ -305,50 +334,6 @@ func RestorePreviousCore(base_dir, kind string) error {
 	}
 }
 
-// EnsureCloudflared downloads official cloudflared binary if missing or force=true.
-func EnsureCloudflared(baseDir string, force bool) (string, error) {
-	binPath := filepath.Join(baseDir, "cloudflared")
-	if !force {
-		if _, err := os.Stat(binPath); err == nil {
-			return binPath, nil
-		}
-	}
-	arch, err := Arch()
-	if err != nil {
-		return "", err
-	}
-	assetName := fmt.Sprintf("cloudflared-linux-%s", arch)
-	url := fmt.Sprintf(
-		"https://github.com/cloudflare/cloudflared/releases/latest/download/%s",
-		assetName,
-	)
-	expectedSHA := strings.TrimSpace(os.Getenv("TUNX_CF_SHA256"))
-	if mirror := os.Getenv("TUNX_CF_URL"); mirror != "" {
-		url = mirror
-	} else if expectedSHA == "" {
-		if ghURL, ghSHA, ghErr := fetchGitHubAsset("cloudflare/cloudflared", func(name string) bool { return name == assetName }); ghErr == nil {
-			url = ghURL
-			expectedSHA = ghSHA
-		}
-	}
-	data, err := httpGetBytes(url)
-	if err != nil {
-		return "", fmt.Errorf("download cloudflared: %w", err)
-	}
-	if expectedSHA == "" {
-		if shaBytes, shaErr := httpGetBytes(url + ".sha256"); shaErr == nil {
-			expectedSHA = parseChecksumText(string(shaBytes), assetName)
-		}
-	}
-	if err := verifyDownloadChecksum("cloudflared", "TUNX_CF_SHA256", data, expectedSHA); err != nil {
-		return "", err
-	}
-	if err := writeExecutable(bytes.NewReader(data), binPath); err != nil {
-		return "", err
-	}
-	return binPath, nil
-}
-
 func fetchGitHubAsset(
 	repo string,
 	match func(name string) bool,
@@ -363,17 +348,13 @@ func fetchGitHubAsset(
 	}
 	req.Header.Set("User-Agent", "tunx")
 	req.Header.Set("Accept", "application/vnd.github+json")
-	resp, err := (&http.Client{Timeout: 15 * time.Second}).Do(req)
+	resp, err := metaHTTPClient.Do(req)
 	if err != nil {
 		return "", "", err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", "", fmt.Errorf(
-			"github api HTTP %d for %s",
-			resp.StatusCode,
-			repo,
-		)
+		return "", "", fmt.Errorf("github api HTTP %d for %s", resp.StatusCode, repo)
 	}
 	var payload struct {
 		Body   string `json:"body"`
@@ -395,22 +376,19 @@ func fetchGitHubAsset(
 			sha = parseChecksumText(payload.Body, a.Name)
 		}
 		if a.BrowserDownloadURL == "" {
-			return "", "", fmt.Errorf(
-				"empty download URL for %s in %s",
-				a.Name,
-				repo,
-			)
+			return "", "", fmt.Errorf("empty download URL for %s in %s", a.Name, repo)
 		}
 		return a.BrowserDownloadURL, sha, nil
 	}
 	return "", "", fmt.Errorf("matching release asset not found in %s", repo)
 }
 
-func verifyDownloadChecksum(
-	kind, envVar string,
-	data []byte,
-	expected string,
-) error {
+func verifyDownloadChecksum(kind, envVar string, data []byte, expected string) error {
+	sum := sha256.Sum256(data)
+	return verifyHexChecksum(kind, envVar, hex.EncodeToString(sum[:]), expected)
+}
+
+func verifyHexChecksum(kind, envVar, actualHex, expected string) error {
 	sha := normalizeSHA256(expected)
 	if sha == "" {
 		if os.Getenv("TUNX_ALLOW_UNVERIFIED") == "1" {
@@ -422,15 +400,8 @@ func verifyDownloadChecksum(
 			envVar,
 		)
 	}
-	sum := sha256.Sum256(data)
-	actual := hex.EncodeToString(sum[:])
-	if subtle.ConstantTimeCompare([]byte(actual), []byte(sha)) != 1 {
-		return fmt.Errorf(
-			"%s SHA-256 mismatch: got %s, want %s",
-			kind,
-			actual,
-			sha,
-		)
+	if subtle.ConstantTimeCompare([]byte(actualHex), []byte(sha)) != 1 {
+		return fmt.Errorf("%s SHA-256 mismatch: got %s, want %s", kind, actualHex, sha)
 	}
 	return nil
 }
@@ -455,7 +426,6 @@ func parseChecksumText(text, assetName string) string {
 		if line == "" {
 			continue
 		}
-		// Xray .dgst format: "SHA2-256= <hex>" or "SHA256= <hex>"
 		if idx := strings.Index(line, "="); idx > 0 {
 			prefix := strings.ToUpper(strings.TrimSpace(line[:idx]))
 			if prefix == "SHA2-256" || prefix == "SHA256" {
@@ -464,19 +434,15 @@ func parseChecksumText(text, assetName string) string {
 				}
 			}
 		}
-		// Cloudflared release body format: "<assetName>: <hex>"
 		if base != "" && strings.Contains(line, base+":") {
-			parts := strings.SplitN(line, base+":", 2)
-			if len(parts) == 2 {
-				fields := strings.Fields(parts[1])
-				if len(fields) > 0 {
+			if parts := strings.SplitN(line, base+":", 2); len(parts) == 2 {
+				if fields := strings.Fields(parts[1]); len(fields) > 0 {
 					if sha := normalizeSHA256(fields[0]); sha != "" {
 						return sha
 					}
 				}
 			}
 		}
-		// Standard sha256sum format: "<hex>  <filename>" or single bare "<hex>"
 		fields := strings.Fields(line)
 		if len(fields) == 1 {
 			if sha := normalizeSHA256(fields[0]); sha != "" {
@@ -495,15 +461,7 @@ func parseChecksumText(text, assetName string) string {
 }
 
 func fetchLatestGitHubTag(repo string) (string, error) {
-	client := &http.Client{
-		Timeout: 15 * time.Second,
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-	}
-	resp, err := client.Get(
-		fmt.Sprintf("https://github.com/%s/releases/latest", repo),
-	)
+	resp, err := noRedirClient.Get(fmt.Sprintf("https://github.com/%s/releases/latest", repo))
 	if err == nil {
 		defer resp.Body.Close()
 		if loc := resp.Header.Get("Location"); loc != "" {
@@ -512,9 +470,7 @@ func fetchLatestGitHubTag(repo string) (string, error) {
 			}
 		}
 	}
-	apiResp, err := (&http.Client{Timeout: 15 * time.Second}).Get(
-		fmt.Sprintf("https://api.github.com/repos/%s/releases/latest", repo),
-	)
+	apiResp, err := metaHTTPClient.Get(fmt.Sprintf("https://api.github.com/repos/%s/releases/latest", repo))
 	if err != nil {
 		return "", err
 	}
@@ -532,8 +488,7 @@ func fetchLatestGitHubTag(repo string) (string, error) {
 }
 
 func httpGetBytes(url string) ([]byte, error) {
-	client := &http.Client{Timeout: 90 * time.Second}
-	resp, err := client.Get(url)
+	resp, err := dlHTTPClient.Get(url)
 	if err != nil {
 		return nil, err
 	}
@@ -544,11 +499,42 @@ func httpGetBytes(url string) ([]byte, error) {
 	return io.ReadAll(resp.Body)
 }
 
-func extractZipBinary(zipData []byte, targetBase, dstPath string) error {
-	r, err := zip.NewReader(bytes.NewReader(zipData), int64(len(zipData)))
+func downloadToTempWithSHA256(dir, url string) (string, string, error) {
+	resp, err := dlHTTPClient.Get(url)
+	if err != nil {
+		return "", "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return "", "", fmt.Errorf("HTTP %d for %s", resp.StatusCode, url)
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", "", err
+	}
+	tmp, err := os.CreateTemp(dir, ".download-*")
+	if err != nil {
+		return "", "", err
+	}
+	tmpPath := tmp.Name()
+	hasher := sha256.New()
+	if _, err := io.Copy(tmp, io.TeeReader(resp.Body, hasher)); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+		return "", "", err
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+		return "", "", err
+	}
+	return tmpPath, hex.EncodeToString(hasher.Sum(nil)), nil
+}
+
+func extractZipBinaryFile(zipPath, targetBase, dstPath string) error {
+	r, err := zip.OpenReader(zipPath)
 	if err != nil {
 		return err
 	}
+	defer r.Close()
 	for _, f := range r.File {
 		if filepath.Base(f.Name) == targetBase && !f.FileInfo().IsDir() {
 			rc, err := f.Open()
@@ -562,8 +548,13 @@ func extractZipBinary(zipData []byte, targetBase, dstPath string) error {
 	return fmt.Errorf("%s not found in zip", targetBase)
 }
 
-func extractTarGzBinary(tgzData []byte, targetBase, dstPath string) error {
-	gz, err := gzip.NewReader(bytes.NewReader(tgzData))
+func extractTarGzBinaryFile(tgzPath, targetBase, dstPath string) error {
+	f, err := os.Open(tgzPath)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	gz, err := gzip.NewReader(f)
 	if err != nil {
 		return err
 	}
@@ -577,8 +568,7 @@ func extractTarGzBinary(tgzData []byte, targetBase, dstPath string) error {
 		if err != nil {
 			return err
 		}
-		if filepath.Base(hdr.Name) == targetBase &&
-			hdr.Typeflag == tar.TypeReg {
+		if filepath.Base(hdr.Name) == targetBase && hdr.Typeflag == tar.TypeReg {
 			return writeExecutable(tr, dstPath)
 		}
 	}
@@ -592,7 +582,7 @@ func writeExecutable(r io.Reader, dstPath string) error {
 		return err
 	}
 	if _, err := io.Copy(f, r); err != nil {
-		f.Close()
+		_ = f.Close()
 		_ = os.Remove(tmp)
 		return err
 	}

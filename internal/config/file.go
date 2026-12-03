@@ -2,8 +2,10 @@ package config
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // FriendlyToProtoKey maps human-readable config/CLI names to internal ProtoKey.
@@ -77,8 +79,23 @@ type FileConfig struct {
 // WriteFileAtomic writes data to path atomically by writing to a temporary file
 // in the same directory, syncing it to disk, and renaming it into place.
 func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
+	return WriteFileAtomicWithValidate(path, data, perm, nil)
+}
+
+// WriteFileAtomicWithValidate writes data to a temporary file in path's directory
+// (preserving the file extension), runs an optional validator on the temp path,
+// and atomically renames it into place.
+func WriteFileAtomicWithValidate(
+	path string,
+	data []byte,
+	perm os.FileMode,
+	validate func(tmpPath string) error,
+) error {
 	dir := filepath.Dir(path)
-	tmp, err := os.CreateTemp(dir, filepath.Base(path)+".tmp.*")
+	base := filepath.Base(path)
+	ext := filepath.Ext(base)
+	stem := strings.TrimSuffix(base, ext)
+	tmp, err := os.CreateTemp(dir, stem+".tmp.*"+ext)
 	if err != nil {
 		return err
 	}
@@ -103,6 +120,11 @@ func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
 	}
 	if err := tmp.Close(); err != nil {
 		return err
+	}
+	if validate != nil {
+		if err := validate(tmpPath); err != nil {
+			return err
+		}
 	}
 	if err := os.Rename(tmpPath, path); err != nil {
 		return err
@@ -177,7 +199,7 @@ func SaveToFile(c *Config) error {
 		return err
 	}
 	data = append(data, '\n')
-	if err := os.MkdirAll(c.BaseDir, 0o755); err != nil {
+	if err := os.MkdirAll(c.BaseDir, 0o700); err != nil {
 		return err
 	}
 	return WriteFileAtomic(ConfigFilePath(c.BaseDir), data, 0o600)
@@ -190,8 +212,11 @@ func ApplyFileConfig(c *Config, fc *FileConfig) error {
 	}
 	for name, port := range fc.Protocols {
 		k, ok := FriendlyToProtoKey[name]
-		if !ok || port <= 0 {
+		if !ok || port == 0 {
 			continue
+		}
+		if port < 0 || port > 65535 {
+			return fmt.Errorf("protocol %s has invalid port %d", name, port)
 		}
 		if c.Ports[k] == 0 {
 			c.Ports[k] = port
@@ -199,7 +224,10 @@ func ApplyFileConfig(c *Config, fc *FileConfig) error {
 	}
 	if !c.SubEnabled && fc.Subscription.Enabled {
 		c.SubEnabled = true
-		if fc.Subscription.Port > 0 {
+		if fc.Subscription.Port != 0 {
+			if fc.Subscription.Port < 1 || fc.Subscription.Port > 65535 {
+				return fmt.Errorf("invalid subscription port %d", fc.Subscription.Port)
+			}
 			c.SubPort = fc.Subscription.Port
 		} else if c.SubPort == 0 {
 			p, err := ensurePort(c.BaseDir, "subport.log", "")
@@ -216,8 +244,14 @@ func ApplyFileConfig(c *Config, fc *FileConfig) error {
 		c.RealitySNI = fc.RealitySNI
 	}
 	if os.Getenv("warp") == "" && fc.Warp != "" {
-		c.WarpRaw = fc.Warp
+		c.WarpRaw = strings.TrimSpace(fc.Warp)
 		c.WarpPolicy = ParseWarpPolicy(c.WarpRaw)
+		if !c.WarpPolicy.SingboxEnabled && !c.WarpPolicy.XrayEnabled {
+			return fmt.Errorf("unsupported warp mode %q", fc.Warp)
+		}
+	}
+	if os.Getenv("alns") == "" && fc.ALNS {
+		c.ALNS = true
 	}
 	if os.Getenv("hyjpt") == "" && fc.HY2JumpPorts != "" {
 		c.HYJumpPort = fc.HY2JumpPorts
