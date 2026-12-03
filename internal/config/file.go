@@ -157,7 +157,8 @@ func SaveToFile(c *Config) error {
 	if c.SubID != "" && c.SubID != c.UUID {
 		fc.Subscription.Token = c.SubID
 	}
-	if c.ArgoProto != "" || c.ArgoUDP || c.ArgoDomain != "" || c.ArgoToken != "" {
+	if c.ArgoProto != "" || c.ArgoUDP || c.ArgoDomain != "" ||
+		c.ArgoToken != "" {
 		fc.Argo = &ArgoConfig{
 			Protocol: c.ArgoProto,
 			UDP:      c.ArgoUDP,
@@ -261,7 +262,12 @@ func EnsureCredentials(c *Config) error {
 		if c.Ports[k] == 0 || c.Passwords[k] != "" {
 			continue
 		}
-		pass, err := ensureSecret(c.BaseDir, "pass_"+string(k), string(k)+"_pass", 16)
+		pass, err := ensureSecret(
+			c.BaseDir,
+			"pass_"+string(k),
+			string(k)+"_pass",
+			16,
+		)
 		if err != nil {
 			return err
 		}
@@ -271,7 +277,12 @@ func EnsureCredentials(c *Config) error {
 		if c.Ports[k] == 0 || c.Usernames[k] != "" {
 			continue
 		}
-		user, err := ensureSecret(c.BaseDir, "user_"+string(k), string(k)+"_user", 8)
+		user, err := ensureSecret(
+			c.BaseDir,
+			"user_"+string(k),
+			string(k)+"_user",
+			8,
+		)
 		if err != nil {
 			return err
 		}

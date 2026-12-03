@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
 	"tunx/internal/config"
 	"tunx/internal/core"
 	"tunx/internal/singbox"
@@ -22,7 +23,8 @@ func deployConfig(ctx context.Context, cfg *config.Config) error {
 	if err != nil {
 		return err
 	}
-	if (cfg.WarpPolicy.SingboxEnabled || cfg.WarpPolicy.XrayEnabled) && cfg.WarpPriv == "" {
+	if (cfg.WarpPolicy.SingboxEnabled || cfg.WarpPolicy.XrayEnabled) &&
+		cfg.WarpPriv == "" {
 		fmt.Println("Registering free Cloudflare WARP WireGuard account...")
 		wCtx, wCancel := context.WithTimeout(ctx, 20*time.Second)
 		creds, err := warp.Register(wCtx)
@@ -39,7 +41,10 @@ func deployConfig(ctx context.Context, cfg *config.Config) error {
 		fmt.Println("[OK] WARP account registered and saved under", cfg.BaseDir)
 	}
 
-	certPath, keyPath, err := core.EnsureSelfSignedCert(cfg.BaseDir, cfg.RealitySNI)
+	certPath, keyPath, err := core.EnsureSelfSignedCert(
+		cfg.BaseDir,
+		cfg.RealitySNI,
+	)
 	if err != nil {
 		return err
 	}
@@ -55,9 +60,14 @@ func deployConfig(ctx context.Context, cfg *config.Config) error {
 			return err
 		}
 		xrDoc := xray.BuildConfig(cfg, xrKeys, certPath, keyPath)
-		xrCfg, err := writeValidatedConfig(cfg.BaseDir, "xr.json", xrDoc, func(tmpPath string) error {
-			return core.ValidateConfig(xrBin, tmpPath, "xray")
-		})
+		xrCfg, err := writeValidatedConfig(
+			cfg.BaseDir,
+			"xr.json",
+			xrDoc,
+			func(tmpPath string) error {
+				return core.ValidateConfig(xrBin, tmpPath, "xray")
+			},
+		)
 		if err != nil {
 			return err
 		}
@@ -81,9 +91,14 @@ func deployConfig(ctx context.Context, cfg *config.Config) error {
 			return err
 		}
 		sbDoc := singbox.BuildConfig(cfg, sbKeys, certPath, keyPath)
-		sbCfg, err := writeValidatedConfig(cfg.BaseDir, "sb.json", sbDoc, func(tmpPath string) error {
-			return core.ValidateConfig(sbBin, tmpPath, "sing-box")
-		})
+		sbCfg, err := writeValidatedConfig(
+			cfg.BaseDir,
+			"sb.json",
+			sbDoc,
+			func(tmpPath string) error {
+				return core.ValidateConfig(sbBin, tmpPath, "sing-box")
+			},
+		)
 		if err != nil {
 			return err
 		}
@@ -94,7 +109,11 @@ func deployConfig(ctx context.Context, cfg *config.Config) error {
 		if p := cfg.Ports[config.ProtoHYPT]; p > 0 {
 			if jumpPorts := config.EffectiveHY2JumpPorts(cfg); jumpPorts != "" {
 				if err := core.ApplyHY2PortHopping(p, jumpPorts); err != nil {
-					fmt.Fprintf(os.Stderr, "[WARN] Hysteria2 port hopping firewall setup skipped: %v\n", err)
+					fmt.Fprintf(
+						os.Stderr,
+						"[WARN] Hysteria2 port hopping firewall setup skipped: %v\n",
+						err,
+					)
 				} else {
 					fmt.Printf("[OK] Hysteria2 port hopping rules applied (%s -> %d/udp)\n", jumpPorts, p)
 				}
@@ -113,7 +132,10 @@ func deployConfig(ctx context.Context, cfg *config.Config) error {
 	if cfg.ArgoProto != "" {
 		localPort := cfg.Ports[config.ProtoKey(cfg.ArgoProto)]
 		if localPort <= 0 {
-			return fmt.Errorf("argo target protocol %q is not enabled", cfg.ArgoProto)
+			return fmt.Errorf(
+				"argo target protocol %q is not enabled",
+				cfg.ArgoProto,
+			)
 		}
 		cfBin, err := core.EnsureCloudflared(cfg.BaseDir, false)
 		if err != nil {
@@ -121,7 +143,12 @@ func deployConfig(ctx context.Context, cfg *config.Config) error {
 		}
 		argoLog := filepath.Join(cfg.BaseDir, "argo.log")
 		if cfg.ArgoToken != "" {
-			argoArgs := []string{"tunnel", "--no-autoupdate", "--logfile", argoLog}
+			argoArgs := []string{
+				"tunnel",
+				"--no-autoupdate",
+				"--logfile",
+				argoLog,
+			}
 			if cfg.ArgoUDP {
 				argoArgs = append(argoArgs, "--protocol", "quic")
 			}
@@ -129,9 +156,16 @@ func deployConfig(ctx context.Context, cfg *config.Config) error {
 			if err := core.StartService("argo", cfBin, argoArgs); err != nil {
 				return err
 			}
-			fmt.Printf("[OK] Cloudflared fixed tunnel started (%s -> 127.0.0.1:%d)\n", cfg.ArgoProto, localPort)
+			fmt.Printf(
+				"[OK] Cloudflared fixed tunnel started (%s -> 127.0.0.1:%d)\n",
+				cfg.ArgoProto,
+				localPort,
+			)
 			if cfg.ArgoDomain == "" {
-				fmt.Fprintln(os.Stderr, "[WARN] Argo token set without --argo-domain; pass --argo-domain to export Argo TLS nodes.")
+				fmt.Fprintln(
+					os.Stderr,
+					"[WARN] Argo token set without --argo-domain; pass --argo-domain to export Argo TLS nodes.",
+				)
 			}
 		} else {
 			_ = os.Remove(argoLog)
@@ -167,7 +201,11 @@ func deployConfig(ctx context.Context, cfg *config.Config) error {
 			if err := core.StartService("tunx-sub", exe, []string{"serve-sub"}); err != nil {
 				return err
 			}
-			fmt.Printf("[OK] Subscription server started on :%d (%s)\n", cfg.SubPort, cfg.SubDir)
+			fmt.Printf(
+				"[OK] Subscription server started on :%d (%s)\n",
+				cfg.SubPort,
+				cfg.SubDir,
+			)
 		}
 	} else {
 		core.StopService("tunx-sub", "serve-sub")
@@ -177,7 +215,11 @@ func deployConfig(ctx context.Context, cfg *config.Config) error {
 	return nil
 }
 
-func writeValidatedConfig(baseDir, fileName string, doc any, validate func(tmpPath string) error) (string, error) {
+func writeValidatedConfig(
+	baseDir, fileName string,
+	doc any,
+	validate func(tmpPath string) error,
+) (string, error) {
 	data, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
 		return "", err
@@ -231,7 +273,9 @@ func writeValidatedConfig(baseDir, fileName string, doc any, validate func(tmpPa
 	return dstPath, nil
 }
 
-var quickTunnelRe = regexp.MustCompile(`https://([a-z0-9-]+\.trycloudflare\.com)`)
+var quickTunnelRe = regexp.MustCompile(
+	`https://([a-z0-9-]+\.trycloudflare\.com)`,
+)
 
 func extractQuickTunnelDomain(logText string) string {
 	m := quickTunnelRe.FindStringSubmatch(logText)

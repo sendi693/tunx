@@ -49,7 +49,10 @@ func requireCoreBin(t *testing.T, envVar string) string {
 	return bin
 }
 
-func generateSelfSignedCertP256(t *testing.T, dir, dnsName string) (certPath, keyPath string) {
+func generateSelfSignedCertP256(
+	t *testing.T,
+	dir, dnsName string,
+) (certPath, keyPath string) {
 	t.Helper()
 	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -73,7 +76,13 @@ func generateSelfSignedCertP256(t *testing.T, dir, dnsName string) (certPath, ke
 		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 		BasicConstraintsValid: true,
 	}
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &priv.PublicKey, priv)
+	der, err := x509.CreateCertificate(
+		rand.Reader,
+		tmpl,
+		tmpl,
+		&priv.PublicKey,
+		priv,
+	)
 	if err != nil {
 		t.Fatalf("create self-signed certificate: %v", err)
 	}
@@ -246,7 +255,13 @@ func TestCoreValidationFixtureGeneration(t *testing.T) {
 
 	hexPin, b64Pin, err := core.CertPinSHA256(f.certPath)
 	if err != nil || hexPin == "" || b64Pin == "" {
-		t.Fatalf("CertPinSHA256(%s) = (%q, %q, %v), want non-empty pins", f.certPath, hexPin, b64Pin, err)
+		t.Fatalf(
+			"CertPinSHA256(%s) = (%q, %q, %v), want non-empty pins",
+			f.certPath,
+			hexPin,
+			b64Pin,
+			err,
+		)
 	}
 
 	// Verify sb.json
@@ -290,8 +305,11 @@ func TestCoreValidationFixtureGeneration(t *testing.T) {
 	if !ok || len(sbOuts) == 0 {
 		t.Fatalf("singbox.json missing outbounds")
 	}
-	if !strings.Contains(string(sbClientRaw), "argo-vless-ws") || !strings.Contains(string(sbClientRaw), "salamander") {
-		t.Fatalf("singbox.json missing expected Argo or Hysteria2 obfs outbound")
+	if !strings.Contains(string(sbClientRaw), "argo-vless-ws") ||
+		!strings.Contains(string(sbClientRaw), "salamander") {
+		t.Fatalf(
+			"singbox.json missing expected Argo or Hysteria2 obfs outbound",
+		)
 	}
 
 	// Verify clash.yaml
@@ -303,9 +321,16 @@ func TestCoreValidationFixtureGeneration(t *testing.T) {
 	if err := yaml.Unmarshal(clashRaw, &parsedClash); err != nil {
 		t.Fatalf("invalid clash.yaml: %v", err)
 	}
-	if len(parsedClash.Proxies) == 0 || !parsedClash.DNS.Enable || len(parsedClash.Rules) == 0 {
-		t.Fatalf("clash.yaml incomplete: proxies=%d dns.enable=%v rules=%d",
-			len(parsedClash.Proxies), parsedClash.DNS.Enable, len(parsedClash.Rules))
+	if len(parsedClash.Proxies) == 0 || !parsedClash.DNS.Enable ||
+		len(parsedClash.Rules) == 0 {
+		t.Fatalf(
+			"clash.yaml incomplete: proxies=%d dns.enable=%v rules=%d",
+			len(
+				parsedClash.Proxies,
+			),
+			parsedClash.DNS.Enable,
+			len(parsedClash.Rules),
+		)
 	}
 }
 
@@ -316,10 +341,18 @@ func TestValidateSingboxServerConfig(t *testing.T) {
 	cmd := exec.Command(bin, "check", "-c", f.sbServerCfg)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		t.Fatalf("sing-box check failed for %s: %v\n%s", f.sbServerCfg, err, string(out))
+		t.Fatalf(
+			"sing-box check failed for %s: %v\n%s",
+			f.sbServerCfg,
+			err,
+			string(out),
+		)
 	}
 	if strings.Contains(strings.ToLower(string(out)), "deprecated") {
-		t.Fatalf("sing-box check reported deprecation warning for server config:\n%s", string(out))
+		t.Fatalf(
+			"sing-box check reported deprecation warning for server config:\n%s",
+			string(out),
+		)
 	}
 }
 
@@ -330,10 +363,18 @@ func TestValidateSingboxClientConfig(t *testing.T) {
 	cmd := exec.Command(bin, "check", "-c", f.sbClientCfg)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		t.Fatalf("sing-box check failed for %s: %v\n%s", f.sbClientCfg, err, string(out))
+		t.Fatalf(
+			"sing-box check failed for %s: %v\n%s",
+			f.sbClientCfg,
+			err,
+			string(out),
+		)
 	}
 	if strings.Contains(strings.ToLower(string(out)), "deprecated") {
-		t.Fatalf("sing-box check reported deprecation warning for client config:\n%s", string(out))
+		t.Fatalf(
+			"sing-box check reported deprecation warning for client config:\n%s",
+			string(out),
+		)
 	}
 }
 
@@ -344,7 +385,12 @@ func TestValidateXrayServerConfig(t *testing.T) {
 	cmd := exec.Command(bin, "run", "-test", "-c", f.xrServerCfg)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		t.Fatalf("xray run -test failed for %s: %v\n%s", f.xrServerCfg, err, string(out))
+		t.Fatalf(
+			"xray run -test failed for %s: %v\n%s",
+			f.xrServerCfg,
+			err,
+			string(out),
+		)
 	}
 }
 
@@ -356,13 +402,23 @@ func TestValidateMihomoClientConfig(t *testing.T) {
 	if mmdbSrc := strings.TrimSpace(os.Getenv("TUNX_MIHOMO_MMDB")); mmdbSrc != "" {
 		mmdbDst := filepath.Join(mihomoDir, "Country.mmdb")
 		if err := copyFile(mmdbSrc, mmdbDst); err != nil {
-			t.Fatalf("copy TUNX_MIHOMO_MMDB (%s -> %s): %v", mmdbSrc, mmdbDst, err)
+			t.Fatalf(
+				"copy TUNX_MIHOMO_MMDB (%s -> %s): %v",
+				mmdbSrc,
+				mmdbDst,
+				err,
+			)
 		}
 	}
 
 	cmd := exec.Command(bin, "-t", "-d", mihomoDir, "-f", f.clashCfg)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		t.Fatalf("mihomo -t failed for %s: %v\n%s", f.clashCfg, err, string(out))
+		t.Fatalf(
+			"mihomo -t failed for %s: %v\n%s",
+			f.clashCfg,
+			err,
+			string(out),
+		)
 	}
 }

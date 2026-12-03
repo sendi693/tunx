@@ -6,7 +6,9 @@ import (
 )
 
 func TestRenderTerminal(t *testing.T) {
-	out, err := RenderTerminal("vless://fdacd9fa-4556-4487-8f01-916ccafe8be2@1.2.3.4:443?encryption=none&security=reality&sni=example.org#node")
+	out, err := RenderTerminal(
+		"vless://fdacd9fa-4556-4487-8f01-916ccafe8be2@1.2.3.4:443?encryption=none&security=reality&sni=example.org#node",
+	)
 	if err != nil {
 		t.Fatalf("RenderTerminal failed: %v", err)
 	}
@@ -56,9 +58,21 @@ func TestWriteFormatISO18004(t *testing.T) {
 		// Read top-left copy in ISO/IEC 18004 MSB-first order:
 		// (8,0)..(8,5), (8,7), (8,8), (7,8), (5,8)..(0,8).
 		topLeftCoords := [15][2]int{
-			{8, 0}, {8, 1}, {8, 2}, {8, 3}, {8, 4}, {8, 5},
-			{8, 7}, {8, 8}, {7, 8},
-			{5, 8}, {4, 8}, {3, 8}, {2, 8}, {1, 8}, {0, 8},
+			{8, 0},
+			{8, 1},
+			{8, 2},
+			{8, 3},
+			{8, 4},
+			{8, 5},
+			{8, 7},
+			{8, 8},
+			{7, 8},
+			{5, 8},
+			{4, 8},
+			{3, 8},
+			{2, 8},
+			{1, 8},
+			{0, 8},
 		}
 		gotTopLeft := 0
 		for _, rc := range topLeftCoords {
@@ -85,13 +99,28 @@ func TestWriteFormatISO18004(t *testing.T) {
 		}
 
 		if gotTopLeft != wantBits[mask] {
-			t.Errorf("mask %d top-left format = 0x%04X, want 0x%04X", mask, gotTopLeft, wantBits[mask])
+			t.Errorf(
+				"mask %d top-left format = 0x%04X, want 0x%04X",
+				mask,
+				gotTopLeft,
+				wantBits[mask],
+			)
 		}
 		if gotSecond != wantBits[mask] {
-			t.Errorf("mask %d second format = 0x%04X, want 0x%04X", mask, gotSecond, wantBits[mask])
+			t.Errorf(
+				"mask %d second format = 0x%04X, want 0x%04X",
+				mask,
+				gotSecond,
+				wantBits[mask],
+			)
 		}
 		if gotTopLeft != gotSecond {
-			t.Errorf("mask %d format copies mismatch: top-left=0x%04X second=0x%04X", mask, gotTopLeft, gotSecond)
+			t.Errorf(
+				"mask %d format copies mismatch: top-left=0x%04X second=0x%04X",
+				mask,
+				gotTopLeft,
+				gotSecond,
+			)
 		}
 	}
 }

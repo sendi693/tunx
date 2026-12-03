@@ -35,7 +35,8 @@ func SelfUpdate(baseDir, targetBin string) (bool, error) {
 		url := strings.TrimSpace(os.Getenv("TUNX_BIN_URL"))
 		checksumAsset := assetName
 		if url != "" {
-			if base := filepath.Base(url); base != "" && base != "." && base != "/" {
+			if base := filepath.Base(url); base != "" && base != "." &&
+				base != "/" {
 				checksumAsset = base
 			}
 		} else {
@@ -80,7 +81,11 @@ func SelfUpdate(baseDir, targetBin string) (bool, error) {
 			return err
 		}
 		if out, err := exec.Command(candidate, "version").CombinedOutput(); err != nil {
-			return fmt.Errorf("candidate tunx smoke check failed: %w (%s)", err, strings.TrimSpace(string(out)))
+			return fmt.Errorf(
+				"candidate tunx smoke check failed: %w (%s)",
+				err,
+				strings.TrimSpace(string(out)),
+			)
 		}
 
 		targetExists := false
@@ -159,12 +164,19 @@ func SelfRollback(baseDir, targetBin string) error {
 		previous := targetBin + ".previous"
 		if _, err := os.Stat(previous); err != nil {
 			if os.IsNotExist(err) {
-				return fmt.Errorf("no previous tunx binary available at %s", previous)
+				return fmt.Errorf(
+					"no previous tunx binary available at %s",
+					previous,
+				)
 			}
 			return err
 		}
 		if out, err := exec.Command(previous, "version").CombinedOutput(); err != nil {
-			return fmt.Errorf("previous tunx smoke check failed: %w (%s)", err, strings.TrimSpace(string(out)))
+			return fmt.Errorf(
+				"previous tunx smoke check failed: %w (%s)",
+				err,
+				strings.TrimSpace(string(out)),
+			)
 		}
 		return os.Rename(previous, targetBin)
 	})
@@ -198,7 +210,11 @@ func BackupDeployment(baseDir, outDir string) (string, error) {
 	}
 
 	archivePath := filepath.Join(snapshotDir, "deployment.tar.gz")
-	outFile, err := os.OpenFile(archivePath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	outFile, err := os.OpenFile(
+		archivePath,
+		os.O_CREATE|os.O_WRONLY|os.O_TRUNC,
+		0o600,
+	)
 	if err != nil {
 		return "", err
 	}
@@ -213,68 +229,71 @@ func BackupDeployment(baseDir, outDir string) (string, error) {
 	gw := gzip.NewWriter(outFile)
 	tw := tar.NewWriter(gw)
 
-	walkErr := filepath.WalkDir(absBase, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if path == absBase {
-			return nil
-		}
-		if absSnapshot != "" && path == absSnapshot {
-			if d.IsDir() {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-
-		name := d.Name()
-		if d.IsDir() && isExcludedBackupDir(name) {
-			return filepath.SkipDir
-		}
-		if !d.IsDir() && isExcludedBackupFile(name) {
-			return nil
-		}
-
-		rel, err := filepath.Rel(absBase, path)
-		if err != nil {
-			return err
-		}
-		info, err := os.Lstat(path)
-		if err != nil {
-			return err
-		}
-
-		var linkTarget string
-		if info.Mode()&os.ModeSymlink != 0 {
-			linkTarget, err = os.Readlink(path)
+	walkErr := filepath.WalkDir(
+		absBase,
+		func(path string, d fs.DirEntry, err error) error {
 			if err != nil {
 				return err
 			}
-		}
+			if path == absBase {
+				return nil
+			}
+			if absSnapshot != "" && path == absSnapshot {
+				if d.IsDir() {
+					return filepath.SkipDir
+				}
+				return nil
+			}
 
-		hdr, err := tar.FileInfoHeader(info, linkTarget)
-		if err != nil {
-			return err
-		}
-		hdr.Name = filepath.ToSlash(rel)
-		if info.IsDir() && !strings.HasSuffix(hdr.Name, "/") {
-			hdr.Name += "/"
-		}
-		if err := tw.WriteHeader(hdr); err != nil {
-			return err
-		}
-		if !info.Mode().IsRegular() {
-			return nil
-		}
+			name := d.Name()
+			if d.IsDir() && isExcludedBackupDir(name) {
+				return filepath.SkipDir
+			}
+			if !d.IsDir() && isExcludedBackupFile(name) {
+				return nil
+			}
 
-		f, err := os.Open(path)
-		if err != nil {
-			return err
-		}
-		_, copyErr := io.Copy(tw, f)
-		closeErr := f.Close()
-		return errors.Join(copyErr, closeErr)
-	})
+			rel, err := filepath.Rel(absBase, path)
+			if err != nil {
+				return err
+			}
+			info, err := os.Lstat(path)
+			if err != nil {
+				return err
+			}
+
+			var linkTarget string
+			if info.Mode()&os.ModeSymlink != 0 {
+				linkTarget, err = os.Readlink(path)
+				if err != nil {
+					return err
+				}
+			}
+
+			hdr, err := tar.FileInfoHeader(info, linkTarget)
+			if err != nil {
+				return err
+			}
+			hdr.Name = filepath.ToSlash(rel)
+			if info.IsDir() && !strings.HasSuffix(hdr.Name, "/") {
+				hdr.Name += "/"
+			}
+			if err := tw.WriteHeader(hdr); err != nil {
+				return err
+			}
+			if !info.Mode().IsRegular() {
+				return nil
+			}
+
+			f, err := os.Open(path)
+			if err != nil {
+				return err
+			}
+			_, copyErr := io.Copy(tw, f)
+			closeErr := f.Close()
+			return errors.Join(copyErr, closeErr)
+		},
+	)
 
 	twErr := tw.Close()
 	gwErr := gw.Close()

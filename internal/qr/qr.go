@@ -92,8 +92,18 @@ func RenderSVG(text string) (string, error) {
 	pad := 2
 	total := n + 2*pad
 	var b strings.Builder
-	fmt.Fprintf(&b, `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 %d %d" shape-rendering="crispEdges">`, total, total)
-	fmt.Fprintf(&b, `<rect width="%d" height="%d" fill="#ffffff"/>`, total, total)
+	fmt.Fprintf(
+		&b,
+		`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 %d %d" shape-rendering="crispEdges">`,
+		total,
+		total,
+	)
+	fmt.Fprintf(
+		&b,
+		`<rect width="%d" height="%d" fill="#ffffff"/>`,
+		total,
+		total,
+	)
 	b.WriteString(`<path fill="#000000" d="`)
 	for r := 0; r < n; r++ {
 		for c := 0; c < n; c++ {
@@ -120,7 +130,10 @@ func encodeMatrix(data []byte) ([][]bool, error) {
 		}
 	}
 	if ver == 0 {
-		return nil, fmt.Errorf("input too long for QR v1..20 (%d bytes)", len(data))
+		return nil, fmt.Errorf(
+			"input too long for QR v1..20 (%d bytes)",
+			len(data),
+		)
 	}
 
 	spec := specsL[ver]
@@ -242,12 +255,14 @@ func encodeMatrix(data []byte) ([][]bool, error) {
 	// Alignment patterns
 	for _, r := range spec.align {
 		for _, c := range spec.align {
-			if (r == 6 && c == 6) || (r == 6 && c == n-7) || (r == n-7 && c == 6) {
+			if (r == 6 && c == 6) || (r == 6 && c == n-7) ||
+				(r == n-7 && c == 6) {
 				continue
 			}
 			for dr := -2; dr <= 2; dr++ {
 				for dc := -2; dc <= 2; dc++ {
-					dark := dr == -2 || dr == 2 || dc == -2 || dc == 2 || (dr == 0 && dc == 0)
+					dark := dr == -2 || dr == 2 || dc == -2 || dc == 2 ||
+						(dr == 0 && dc == 0)
 					setFunc(r+dr, c+dc, dark)
 				}
 			}

@@ -47,10 +47,18 @@ type regResponse struct {
 
 // Register creates a free Cloudflare WARP WireGuard account using a fresh X25519 keypair.
 func Register(ctx context.Context) (*Credentials, error) {
-	return registerWithEndpoint(ctx, &http.Client{Timeout: 15 * time.Second}, defaultRegURL)
+	return registerWithEndpoint(
+		ctx,
+		&http.Client{Timeout: 15 * time.Second},
+		defaultRegURL,
+	)
 }
 
-func registerWithEndpoint(ctx context.Context, client *http.Client, endpoint string) (*Credentials, error) {
+func registerWithEndpoint(
+	ctx context.Context,
+	client *http.Client,
+	endpoint string,
+) (*Credentials, error) {
 	priv, err := ecdh.X25519().GenerateKey(rand.Reader)
 	if err != nil {
 		return nil, fmt.Errorf("generate X25519 key: %w", err)
@@ -68,7 +76,12 @@ func registerWithEndpoint(ctx context.Context, client *http.Client, endpoint str
 		return nil, err
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
+	req, err := http.NewRequestWithContext(
+		ctx,
+		http.MethodPost,
+		endpoint,
+		bytes.NewReader(payload),
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -86,8 +99,13 @@ func registerWithEndpoint(ctx context.Context, client *http.Client, endpoint str
 	if err != nil {
 		return nil, fmt.Errorf("read WARP registration response: %w", err)
 	}
-	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
-		return nil, fmt.Errorf("WARP registration failed (HTTP %d): %s", resp.StatusCode, strings.TrimSpace(string(body)))
+	if resp.StatusCode != http.StatusOK &&
+		resp.StatusCode != http.StatusCreated {
+		return nil, fmt.Errorf(
+			"WARP registration failed (HTTP %d): %s",
+			resp.StatusCode,
+			strings.TrimSpace(string(body)),
+		)
 	}
 
 	var parsed regResponse
@@ -100,7 +118,9 @@ func registerWithEndpoint(ctx context.Context, client *http.Client, endpoint str
 		return nil, fmt.Errorf("WARP registration missing IPv6 address")
 	}
 
-	cidRaw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(parsed.Config.ClientID))
+	cidRaw, err := base64.StdEncoding.DecodeString(
+		strings.TrimSpace(parsed.Config.ClientID),
+	)
 	if err != nil || len(cidRaw) < 3 {
 		return nil, fmt.Errorf("WARP registration invalid client_id")
 	}

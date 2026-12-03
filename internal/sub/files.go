@@ -15,11 +15,26 @@ type subscriptionFile struct {
 	data []byte
 }
 
-func renderAndSave(cfg *config.Config, host string, allLinks, srLinks []string, proxies []clashProxy, names []string, outbounds []sbOutbound, tags []string) (string, error) {
+func renderAndSave(
+	cfg *config.Config,
+	host string,
+	allLinks, srLinks []string,
+	proxies []clashProxy,
+	names []string,
+	outbounds []sbOutbound,
+	tags []string,
+) (string, error) {
 	var files []subscriptionFile
 	if cfg.SubEnabled {
 		var err error
-		files, err = renderSubscriptions(allLinks, srLinks, proxies, names, outbounds, tags)
+		files, err = renderSubscriptions(
+			allLinks,
+			srLinks,
+			proxies,
+			names,
+			outbounds,
+			tags,
+		)
 		if err != nil {
 			return "", err
 		}
@@ -42,7 +57,13 @@ func renderAndSave(cfg *config.Config, host string, allLinks, srLinks []string, 
 	return summary, nil
 }
 
-func renderSubscriptions(allLinks, srLinks []string, proxies []clashProxy, names []string, outbounds []sbOutbound, tags []string) ([]subscriptionFile, error) {
+func renderSubscriptions(
+	allLinks, srLinks []string,
+	proxies []clashProxy,
+	names []string,
+	outbounds []sbOutbound,
+	tags []string,
+) ([]subscriptionFile, error) {
 	clash, err := buildClashYAML(proxies, names)
 	if err != nil {
 		return nil, err
@@ -52,13 +73,19 @@ func renderSubscriptions(allLinks, srLinks []string, proxies []clashProxy, names
 		return nil, err
 	}
 	return []subscriptionFile{
-		{"sub", encodeLinks(allLinks)}, {"sr", encodeLinks(srLinks)},
-		{"clash.yaml", clash}, {"singbox.json", singbox},
+		{"sub", encodeLinks(allLinks)},
+		{"sr", encodeLinks(srLinks)},
+		{"clash.yaml", clash},
+		{"singbox.json", singbox},
 	}, nil
 }
 
 func encodeLinks(links []string) []byte {
-	return []byte(base64.StdEncoding.EncodeToString([]byte(strings.Join(links, "\n") + "\n")))
+	return []byte(
+		base64.StdEncoding.EncodeToString(
+			[]byte(strings.Join(links, "\n") + "\n"),
+		),
+	)
 }
 
 func renderSummary(cfg *config.Config, host string, links []string) string {
@@ -70,10 +97,18 @@ func renderSummary(cfg *config.Config, host string, links []string) string {
 	if cfg.SubEnabled {
 		baseURL := fmt.Sprintf("http://%s:%d/%s", host, cfg.SubPort, cfg.SubID)
 		summary.WriteString("\n=== Subscription URLs ===\n")
-		summary.WriteString("Base64 (v2rayN/Shadowrocket): " + baseURL + "/sub\n")
-		summary.WriteString("Shadowrocket (Filtered):      " + baseURL + "/sr\n")
-		summary.WriteString("Clash / Mihomo (YAML):        " + baseURL + "/clash.yaml\n")
-		summary.WriteString("Sing-box (JSON):              " + baseURL + "/singbox.json\n")
+		summary.WriteString(
+			"Base64 (v2rayN/Shadowrocket): " + baseURL + "/sub\n",
+		)
+		summary.WriteString(
+			"Shadowrocket (Filtered):      " + baseURL + "/sr\n",
+		)
+		summary.WriteString(
+			"Clash / Mihomo (YAML):        " + baseURL + "/clash.yaml\n",
+		)
+		summary.WriteString(
+			"Sing-box (JSON):              " + baseURL + "/singbox.json\n",
+		)
 	}
 	return summary.String()
 }

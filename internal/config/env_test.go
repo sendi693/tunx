@@ -44,12 +44,18 @@ func TestEffectiveHY2JumpPorts(t *testing.T) {
 		t.Fatalf("default hy2 = %q, want %q", got, DefaultHY2JumpPorts)
 	}
 	for _, off := range []string{"off", "OFF", "none", "-", "false", "0"} {
-		cfg := &Config{Ports: map[ProtoKey]int{ProtoHYPT: 8443}, HYJumpPort: off}
+		cfg := &Config{
+			Ports:      map[ProtoKey]int{ProtoHYPT: 8443},
+			HYJumpPort: off,
+		}
 		if got := EffectiveHY2JumpPorts(cfg); got != "" {
 			t.Fatalf("opt-out %q = %q, want empty", off, got)
 		}
 	}
-	custom := &Config{Ports: map[ProtoKey]int{ProtoHYPT: 8443}, HYJumpPort: "30000:40000"}
+	custom := &Config{
+		Ports:      map[ProtoKey]int{ProtoHYPT: 8443},
+		HYJumpPort: "30000:40000",
+	}
 	if got := EffectiveHY2JumpPorts(custom); got != "30000:40000" {
 		t.Fatalf("custom hy2 = %q, want 30000:40000", got)
 	}

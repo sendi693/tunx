@@ -22,7 +22,12 @@ func TestBuildConfigSpecCompliance(t *testing.T) {
 			config.ProtoVWPT: 8080,
 		},
 	}
-	keys := &Keys{PrivateKey: "priv", PublicKey: "pub", ShortID: "12345678", Decryption: "none"}
+	keys := &Keys{
+		PrivateKey: "priv",
+		PublicKey:  "pub",
+		ShortID:    "12345678",
+		Decryption: "none",
+	}
 	doc := BuildConfig(cfg, keys, "/tmp/cert.crt", "/tmp/private.key")
 
 	raw, err := json.Marshal(doc)
@@ -43,17 +48,29 @@ func TestBuildConfigSpecCompliance(t *testing.T) {
 	// Ensure ws & xhttp do NOT have flow: xtls-rprx-vision, and REALITY sets minClientVer for Mihomo compatibility.
 	for _, ib := range doc.Inbounds {
 		if ib.Settings == nil || len(ib.Settings.Clients) != 1 {
-			t.Fatalf("inbound %s expected 1 client, got %+v", ib.Tag, ib.Settings)
+			t.Fatalf(
+				"inbound %s expected 1 client, got %+v",
+				ib.Tag,
+				ib.Settings,
+			)
 		}
 		client := ib.Settings.Clients[0]
 		switch ib.Tag {
 		case "reality-vision":
 			if client.Flow != "xtls-rprx-vision" {
-				t.Fatalf("inbound %s expected flow=xtls-rprx-vision, got %q", ib.Tag, client.Flow)
+				t.Fatalf(
+					"inbound %s expected flow=xtls-rprx-vision, got %q",
+					ib.Tag,
+					client.Flow,
+				)
 			}
 		case "vless-ws", "xhttp-reality":
 			if client.Flow != "" {
-				t.Fatalf("inbound %s must not set flow, got %q", ib.Tag, client.Flow)
+				t.Fatalf(
+					"inbound %s must not set flow, got %q",
+					ib.Tag,
+					client.Flow,
+				)
 			}
 		}
 
@@ -66,16 +83,34 @@ func TestBuildConfigSpecCompliance(t *testing.T) {
 				t.Fatalf("inbound %s missing realitySettings", ib.Tag)
 			}
 			if rs.MinClientVer != "0.0.0" {
-				t.Fatalf("inbound %s expected minClientVer=0.0.0, got %q", ib.Tag, rs.MinClientVer)
+				t.Fatalf(
+					"inbound %s expected minClientVer=0.0.0, got %q",
+					ib.Tag,
+					rs.MinClientVer,
+				)
 			}
 			if rs.Target != "apple.com:443" {
-				t.Fatalf("inbound %s expected target=apple.com:443, got %q", ib.Tag, rs.Target)
+				t.Fatalf(
+					"inbound %s expected target=apple.com:443, got %q",
+					ib.Tag,
+					rs.Target,
+				)
 			}
-			if rs.LimitFallbackUpload == nil || rs.LimitFallbackUpload.BytesPerSec != 65536 {
-				t.Fatalf("inbound %s unexpected limitFallbackUpload: %+v", ib.Tag, rs.LimitFallbackUpload)
+			if rs.LimitFallbackUpload == nil ||
+				rs.LimitFallbackUpload.BytesPerSec != 65536 {
+				t.Fatalf(
+					"inbound %s unexpected limitFallbackUpload: %+v",
+					ib.Tag,
+					rs.LimitFallbackUpload,
+				)
 			}
-			if rs.LimitFallbackDownload == nil || rs.LimitFallbackDownload.BurstBytesPerSec != 131072 {
-				t.Fatalf("inbound %s unexpected limitFallbackDownload: %+v", ib.Tag, rs.LimitFallbackDownload)
+			if rs.LimitFallbackDownload == nil ||
+				rs.LimitFallbackDownload.BurstBytesPerSec != 131072 {
+				t.Fatalf(
+					"inbound %s unexpected limitFallbackDownload: %+v",
+					ib.Tag,
+					rs.LimitFallbackDownload,
+				)
 			}
 		}
 	}
@@ -84,10 +119,16 @@ func TestBuildConfigSpecCompliance(t *testing.T) {
 		t.Fatalf("expected at least 2 routing rules, got %+v", doc.Routing)
 	}
 	if doc.Routing.Rules[0].OutboundTag != "block" {
-		t.Fatalf("expected first routing rule to block loopback/metadata, got %+v", doc.Routing.Rules[0])
+		t.Fatalf(
+			"expected first routing rule to block loopback/metadata, got %+v",
+			doc.Routing.Rules[0],
+		)
 	}
 	if doc.Routing.Rules[len(doc.Routing.Rules)-1].OutboundTag != "direct" {
-		t.Fatalf("expected last routing rule to route direct, got %+v", doc.Routing.Rules[len(doc.Routing.Rules)-1])
+		t.Fatalf(
+			"expected last routing rule to route direct, got %+v",
+			doc.Routing.Rules[len(doc.Routing.Rules)-1],
+		)
 	}
 
 	// Verify JSON schema semantics (explicit false/zero fields preserved, empty optional fields omitted).
@@ -101,7 +142,12 @@ func TestBuildConfigSpecCompliance(t *testing.T) {
 		tag := m["tag"].(string)
 		sniff := m["sniffing"].(map[string]any)
 		if v, ok := sniff["metadataOnly"]; !ok || v != false {
-			t.Fatalf("inbound %s expected explicit sniffing.metadataOnly=false in JSON, got %v (present=%v)", tag, v, ok)
+			t.Fatalf(
+				"inbound %s expected explicit sniffing.metadataOnly=false in JSON, got %v (present=%v)",
+				tag,
+				v,
+				ok,
+			)
 		}
 		clients := m["settings"].(map[string]any)["clients"].([]any)
 		firstClient := clients[0].(map[string]any)
@@ -115,7 +161,12 @@ func TestBuildConfigSpecCompliance(t *testing.T) {
 			rs := ss["realitySettings"].(map[string]any)
 			up := rs["limitFallbackUpload"].(map[string]any)
 			if v, ok := up["afterBytes"]; !ok || v != float64(0) {
-				t.Fatalf("inbound %s expected explicit afterBytes=0 in JSON, got %v (present=%v)", tag, v, ok)
+				t.Fatalf(
+					"inbound %s expected explicit afterBytes=0 in JSON, got %v (present=%v)",
+					tag,
+					v,
+					ok,
+				)
 			}
 		}
 	}
@@ -136,17 +187,28 @@ func TestArgoInboundBindsLoopback(t *testing.T) {
 			config.ProtoVWPT: 2086,
 		},
 	}
-	keys := &Keys{PrivateKey: "priv", PublicKey: "pub", ShortID: "12345678", Decryption: "none"}
+	keys := &Keys{
+		PrivateKey: "priv",
+		PublicKey:  "pub",
+		ShortID:    "12345678",
+		Decryption: "none",
+	}
 	doc := BuildConfig(cfg, keys, "/tmp/cert.crt", "/tmp/private.key")
 	for _, ib := range doc.Inbounds {
 		switch ib.Tag {
 		case "vless-ws":
 			if ib.Listen != "127.0.0.1" {
-				t.Fatalf("expected Argo-backed vless-ws to bind 127.0.0.1, got %q", ib.Listen)
+				t.Fatalf(
+					"expected Argo-backed vless-ws to bind 127.0.0.1, got %q",
+					ib.Listen,
+				)
 			}
 		case "reality-vision":
 			if ib.Listen != "::" {
-				t.Fatalf("expected non-Argo reality-vision to bind ::, got %q", ib.Listen)
+				t.Fatalf(
+					"expected non-Argo reality-vision to bind ::, got %q",
+					ib.Listen,
+				)
 			}
 		}
 	}
@@ -180,20 +242,34 @@ func TestBuildConfigAllProtocolsAndWarp(t *testing.T) {
 			config.ProtoTRRP: 10010,
 		},
 	}
-	keys := &Keys{PrivateKey: "priv", PublicKey: "pub", ShortID: "abcdef01", Decryption: "none"}
+	keys := &Keys{
+		PrivateKey: "priv",
+		PublicKey:  "pub",
+		ShortID:    "abcdef01",
+		Decryption: "none",
+	}
 	doc := BuildConfig(cfg, keys, "/tmp/cert.crt", "/tmp/private.key")
 
 	if len(doc.Inbounds) != 10 {
 		t.Fatalf("expected 10 inbounds, got %d", len(doc.Inbounds))
 	}
 	if len(doc.Outbounds) != 4 {
-		t.Fatalf("expected 4 outbounds with WARP enabled, got %d", len(doc.Outbounds))
+		t.Fatalf(
+			"expected 4 outbounds with WARP enabled, got %d",
+			len(doc.Outbounds),
+		)
 	}
 	if len(doc.Routing.Rules) != 3 {
-		t.Fatalf("expected 3 routing rules with WARP enabled, got %d", len(doc.Routing.Rules))
+		t.Fatalf(
+			"expected 3 routing rules with WARP enabled, got %d",
+			len(doc.Routing.Rules),
+		)
 	}
 	if doc.Routing.Rules[1].OutboundTag != "warp-out" {
-		t.Fatalf("expected second routing rule to target warp-out, got %+v", doc.Routing.Rules[1])
+		t.Fatalf(
+			"expected second routing rule to target warp-out, got %+v",
+			doc.Routing.Rules[1],
+		)
 	}
 
 	// Verify Trojan inbound omits decryption and uses password.
@@ -208,10 +284,16 @@ func TestBuildConfigAllProtocolsAndWarp(t *testing.T) {
 		t.Fatal("missing trojan-reality inbound")
 	}
 	if trojan.Settings.Decryption != "" {
-		t.Fatalf("trojan inbound must not set decryption, got %q", trojan.Settings.Decryption)
+		t.Fatalf(
+			"trojan inbound must not set decryption, got %q",
+			trojan.Settings.Decryption,
+		)
 	}
 	if trojan.Settings.Clients[0].Password != "trojan-secret" {
-		t.Fatalf("expected trojan password=trojan-secret, got %q", trojan.Settings.Clients[0].Password)
+		t.Fatalf(
+			"expected trojan password=trojan-secret, got %q",
+			trojan.Settings.Clients[0].Password,
+		)
 	}
 
 	// Round-trip marshal and unmarshal into Config to verify JSON tags match struct fields cleanly.
@@ -223,8 +305,15 @@ func TestBuildConfigAllProtocolsAndWarp(t *testing.T) {
 	if err := json.Unmarshal(raw, &roundTrip); err != nil {
 		t.Fatalf("unmarshal round-trip failed: %v", err)
 	}
-	if len(roundTrip.Inbounds) != 10 || len(roundTrip.Outbounds) != 4 || len(roundTrip.Routing.Rules) != 3 {
-		t.Fatalf("round-trip counts mismatch: inbounds=%d outbounds=%d rules=%d",
-			len(roundTrip.Inbounds), len(roundTrip.Outbounds), len(roundTrip.Routing.Rules))
+	if len(roundTrip.Inbounds) != 10 || len(roundTrip.Outbounds) != 4 ||
+		len(roundTrip.Routing.Rules) != 3 {
+		t.Fatalf(
+			"round-trip counts mismatch: inbounds=%d outbounds=%d rules=%d",
+			len(
+				roundTrip.Inbounds,
+			),
+			len(roundTrip.Outbounds),
+			len(roundTrip.Routing.Rules),
+		)
 	}
 }

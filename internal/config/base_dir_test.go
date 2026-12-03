@@ -32,7 +32,10 @@ func TestReadSubscriptionPortDoesNotCreatePortFile(t *testing.T) {
 	if err != nil || port != 18080 {
 		t.Fatalf("got port %d, error %v", port, err)
 	}
-	if _, err := os.Stat(filepath.Join(dir, "subport.log")); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := os.Stat(filepath.Join(dir, "subport.log")); !errors.Is(
+		err,
+		fs.ErrNotExist,
+	) {
 		t.Fatalf("expected no port file, got %v", err)
 	}
 }

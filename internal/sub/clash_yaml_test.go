@@ -106,30 +106,48 @@ func TestBuildClashYAMLRoundTrip(t *testing.T) {
 	// Verify typed round-trip.
 	var parsed clashConfig
 	if err := yaml.Unmarshal(raw, &parsed); err != nil {
-		t.Fatalf("yaml.Unmarshal into clashConfig failed: %v\n%s", err, string(raw))
+		t.Fatalf(
+			"yaml.Unmarshal into clashConfig failed: %v\n%s",
+			err,
+			string(raw),
+		)
 	}
 
-	if parsed.MixedPort != 7890 || !parsed.AllowLAN || parsed.Mode != "rule" || !parsed.UnifiedDelay {
+	if parsed.MixedPort != 7890 || !parsed.AllowLAN || parsed.Mode != "rule" ||
+		!parsed.UnifiedDelay {
 		t.Fatalf("unexpected top-level config: %+v", parsed)
 	}
-	if !parsed.DNS.Enable || parsed.DNS.EnhancedMode != "fake-ip" || !parsed.DNS.RespectRules {
+	if !parsed.DNS.Enable || parsed.DNS.EnhancedMode != "fake-ip" ||
+		!parsed.DNS.RespectRules {
 		t.Fatalf("unexpected DNS config: %+v", parsed.DNS)
 	}
 	if len(parsed.Proxies) != len(proxies) {
 		t.Fatalf("got %d proxies, want %d", len(parsed.Proxies), len(proxies))
 	}
 	if !reflect.DeepEqual(parsed.Proxies, proxies) {
-		t.Fatalf("round-trip proxies mismatch:\ngot:  %#v\nwant: %#v", parsed.Proxies, proxies)
+		t.Fatalf(
+			"round-trip proxies mismatch:\ngot:  %#v\nwant: %#v",
+			parsed.Proxies,
+			proxies,
+		)
 	}
 	if len(parsed.ProxyGroups) != 3 {
 		t.Fatalf("got %d proxy-groups, want 3", len(parsed.ProxyGroups))
 	}
 	wantProxyGroup := append([]string{"⚡ AUTO"}, names...)
 	if !reflect.DeepEqual(parsed.ProxyGroups[0].Proxies, wantProxyGroup) {
-		t.Fatalf("PROXY group = %v, want %v", parsed.ProxyGroups[0].Proxies, wantProxyGroup)
+		t.Fatalf(
+			"PROXY group = %v, want %v",
+			parsed.ProxyGroups[0].Proxies,
+			wantProxyGroup,
+		)
 	}
 	if !reflect.DeepEqual(parsed.ProxyGroups[1].Proxies, names) {
-		t.Fatalf("AUTO group = %v, want %v", parsed.ProxyGroups[1].Proxies, names)
+		t.Fatalf(
+			"AUTO group = %v, want %v",
+			parsed.ProxyGroups[1].Proxies,
+			names,
+		)
 	}
 
 	// Verify alterId: 0 is present on vmess and omitted on non-vmess.
@@ -158,7 +176,10 @@ func TestBuildClashYAMLAdversarialInputs(t *testing.T) {
 	}{
 		{label: "colon-space", namePrefix: "foo: bar"},
 		{label: "space-hash", namePrefix: "foo #comment"},
-		{label: "newline-injection", namePrefix: "node\n  injected: true\n- name: fake"},
+		{
+			label:      "newline-injection",
+			namePrefix: "node\n  injected: true\n- name: fake",
+		},
 		{label: "bool-true", namePrefix: "true"},
 		{label: "null-literal", namePrefix: "null"},
 		{label: "empty", namePrefix: ""},
@@ -203,41 +224,77 @@ func TestBuildClashYAMLAdversarialInputs(t *testing.T) {
 
 			var generic map[string]any
 			if err := yaml.Unmarshal(raw, &generic); err != nil {
-				t.Fatalf("yaml.Unmarshal into map failed: %v\n%s", err, string(raw))
+				t.Fatalf(
+					"yaml.Unmarshal into map failed: %v\n%s",
+					err,
+					string(raw),
+				)
 			}
 
 			var parsed clashConfig
 			if err := yaml.Unmarshal(raw, &parsed); err != nil {
-				t.Fatalf("yaml.Unmarshal into clashConfig failed: %v\n%s", err, string(raw))
+				t.Fatalf(
+					"yaml.Unmarshal into clashConfig failed: %v\n%s",
+					err,
+					string(raw),
+				)
 			}
 
 			if len(parsed.Proxies) != 2 {
-				t.Fatalf("got %d proxies, want 2 (possible injection)\n%s", len(parsed.Proxies), string(raw))
+				t.Fatalf(
+					"got %d proxies, want 2 (possible injection)\n%s",
+					len(parsed.Proxies),
+					string(raw),
+				)
 			}
 			if parsed.Proxies[0].Name != name {
-				t.Fatalf("proxy[0].Name = %q, want %q", parsed.Proxies[0].Name, name)
+				t.Fatalf(
+					"proxy[0].Name = %q, want %q",
+					parsed.Proxies[0].Name,
+					name,
+				)
 			}
 			if parsed.Proxies[0].Password != tc.namePrefix {
-				t.Fatalf("proxy[0].Password = %q, want %q", parsed.Proxies[0].Password, tc.namePrefix)
+				t.Fatalf(
+					"proxy[0].Password = %q, want %q",
+					parsed.Proxies[0].Password,
+					tc.namePrefix,
+				)
 			}
 			if parsed.Proxies[1].Name != exactName {
-				t.Fatalf("proxy[1].Name = %q, want %q", parsed.Proxies[1].Name, exactName)
+				t.Fatalf(
+					"proxy[1].Name = %q, want %q",
+					parsed.Proxies[1].Name,
+					exactName,
+				)
 			}
 
 			// Verify exactName is decoded as a YAML string, not bool/nil, in generic map.
 			rawProxies := generic["proxies"].([]any)
 			p1 := rawProxies[1].(map[string]any)
 			if gotName, ok := p1["name"].(string); !ok || gotName != exactName {
-				t.Fatalf("generic proxy[1].name = %#v (%T), want string %q", p1["name"], p1["name"], exactName)
+				t.Fatalf(
+					"generic proxy[1].name = %#v (%T), want string %q",
+					p1["name"],
+					p1["name"],
+					exactName,
+				)
 			}
 			if _, hasInjected := rawProxies[0].(map[string]any)["injected"]; hasInjected {
-				t.Fatalf("YAML injection detected in proxy[0]: %#v", rawProxies[0])
+				t.Fatalf(
+					"YAML injection detected in proxy[0]: %#v",
+					rawProxies[0],
+				)
 			}
 
 			// Verify proxy-groups preserve exact names.
 			wantGroup := []string{"⚡ AUTO", name, exactName}
 			if !reflect.DeepEqual(parsed.ProxyGroups[0].Proxies, wantGroup) {
-				t.Fatalf("PROXY group = %#v, want %#v", parsed.ProxyGroups[0].Proxies, wantGroup)
+				t.Fatalf(
+					"PROXY group = %#v, want %#v",
+					parsed.ProxyGroups[0].Proxies,
+					wantGroup,
+				)
 			}
 		})
 	}
@@ -264,11 +321,20 @@ func TestBuildClashYAMLEmptyProxies(t *testing.T) {
 			if len(parsed.Proxies) != 0 {
 				t.Fatalf("got %d proxies, want 0", len(parsed.Proxies))
 			}
-			if !reflect.DeepEqual(parsed.ProxyGroups[0].Proxies, []string{"⚡ AUTO"}) {
-				t.Fatalf("PROXY group = %v, want [⚡ AUTO]", parsed.ProxyGroups[0].Proxies)
+			if !reflect.DeepEqual(
+				parsed.ProxyGroups[0].Proxies,
+				[]string{"⚡ AUTO"},
+			) {
+				t.Fatalf(
+					"PROXY group = %v, want [⚡ AUTO]",
+					parsed.ProxyGroups[0].Proxies,
+				)
 			}
 			if len(parsed.ProxyGroups[1].Proxies) != 0 {
-				t.Fatalf("AUTO group = %v, want empty", parsed.ProxyGroups[1].Proxies)
+				t.Fatalf(
+					"AUTO group = %v, want empty",
+					parsed.ProxyGroups[1].Proxies,
+				)
 			}
 		})
 	}
@@ -310,11 +376,13 @@ func TestBuildClashYAMLDomesticDirectSuffixes(t *testing.T) {
 	}
 
 	// Douyin must stay on the domestic split, not the proxy.
-	if !rules["DOMAIN-SUFFIX,douyin.com,🎯 DIRECT"] || !rules["DOMAIN-SUFFIX,douyinvod.com,🎯 DIRECT"] {
+	if !rules["DOMAIN-SUFFIX,douyin.com,🎯 DIRECT"] ||
+		!rules["DOMAIN-SUFFIX,douyinvod.com,🎯 DIRECT"] {
 		t.Fatalf("douyin domains are not routed direct: %v", parsed.Rules)
 	}
 	// DeepSeek is domestic; only its official .com suffix is pinned direct.
-	if !rules["DOMAIN-SUFFIX,deepseek.com,🎯 DIRECT"] || !policies["+.deepseek.com"] {
+	if !rules["DOMAIN-SUFFIX,deepseek.com,🎯 DIRECT"] ||
+		!policies["+.deepseek.com"] {
 		t.Fatalf("deepseek.com is not routed direct: %v", parsed.Rules)
 	}
 	if rules["DOMAIN-SUFFIX,deepseek.ai,🎯 DIRECT"] {
@@ -343,6 +411,9 @@ func TestBuildClashYAMLDeterministicOrder(t *testing.T) {
 		t.Fatal("empty nameserver-policy")
 	}
 	if parsed.DNS.NameserverPolicy[0].Key != "+.cn" {
-		t.Fatalf("first nameserver-policy key = %q, want +.cn", parsed.DNS.NameserverPolicy[0].Key)
+		t.Fatalf(
+			"first nameserver-policy key = %q, want +.cn",
+			parsed.DNS.NameserverPolicy[0].Key,
+		)
 	}
 }

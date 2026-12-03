@@ -61,7 +61,10 @@ func main() {
 		home, err := os.UserHomeDir()
 		fatalIf(err)
 		fatalIf(core.RestorePreviousCore(filepath.Join(home, ".tunx"), args[0]))
-		fmt.Printf("[OK] Restored %s on disk. Restart to activate it.\n", args[0])
+		fmt.Printf(
+			"[OK] Restored %s on disk. Restart to activate it.\n",
+			args[0],
+		)
 	case "self-update":
 		runSelfUpdate()
 	case "self-rollback":
@@ -90,7 +93,8 @@ func main() {
 }
 
 func printHelp() {
-	fmt.Print(`tunx - Minimalist multi-core proxy manager (Xray-core + Sing-box + Cloudflared)
+	fmt.Print(
+		`tunx - Minimalist multi-core proxy manager (Xray-core + Sing-box + Cloudflared)
 
 Usage:
   tunx                          Interactive setup wizard (if no env vars set)
@@ -116,7 +120,8 @@ Examples:
   tunx up --tuic 9443 --anytls 10443 --sni www.apple.com
   tunx status
   tunx upgrade
-`)
+`,
+	)
 }
 
 func runInit() {
@@ -125,11 +130,17 @@ func runInit() {
 
 	reader := bufio.NewReader(os.Stdin)
 	fmt.Println("=== tunx Interactive Setup Wizard ===")
-	fmt.Println("Tip: Press Enter to use the default value or skip; config will be saved to", config.ConfigFilePath(cfg.BaseDir))
+	fmt.Println(
+		"Tip: Press Enter to use the default value or skip; config will be saved to",
+		config.ConfigFilePath(cfg.BaseDir),
+	)
 	fmt.Println()
 
 	promptPort := func(label string, key config.ProtoKey, defPort int) {
-		ans := prompt(reader, fmt.Sprintf("%s port (0 to skip) [%d]: ", label, defPort))
+		ans := prompt(
+			reader,
+			fmt.Sprintf("%s port (0 to skip) [%d]: ", label, defPort),
+		)
 		if ans == "" {
 			cfg.Ports[key] = defPort
 			return
@@ -152,7 +163,13 @@ func runInit() {
 		if defJump == "" {
 			defJump = "off"
 		}
-		jumpAns := prompt(reader, fmt.Sprintf("Hysteria2 port-hopping range ('off' to disable) [%s]: ", defJump))
+		jumpAns := prompt(
+			reader,
+			fmt.Sprintf(
+				"Hysteria2 port-hopping range ('off' to disable) [%s]: ",
+				defJump,
+			),
+		)
 		if jumpAns != "" {
 			cfg.HYJumpPort = jumpAns
 		} else if cfg.HYJumpPort == "" {
@@ -161,7 +178,13 @@ func runInit() {
 	}
 
 	if needsAutoSNI(cfg) {
-		sni := prompt(reader, fmt.Sprintf("Reality/TLS SNI (enter 'auto' to scan local /24 neighbors) [%s]: ", cfg.RealitySNI))
+		sni := prompt(
+			reader,
+			fmt.Sprintf(
+				"Reality/TLS SNI (enter 'auto' to scan local /24 neighbors) [%s]: ",
+				cfg.RealitySNI,
+			),
+		)
 		if strings.EqualFold(sni, "auto") {
 			if best, err := autoSelectSNI(); err == nil {
 				cfg.RealitySNI = best
@@ -173,8 +196,12 @@ func runInit() {
 		}
 	}
 
-	subAns := prompt(reader, "Enable built-in HTTP subscription server (Clash/Mihomo, Sing-box, Shadowrocket)? [Y/n]: ")
-	if subAns == "" || strings.EqualFold(subAns, "y") || strings.EqualFold(subAns, "yes") {
+	subAns := prompt(
+		reader,
+		"Enable built-in HTTP subscription server (Clash/Mihomo, Sing-box, Shadowrocket)? [Y/n]: ",
+	)
+	if subAns == "" || strings.EqualFold(subAns, "y") ||
+		strings.EqualFold(subAns, "yes") {
 		cfg.SubEnabled = true
 		sp := prompt(reader, "Subscription server port [18080]: ")
 		if sp == "" {
@@ -191,12 +218,15 @@ func runInit() {
 	fmt.Println("\nSaved config to:", config.ConfigFilePath(cfg.BaseDir))
 
 	if !cfg.HasXray() && !cfg.HasSingbox() {
-		fmt.Println("No protocols enabled, exiting. Run 'tunx init' anytime to reconfigure.")
+		fmt.Println(
+			"No protocols enabled, exiting. Run 'tunx init' anytime to reconfigure.",
+		)
 		return
 	}
 
 	goAns := prompt(reader, "Deploy and start services now? [Y/n]: ")
-	if goAns == "" || strings.EqualFold(goAns, "y") || strings.EqualFold(goAns, "yes") {
+	if goAns == "" || strings.EqualFold(goAns, "y") ||
+		strings.EqualFold(goAns, "yes") {
 		fatalIf(deployConfig(context.Background(), cfg))
 	}
 }
@@ -237,18 +267,62 @@ func runUp(args []string) {
 	sni := fs.String("sni", "", "Reality SNI domain")
 	warp := fs.String("warp", "", "WARP routing mode (e.g. s, x, sx, s4x6)")
 	name := fs.String("name", "", "Node name prefix")
-	hyPorts := fs.String("hy2-ports", "", "Hysteria2 port hopping range (default '20000:30000', 'off' to disable)")
-	hyObfs := fs.String("hy2-obfs", "", "Hysteria2 salamander obfs password (or 'auto')")
+	hyPorts := fs.String(
+		"hy2-ports",
+		"",
+		"Hysteria2 port hopping range (default '20000:30000', 'off' to disable)",
+	)
+	hyObfs := fs.String(
+		"hy2-obfs",
+		"",
+		"Hysteria2 salamander obfs password (or 'auto')",
+	)
 	ipExp := fs.String("ip", "", "Export IP stack (4 or 6)")
-	vlessEnc := fs.Bool("vless-enc", false, "Enable Xray VLESS Encryption (disabled by default for client compatibility)")
-	noVlessEnc := fs.Bool("no-vless-enc", false, "Disable Xray VLESS Encryption")
-	hy2_block_private := fs.Bool("hy2-block-private", cfg.Hy2_block_private, "Reject private Hysteria2 destinations")
-	argo := fs.String("argo", "", "Cloudflare Argo target (vless-ws, vmess-ws, vless-xhttp, or off)")
-	argoDomain := fs.String("argo-domain", "", "Cloudflare Argo fixed tunnel domain")
-	argoToken := fs.String("argo-token", "", "Cloudflare Argo fixed tunnel token")
-	argoUDP := fs.Bool("argo-udp", cfg.ArgoUDP, "Use QUIC transport for cloudflared tunnel")
-	cfip := fs.String("cfip", "", "Cloudflare preferred IPs/hosts for Argo export (comma/space separated, or 'off')")
-	showQR := fs.Bool("qr", false, "Print terminal QR codes for generated node links")
+	vlessEnc := fs.Bool(
+		"vless-enc",
+		false,
+		"Enable Xray VLESS Encryption (disabled by default for client compatibility)",
+	)
+	noVlessEnc := fs.Bool(
+		"no-vless-enc",
+		false,
+		"Disable Xray VLESS Encryption",
+	)
+	hy2_block_private := fs.Bool(
+		"hy2-block-private",
+		cfg.Hy2_block_private,
+		"Reject private Hysteria2 destinations",
+	)
+	argo := fs.String(
+		"argo",
+		"",
+		"Cloudflare Argo target (vless-ws, vmess-ws, vless-xhttp, or off)",
+	)
+	argoDomain := fs.String(
+		"argo-domain",
+		"",
+		"Cloudflare Argo fixed tunnel domain",
+	)
+	argoToken := fs.String(
+		"argo-token",
+		"",
+		"Cloudflare Argo fixed tunnel token",
+	)
+	argoUDP := fs.Bool(
+		"argo-udp",
+		cfg.ArgoUDP,
+		"Use QUIC transport for cloudflared tunnel",
+	)
+	cfip := fs.String(
+		"cfip",
+		"",
+		"Cloudflare preferred IPs/hosts for Argo export (comma/space separated, or 'off')",
+	)
+	showQR := fs.Bool(
+		"qr",
+		false,
+		"Print terminal QR codes for generated node links",
+	)
 
 	if len(args) > 0 {
 		_ = fs.Parse(args)
@@ -368,7 +442,9 @@ func runUp(args []string) {
 	}
 	cfg.ArgoUDP = *argoUDP
 	if *cfip != "" {
-		if strings.EqualFold(strings.TrimSpace(*cfip), "off") || strings.EqualFold(strings.TrimSpace(*cfip), "none") || strings.TrimSpace(*cfip) == "-" {
+		if strings.EqualFold(strings.TrimSpace(*cfip), "off") ||
+			strings.EqualFold(strings.TrimSpace(*cfip), "none") ||
+			strings.TrimSpace(*cfip) == "-" {
 			cfg.CFIPs = nil
 		} else {
 			cfg.CFIPs = strings.Fields(strings.ReplaceAll(*cfip, ",", " "))
@@ -376,7 +452,10 @@ func runUp(args []string) {
 	}
 
 	if !cfg.HasXray() && !cfg.HasSingbox() {
-		fmt.Fprintln(os.Stderr, "Error: no protocols enabled. Run 'tunx init' or pass flags like 'tunx up --vless-reality 443 --hy2 8443 --sub 18080'.")
+		fmt.Fprintln(
+			os.Stderr,
+			"Error: no protocols enabled. Run 'tunx init' or pass flags like 'tunx up --vless-reality 443 --hy2 8443 --sub 18080'.",
+		)
 		os.Exit(1)
 	}
 
@@ -445,7 +524,9 @@ func runStatus(args []string) {
 	jh := filepath.Join(baseDir, "jh.txt")
 	b, err := os.ReadFile(jh)
 	if err != nil {
-		fmt.Println("No node summary found yet. Run 'tunx init' or 'tunx up' first.")
+		fmt.Println(
+			"No node summary found yet. Run 'tunx init' or 'tunx up' first.",
+		)
 		return
 	}
 	fmt.Print(string(b))
@@ -462,8 +543,10 @@ func printSummaryQR(jhPath string) {
 	for _, line := range strings.Split(string(b), "\n") {
 		line = strings.TrimSpace(line)
 		if strings.HasPrefix(line, "vless://") || strings.HasPrefix(line, "vmess://") ||
-			strings.HasPrefix(line, "hysteria2://") || strings.HasPrefix(line, "tuic://") ||
-			strings.HasPrefix(line, "anytls://") || strings.HasPrefix(line, "ss://") ||
+			strings.HasPrefix(line, "hysteria2://") ||
+			strings.HasPrefix(line, "tuic://") ||
+			strings.HasPrefix(line, "anytls://") ||
+			strings.HasPrefix(line, "ss://") ||
 			strings.HasPrefix(line, "socks://") {
 			code, err := qr.RenderTerminal(line)
 			if err != nil {
@@ -471,7 +554,8 @@ func printSummaryQR(jhPath string) {
 				continue
 			}
 			label := line
-			if idx := strings.LastIndex(line, "#"); idx >= 0 && idx+1 < len(line) {
+			if idx := strings.LastIndex(line, "#"); idx >= 0 &&
+				idx+1 < len(line) {
 				label = line[idx+1:]
 			}
 			fmt.Printf("\n=== QR: %s ===\n%s", label, code)
@@ -511,7 +595,8 @@ func restartServices(baseDir string) error {
 			return err
 		}
 	}
-	if fc, err := config.LoadFileConfig(baseDir); err == nil && fc.Subscription.Enabled {
+	if fc, err := config.LoadFileConfig(baseDir); err == nil &&
+		fc.Subscription.Enabled {
 		if exe, err := os.Executable(); err == nil && exe != "" {
 			if err := core.StartService("tunx-sub", exe, []string{"serve-sub"}); err != nil {
 				return err
@@ -596,7 +681,10 @@ func runUninstall(args []string, force bool) {
 
 	if !force {
 		reader := bufio.NewReader(os.Stdin)
-		ans := prompt(reader, fmt.Sprintf("Stop all services and delete %s? [y/N]: ", baseDir))
+		ans := prompt(
+			reader,
+			fmt.Sprintf("Stop all services and delete %s? [y/N]: ", baseDir),
+		)
 		if !strings.EqualFold(ans, "y") && !strings.EqualFold(ans, "yes") {
 			fmt.Println("Cancelled.")
 			return
@@ -619,13 +707,20 @@ func mustUpgrade(kind string) {
 	case "sing-box":
 		p, err := core.EnsureSingbox(baseDir, true)
 		fatalIf(err)
-		fmt.Println("[OK] Sing-box binary ready on disk. Restart to activate:", p)
+		fmt.Println(
+			"[OK] Sing-box binary ready on disk. Restart to activate:",
+			p,
+		)
 	case "cloudflared":
 		p, err := core.EnsureCloudflared(baseDir, true)
 		fatalIf(err)
 		fmt.Println("[OK] Upgraded cloudflared:", p)
 	default:
-		fmt.Fprintf(os.Stderr, "Unknown core %q (supported: xray, sing-box, cloudflared)\n", kind)
+		fmt.Fprintf(
+			os.Stderr,
+			"Unknown core %q (supported: xray, sing-box, cloudflared)\n",
+			kind,
+		)
 		os.Exit(1)
 	}
 }
@@ -664,22 +759,37 @@ func runUI(args []string) {
 }
 
 func autoSelectSNI() (string, error) {
-	fmt.Println("Scanning local /24 subnet for Reality SNI candidates (TLS 1.3 + h2, non-CDN)...")
+	fmt.Println(
+		"Scanning local /24 subnet for Reality SNI candidates (TLS 1.3 + h2, non-CDN)...",
+	)
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
 	best, err := reality.SelectBestSNI(ctx, reality.ScanOptions{})
 	if err != nil {
 		return "", err
 	}
-	fmt.Printf("[OK] Selected Reality SNI: %s (%s, %s, HTTP %d)\n",
-		best.Domain, best.IP, best.Latency.Round(time.Millisecond), best.HTTPStatus)
+	fmt.Printf(
+		"[OK] Selected Reality SNI: %s (%s, %s, HTTP %d)\n",
+		best.Domain,
+		best.IP,
+		best.Latency.Round(time.Millisecond),
+		best.HTTPStatus,
+	)
 	return best.Domain, nil
 }
 
 func runScanSNI(args []string) {
 	fs := flag.NewFlagSet("scan-sni", flag.ExitOnError)
-	ipFlag := fs.String("ip", "", "Public IPv4 address (auto-detected if omitted)")
-	conc := fs.Int("concurrency", 15, "Max concurrent TLS probes (capped at 20)")
+	ipFlag := fs.String(
+		"ip",
+		"",
+		"Public IPv4 address (auto-detected if omitted)",
+	)
+	conc := fs.Int(
+		"concurrency",
+		15,
+		"Max concurrent TLS probes (capped at 20)",
+	)
 	top := fs.Int("top", 10, "Max candidates to display")
 	if len(args) > 0 {
 		_ = fs.Parse(args)
@@ -696,7 +806,9 @@ func runScanSNI(args []string) {
 	fatalIf(err)
 
 	if len(candidates) == 0 {
-		fmt.Println("No suitable TLS 1.3 + h2 non-CDN candidates found in local /24.")
+		fmt.Println(
+			"No suitable TLS 1.3 + h2 non-CDN candidates found in local /24.",
+		)
 		return
 	}
 
@@ -704,10 +816,23 @@ func runScanSNI(args []string) {
 	if *top > 0 && *top < limit {
 		limit = *top
 	}
-	fmt.Printf("%-16s %-30s %-10s %-6s %s\n", "IP", "DOMAIN", "LATENCY", "HTTP", "ISSUER")
+	fmt.Printf(
+		"%-16s %-30s %-10s %-6s %s\n",
+		"IP",
+		"DOMAIN",
+		"LATENCY",
+		"HTTP",
+		"ISSUER",
+	)
 	for _, c := range candidates[:limit] {
-		fmt.Printf("%-16s %-30s %-10s %-6d %s\n",
-			c.IP, c.Domain, c.Latency.Round(time.Millisecond), c.HTTPStatus, c.Issuer)
+		fmt.Printf(
+			"%-16s %-30s %-10s %-6d %s\n",
+			c.IP,
+			c.Domain,
+			c.Latency.Round(time.Millisecond),
+			c.HTTPStatus,
+			c.Issuer,
+		)
 	}
 }
 

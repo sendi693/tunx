@@ -52,7 +52,9 @@ func SelectBestSNI(ctx context.Context, opts ScanOptions) (Candidate, error) {
 		return Candidate{}, err
 	}
 	if len(candidates) == 0 {
-		return Candidate{}, errors.New("no suitable TLS 1.3 + h2 non-CDN candidate found in local /24")
+		return Candidate{}, errors.New(
+			"no suitable TLS 1.3 + h2 non-CDN candidate found in local /24",
+		)
 	}
 	return candidates[0], nil
 }
@@ -135,7 +137,12 @@ func ScanSubnet(ctx context.Context, opts ScanOptions) ([]Candidate, error) {
 	return results, nil
 }
 
-func probeNeighbor(ctx context.Context, ip string, port int, timeout time.Duration) (Candidate, bool) {
+func probeNeighbor(
+	ctx context.Context,
+	ip string,
+	port int,
+	timeout time.Duration,
+) (Candidate, bool) {
 	addr := net.JoinHostPort(ip, fmt.Sprintf("%d", port))
 	dialer := &net.Dialer{Timeout: timeout}
 
@@ -161,7 +168,8 @@ func probeNeighbor(ctx context.Context, ip string, port int, timeout time.Durati
 	state := conn.ConnectionState()
 	_ = conn.Close()
 
-	if state.Version != tls.VersionTLS13 || state.NegotiatedProtocol != "h2" || len(state.PeerCertificates) == 0 {
+	if state.Version != tls.VersionTLS13 || state.NegotiatedProtocol != "h2" ||
+		len(state.PeerCertificates) == 0 {
 		return Candidate{}, false
 	}
 
@@ -205,7 +213,10 @@ func probeNeighbor(ctx context.Context, ip string, port int, timeout time.Durati
 	}, true
 }
 
-func validateCertAndPickDomains(cert *x509.Certificate, now time.Time) ([]string, bool) {
+func validateCertAndPickDomains(
+	cert *x509.Certificate,
+	now time.Time,
+) ([]string, bool) {
 	if now.Before(cert.NotBefore) || now.After(cert.NotAfter) {
 		return nil, false
 	}
@@ -213,7 +224,9 @@ func validateCertAndPickDomains(cert *x509.Certificate, now time.Time) ([]string
 		return nil, false
 	}
 
-	meta := strings.ToLower(cert.Subject.String() + " " + strings.Join(cert.DNSNames, " "))
+	meta := strings.ToLower(
+		cert.Subject.String() + " " + strings.Join(cert.DNSNames, " "),
+	)
 	for _, kw := range excludedKeywords {
 		if strings.Contains(meta, kw) {
 			return nil, false
@@ -228,7 +241,8 @@ func validateCertAndPickDomains(cert *x509.Certificate, now time.Time) ([]string
 	var domains []string
 	for _, d := range candidates {
 		d = strings.TrimSpace(strings.ToLower(d))
-		if d == "" || strings.HasPrefix(d, "*") || !strings.Contains(d, ".") || net.ParseIP(d) != nil {
+		if d == "" || strings.HasPrefix(d, "*") || !strings.Contains(d, ".") ||
+			net.ParseIP(d) != nil {
 			continue
 		}
 		if _, dup := seen[d]; dup {
@@ -243,7 +257,11 @@ func validateCertAndPickDomains(cert *x509.Certificate, now time.Time) ([]string
 	return domains, true
 }
 
-func domainResolvesToIP(ctx context.Context, domain, expectedIP string, timeout time.Duration) bool {
+func domainResolvesToIP(
+	ctx context.Context,
+	domain, expectedIP string,
+	timeout time.Duration,
+) bool {
 	rCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	addrs, err := net.DefaultResolver.LookupIPAddr(rCtx, domain)
@@ -258,7 +276,13 @@ func domainResolvesToIP(ctx context.Context, domain, expectedIP string, timeout 
 	return false
 }
 
-func checkDirectHTTPS(ctx context.Context, ip string, port int, domain string, timeout time.Duration) (int, bool) {
+func checkDirectHTTPS(
+	ctx context.Context,
+	ip string,
+	port int,
+	domain string,
+	timeout time.Duration,
+) (int, bool) {
 	addr := net.JoinHostPort(ip, fmt.Sprintf("%d", port))
 	tr := &http.Transport{
 		DialContext: func(c context.Context, network, _ string) (net.Conn, error) {
@@ -280,7 +304,12 @@ func checkDirectHTTPS(ctx context.Context, ip string, port int, domain string, t
 		},
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+domain+"/", nil)
+	req, err := http.NewRequestWithContext(
+		ctx,
+		http.MethodGet,
+		"https://"+domain+"/",
+		nil,
+	)
 	if err != nil {
 		return 0, false
 	}
@@ -297,13 +326,16 @@ func checkDirectHTTPS(ctx context.Context, ip string, port int, domain string, t
 }
 
 func isValidDirectHTTPSResponse(resp *http.Response) bool {
-	if resp == nil || resp.ProtoMajor != 2 || resp.TLS == nil || resp.TLS.Version != tls.VersionTLS13 {
+	if resp == nil || resp.ProtoMajor != 2 || resp.TLS == nil ||
+		resp.TLS.Version != tls.VersionTLS13 {
 		return false
 	}
 	if isCDNResponse(resp.Header) {
 		return false
 	}
-	return resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusMovedPermanently || resp.StatusCode == http.StatusFound
+	return resp.StatusCode == http.StatusOK ||
+		resp.StatusCode == http.StatusMovedPermanently ||
+		resp.StatusCode == http.StatusFound
 }
 
 func isCDNResponse(h http.Header) bool {

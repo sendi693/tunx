@@ -35,7 +35,8 @@ func TestSaveAndLoadFileConfig(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadFileConfig: %v", err)
 	}
-	if fc.Protocols["vless_reality"] != 443 || fc.Protocols["hysteria2"] != 8443 {
+	if fc.Protocols["vless_reality"] != 443 ||
+		fc.Protocols["hysteria2"] != 8443 {
 		t.Fatalf("unexpected protocols: %+v", fc.Protocols)
 	}
 	if fc.Argo != nil {
@@ -52,7 +53,9 @@ func TestSaveAndLoadFileConfig(t *testing.T) {
 	if err := ApplyFileConfig(cfg2, fc); err != nil {
 		t.Fatalf("ApplyFileConfig: %v", err)
 	}
-	if cfg2.Ports[ProtoVLPT] != 443 || cfg2.Ports[ProtoHYPT] != 8443 || !cfg2.SubEnabled || cfg2.SubPort != 18080 {
+	if cfg2.Ports[ProtoVLPT] != 443 || cfg2.Ports[ProtoHYPT] != 8443 ||
+		!cfg2.SubEnabled ||
+		cfg2.SubPort != 18080 {
 		t.Fatalf("ApplyFileConfig mismatch: %+v", cfg2)
 	}
 	if cfg2.Passwords[ProtoHYPT] == "" {
@@ -123,7 +126,10 @@ func TestFileConfigArgoOmitEmptyAndRoundTrip(t *testing.T) {
 		t.Fatalf("marshal empty argo: %v", err)
 	}
 	if strings.Contains(string(rawEmpty), `"argo"`) {
-		t.Fatalf("expected \"argo\" to be omitted when nil, got: %s", string(rawEmpty))
+		t.Fatalf(
+			"expected \"argo\" to be omitted when nil, got: %s",
+			string(rawEmpty),
+		)
 	}
 
 	// 2. SaveToFile with no Argo settings must also omit "argo" in tunx.json.
@@ -147,7 +153,10 @@ func TestFileConfigArgoOmitEmptyAndRoundTrip(t *testing.T) {
 		t.Fatalf("ReadFile(no argo): %v", err)
 	}
 	if strings.Contains(string(diskNoArgo), `"argo"`) {
-		t.Fatalf("expected tunx.json to omit \"argo\", got:\n%s", string(diskNoArgo))
+		t.Fatalf(
+			"expected tunx.json to omit \"argo\", got:\n%s",
+			string(diskNoArgo),
+		)
 	}
 
 	// 3. SaveToFile -> LoadFileConfig -> ApplyFileConfig with Argo settings round-trips cleanly.
@@ -171,7 +180,10 @@ func TestFileConfigArgoOmitEmptyAndRoundTrip(t *testing.T) {
 		t.Fatalf("ReadFile(with argo): %v", err)
 	}
 	if !strings.Contains(string(diskWithArgo), `"argo"`) {
-		t.Fatalf("expected tunx.json to contain \"argo\", got:\n%s", string(diskWithArgo))
+		t.Fatalf(
+			"expected tunx.json to contain \"argo\", got:\n%s",
+			string(diskWithArgo),
+		)
 	}
 
 	loaded, err := LoadFileConfig(tmp2)
@@ -198,7 +210,12 @@ func TestFileConfigArgoOmitEmptyAndRoundTrip(t *testing.T) {
 	}
 	if applied.ArgoProto != string(ProtoVWPT) || !applied.ArgoUDP ||
 		applied.ArgoDomain != "ws.example.com" || applied.ArgoToken != "secret-token" {
-		t.Fatalf("ApplyFileConfig argo mismatch: proto=%q udp=%v domain=%q token=%q",
-			applied.ArgoProto, applied.ArgoUDP, applied.ArgoDomain, applied.ArgoToken)
+		t.Fatalf(
+			"ApplyFileConfig argo mismatch: proto=%q udp=%v domain=%q token=%q",
+			applied.ArgoProto,
+			applied.ArgoUDP,
+			applied.ArgoDomain,
+			applied.ArgoToken,
+		)
 	}
 }

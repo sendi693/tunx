@@ -46,7 +46,12 @@ func EnsureKeys(cfg *config.Config, sbBin string) (*Keys, error) {
 			if len(parts) != 2 {
 				continue
 			}
-			key, val := strings.TrimSpace(parts[0]), strings.Trim(strings.TrimSpace(parts[1]), `"`)
+			key, val := strings.TrimSpace(
+				parts[0],
+			), strings.Trim(
+				strings.TrimSpace(parts[1]),
+				`"`,
+			)
 			if strings.Contains(key, "PrivateKey") {
 				k.PrivateKey = val
 			} else if strings.Contains(key, "PublicKey") {
@@ -56,23 +61,44 @@ func EnsureKeys(cfg *config.Config, sbBin string) (*Keys, error) {
 		var sid [4]byte
 		_, _ = rand.Read(sid[:])
 		k.ShortID = hex.EncodeToString(sid[:])
-		_ = os.WriteFile(filepath.Join(kdir, "private_key"), []byte(k.PrivateKey+"\n"), 0o600)
-		_ = os.WriteFile(filepath.Join(kdir, "public_key"), []byte(k.PublicKey+"\n"), 0o644)
-		_ = os.WriteFile(filepath.Join(kdir, "short_id"), []byte(k.ShortID+"\n"), 0o644)
+		_ = os.WriteFile(
+			filepath.Join(kdir, "private_key"),
+			[]byte(k.PrivateKey+"\n"),
+			0o600,
+		)
+		_ = os.WriteFile(
+			filepath.Join(kdir, "public_key"),
+			[]byte(k.PublicKey+"\n"),
+			0o644,
+		)
+		_ = os.WriteFile(
+			filepath.Join(kdir, "short_id"),
+			[]byte(k.ShortID+"\n"),
+			0o644,
+		)
 	}
 
-	if (cfg.Ports[config.ProtoSSPT] > 0 || cfg.Ports[config.ProtoSTPT] > 0) && k.SS2022Key == "" {
+	if (cfg.Ports[config.ProtoSSPT] > 0 || cfg.Ports[config.ProtoSTPT] > 0) &&
+		k.SS2022Key == "" {
 		var raw [16]byte
 		_, _ = rand.Read(raw[:])
 		k.SS2022Key = base64.StdEncoding.EncodeToString(raw[:])
-		_ = os.WriteFile(filepath.Join(cfg.BaseDir, "sskey"), []byte(k.SS2022Key+"\n"), 0o600)
+		_ = os.WriteFile(
+			filepath.Join(cfg.BaseDir, "sskey"),
+			[]byte(k.SS2022Key+"\n"),
+			0o600,
+		)
 	}
 
 	return k, nil
 }
 
 // BuildConfig constructs a spec-compliant Sing-box configuration.
-func BuildConfig(cfg *config.Config, keys *Keys, certFile, keyFile string) *Config {
+func BuildConfig(
+	cfg *config.Config,
+	keys *Keys,
+	certFile, keyFile string,
+) *Config {
 	inbounds := make([]Inbound, 0)
 	argoProto, _ := config.NormalizeArgoProto(cfg.ArgoProto)
 
@@ -98,11 +124,19 @@ func BuildConfig(cfg *config.Config, keys *Keys, certFile, keyFile string) *Conf
 
 	if port := cfg.Ports[config.ProtoHYPT]; port > 0 {
 		hy2 := Inbound{
-			Type:                  "hysteria2",
-			Tag:                   hy2_inbound_tag,
-			Listen:                "::",
-			ListenPort:            port,
-			Users:                 []User{{Password: credOrFallback(cfg.Passwords, config.ProtoHYPT, cfg.UUID)}},
+			Type:       "hysteria2",
+			Tag:        hy2_inbound_tag,
+			Listen:     "::",
+			ListenPort: port,
+			Users: []User{
+				{
+					Password: credOrFallback(
+						cfg.Passwords,
+						config.ProtoHYPT,
+						cfg.UUID,
+					),
+				},
+			},
 			IgnoreClientBandwidth: boolPtr(false),
 			TLS: &TLS{
 				Enabled:         true,
@@ -125,11 +159,20 @@ func BuildConfig(cfg *config.Config, keys *Keys, certFile, keyFile string) *Conf
 
 	if port := cfg.Ports[config.ProtoTUPT]; port > 0 {
 		inbounds = append(inbounds, Inbound{
-			Type:              "tuic",
-			Tag:               "tuic5-sb",
-			Listen:            "::",
-			ListenPort:        port,
-			Users:             []User{{UUID: cfg.UUID, Password: credOrFallback(cfg.Passwords, config.ProtoTUPT, cfg.UUID)}},
+			Type:       "tuic",
+			Tag:        "tuic5-sb",
+			Listen:     "::",
+			ListenPort: port,
+			Users: []User{
+				{
+					UUID: cfg.UUID,
+					Password: credOrFallback(
+						cfg.Passwords,
+						config.ProtoTUPT,
+						cfg.UUID,
+					),
+				},
+			},
 			CongestionControl: "bbr",
 			TLS: &TLS{
 				Enabled:         true,
@@ -154,11 +197,19 @@ func BuildConfig(cfg *config.Config, keys *Keys, certFile, keyFile string) *Conf
 
 	if port := cfg.Ports[config.ProtoANPT]; port > 0 {
 		inbounds = append(inbounds, Inbound{
-			Type:          "anytls",
-			Tag:           "anytls-sb",
-			Listen:        "::",
-			ListenPort:    port,
-			Users:         []User{{Password: credOrFallback(cfg.Passwords, config.ProtoANPT, cfg.UUID)}},
+			Type:       "anytls",
+			Tag:        "anytls-sb",
+			Listen:     "::",
+			ListenPort: port,
+			Users: []User{
+				{
+					Password: credOrFallback(
+						cfg.Passwords,
+						config.ProtoANPT,
+						cfg.UUID,
+					),
+				},
+			},
 			PaddingScheme: anytlsPadding,
 			TLS: &TLS{
 				Enabled:         true,
@@ -170,11 +221,19 @@ func BuildConfig(cfg *config.Config, keys *Keys, certFile, keyFile string) *Conf
 
 	if port := cfg.Ports[config.ProtoARPT]; port > 0 {
 		inbounds = append(inbounds, Inbound{
-			Type:          "anytls",
-			Tag:           "anyreality-sb",
-			Listen:        "::",
-			ListenPort:    port,
-			Users:         []User{{Password: credOrFallback(cfg.Passwords, config.ProtoARPT, cfg.UUID)}},
+			Type:       "anytls",
+			Tag:        "anyreality-sb",
+			Listen:     "::",
+			ListenPort: port,
+			Users: []User{
+				{
+					Password: credOrFallback(
+						cfg.Passwords,
+						config.ProtoARPT,
+						cfg.UUID,
+					),
+				},
+			},
 			PaddingScheme: anytlsPadding,
 			TLS: &TLS{
 				Enabled:    true,
@@ -199,8 +258,16 @@ func BuildConfig(cfg *config.Config, keys *Keys, certFile, keyFile string) *Conf
 			Listen:     "::",
 			ListenPort: port,
 			Users: []User{{
-				Username: credOrFallback(cfg.Usernames, config.ProtoNVPT, cfg.UUID),
-				Password: credOrFallback(cfg.Passwords, config.ProtoNVPT, cfg.UUID),
+				Username: credOrFallback(
+					cfg.Usernames,
+					config.ProtoNVPT,
+					cfg.UUID,
+				),
+				Password: credOrFallback(
+					cfg.Passwords,
+					config.ProtoNVPT,
+					cfg.UUID,
+				),
 			}},
 			TLS: &TLS{
 				Enabled:         true,
@@ -228,8 +295,16 @@ func BuildConfig(cfg *config.Config, keys *Keys, certFile, keyFile string) *Conf
 			Listen:     "::",
 			ListenPort: port,
 			Users: []User{{
-				Username: credOrFallback(cfg.Usernames, config.ProtoSOPT, cfg.UUID),
-				Password: credOrFallback(cfg.Passwords, config.ProtoSOPT, cfg.UUID),
+				Username: credOrFallback(
+					cfg.Usernames,
+					config.ProtoSOPT,
+					cfg.UUID,
+				),
+				Password: credOrFallback(
+					cfg.Passwords,
+					config.ProtoSOPT,
+					cfg.UUID,
+				),
 			}},
 		})
 	}
@@ -261,7 +336,15 @@ func BuildConfig(cfg *config.Config, keys *Keys, certFile, keyFile string) *Conf
 			Tag:        "trojan-sb",
 			Listen:     "::",
 			ListenPort: port,
-			Users:      []User{{Password: credOrFallback(cfg.Passwords, config.ProtoTRPT, cfg.UUID)}},
+			Users: []User{
+				{
+					Password: credOrFallback(
+						cfg.Passwords,
+						config.ProtoTRPT,
+						cfg.UUID,
+					),
+				},
+			},
 			TLS: &TLS{
 				Enabled:         true,
 				CertificatePath: certFile,
@@ -287,7 +370,15 @@ func BuildConfig(cfg *config.Config, keys *Keys, certFile, keyFile string) *Conf
 			Listen:     "::",
 			ListenPort: port,
 			Version:    3,
-			Users:      []User{{Password: credOrFallback(cfg.Passwords, config.ProtoSTPT, cfg.UUID)}},
+			Users: []User{
+				{
+					Password: credOrFallback(
+						cfg.Passwords,
+						config.ProtoSTPT,
+						cfg.UUID,
+					),
+				},
+			},
 			Handshake: &Handshake{
 				Server:     cfg.RealitySNI,
 				ServerPort: 443,
@@ -304,8 +395,16 @@ func BuildConfig(cfg *config.Config, keys *Keys, certFile, keyFile string) *Conf
 			Listen:     "::",
 			ListenPort: port,
 			Users: []User{{
-				Username: credOrFallback(cfg.Usernames, config.ProtoMXPT, cfg.UUID),
-				Password: credOrFallback(cfg.Passwords, config.ProtoMXPT, cfg.UUID),
+				Username: credOrFallback(
+					cfg.Usernames,
+					config.ProtoMXPT,
+					cfg.UUID,
+				),
+				Password: credOrFallback(
+					cfg.Passwords,
+					config.ProtoMXPT,
+					cfg.UUID,
+				),
 			}},
 		})
 	}
@@ -317,8 +416,16 @@ func BuildConfig(cfg *config.Config, keys *Keys, certFile, keyFile string) *Conf
 			Listen:     "::",
 			ListenPort: port,
 			Users: []User{{
-				Username: credOrFallback(cfg.Usernames, config.ProtoHTPT, cfg.UUID),
-				Password: credOrFallback(cfg.Passwords, config.ProtoHTPT, cfg.UUID),
+				Username: credOrFallback(
+					cfg.Usernames,
+					config.ProtoHTPT,
+					cfg.UUID,
+				),
+				Password: credOrFallback(
+					cfg.Passwords,
+					config.ProtoHTPT,
+					cfg.UUID,
+				),
 			}},
 			TLS: &TLS{
 				Enabled:         true,
@@ -332,7 +439,12 @@ func BuildConfig(cfg *config.Config, keys *Keys, certFile, keyFile string) *Conf
 		{Action: "sniff", Inbound: []string{hy2_inbound_tag}, Invert: true},
 		{Action: "resolve", Strategy: cfg.WarpPolicy.SingboxStrat},
 		{
-			IPCIDR: []string{"127.0.0.0/8", "::1/128", "169.254.0.0/16", "fe80::/10"},
+			IPCIDR: []string{
+				"127.0.0.0/8",
+				"::1/128",
+				"169.254.0.0/16",
+				"fe80::/10",
+			},
 			Action: "reject",
 		},
 	}
@@ -396,7 +508,11 @@ func BuildConfig(cfg *config.Config, keys *Keys, certFile, keyFile string) *Conf
 }
 
 // WriteConfig serializes sb.json cleanly with indentation.
-func WriteConfig(cfg *config.Config, keys *Keys, certFile, keyFile string) (string, error) {
+func WriteConfig(
+	cfg *config.Config,
+	keys *Keys,
+	certFile, keyFile string,
+) (string, error) {
 	doc := BuildConfig(cfg, keys, certFile, keyFile)
 	data, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
@@ -409,7 +525,11 @@ func WriteConfig(cfg *config.Config, keys *Keys, certFile, keyFile string) (stri
 	return outPath, nil
 }
 
-func credOrFallback(m map[config.ProtoKey]string, k config.ProtoKey, fallback string) string {
+func credOrFallback(
+	m map[config.ProtoKey]string,
+	k config.ProtoKey,
+	fallback string,
+) string {
 	if v := m[k]; v != "" {
 		return v
 	}

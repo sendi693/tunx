@@ -35,8 +35,10 @@ func EnsureKeys(cfg *config.Config, xrayBin string) (*Keys, error) {
 		Encryption: readTrim(filepath.Join(kdir, "enkey")),
 	}
 
-	need_reality := cfg.Ports[config.ProtoVLPT] > 0 || cfg.Ports[config.ProtoXHPT] > 0 ||
-		cfg.Ports[config.ProtoVGRT] > 0 || cfg.Ports[config.ProtoTRRP] > 0
+	need_reality := cfg.Ports[config.ProtoVLPT] > 0 ||
+		cfg.Ports[config.ProtoXHPT] > 0 ||
+		cfg.Ports[config.ProtoVGRT] > 0 ||
+		cfg.Ports[config.ProtoTRRP] > 0
 	if need_reality && (k.PrivateKey == "" || k.PublicKey == "") {
 		out, err := exec.Command(xrayBin, "x25519").Output()
 		if err != nil {
@@ -51,7 +53,8 @@ func EnsureKeys(cfg *config.Config, xrayBin string) (*Keys, error) {
 			switch {
 			case strings.Contains(key, "PrivateKey"):
 				k.PrivateKey = val
-			case strings.Contains(key, "Password"), strings.Contains(key, "PublicKey"):
+			case strings.Contains(key, "Password"),
+				strings.Contains(key, "PublicKey"):
 				k.PublicKey = val
 			}
 		}
@@ -76,9 +79,10 @@ func EnsureKeys(cfg *config.Config, xrayBin string) (*Keys, error) {
 		}
 	}
 
-	needEnc := cfg.VLESSEnc && (cfg.Ports[config.ProtoVLPT] > 0 || cfg.Ports[config.ProtoXHPT] > 0 ||
-		cfg.Ports[config.ProtoVXPT] > 0 || cfg.Ports[config.ProtoVWPT] > 0 ||
-		cfg.Ports[config.ProtoVWST] > 0 || cfg.Ports[config.ProtoVGRT] > 0 || cfg.Ports[config.ProtoVHPT] > 0)
+	needEnc := cfg.VLESSEnc &&
+		(cfg.Ports[config.ProtoVLPT] > 0 || cfg.Ports[config.ProtoXHPT] > 0 ||
+			cfg.Ports[config.ProtoVXPT] > 0 || cfg.Ports[config.ProtoVWPT] > 0 ||
+			cfg.Ports[config.ProtoVWST] > 0 || cfg.Ports[config.ProtoVGRT] > 0 || cfg.Ports[config.ProtoVHPT] > 0)
 	if !cfg.VLESSEnc {
 		k.Decryption = "none"
 		k.Encryption = "none"
@@ -114,7 +118,11 @@ func EnsureKeys(cfg *config.Config, xrayBin string) (*Keys, error) {
 }
 
 // BuildConfig constructs a spec-compliant Xray-core configuration.
-func BuildConfig(cfg *config.Config, keys *Keys, certFile, keyFile string) *Config {
+func BuildConfig(
+	cfg *config.Config,
+	keys *Keys,
+	certFile, keyFile string,
+) *Config {
 	inbounds := []Inbound{}
 	argoProto, _ := config.NormalizeArgoProto(cfg.ArgoProto)
 
@@ -214,10 +222,32 @@ func BuildConfig(cfg *config.Config, keys *Keys, certFile, keyFile string) *Conf
 	}
 
 	if port := cfg.Ports[config.ProtoXUPT]; port > 0 {
-		inbounds = append(inbounds, buildXHTTPTLS("xhttp-h3", port, cfg.UUID, "/"+cfg.UUID+"-xu", []string{"h3"}, certFile, keyFile))
+		inbounds = append(
+			inbounds,
+			buildXHTTPTLS(
+				"xhttp-h3",
+				port,
+				cfg.UUID,
+				"/"+cfg.UUID+"-xu",
+				[]string{"h3"},
+				certFile,
+				keyFile,
+			),
+		)
 	}
 	if port := cfg.Ports[config.ProtoXCPT]; port > 0 {
-		inbounds = append(inbounds, buildXHTTPTLS("xhttp-h23", port, cfg.UUID, "/"+cfg.UUID+"-xc", []string{"h2", "http/1.1"}, certFile, keyFile))
+		inbounds = append(
+			inbounds,
+			buildXHTTPTLS(
+				"xhttp-h23",
+				port,
+				cfg.UUID,
+				"/"+cfg.UUID+"-xc",
+				[]string{"h2", "http/1.1"},
+				certFile,
+				keyFile,
+			),
+		)
 	}
 
 	if port := cfg.Ports[config.ProtoVWST]; port > 0 {
@@ -329,8 +359,13 @@ func BuildConfig(cfg *config.Config, keys *Keys, certFile, keyFile string) *Conf
 
 	rules := []Rule{
 		{
-			Type:        "field",
-			IP:          []string{"127.0.0.0/8", "::1/128", "169.254.0.0/16", "fe80::/10"},
+			Type: "field",
+			IP: []string{
+				"127.0.0.0/8",
+				"::1/128",
+				"169.254.0.0/16",
+				"fe80::/10",
+			},
 			OutboundTag: "block",
 		},
 	}
@@ -389,7 +424,11 @@ func BuildConfig(cfg *config.Config, keys *Keys, certFile, keyFile string) *Conf
 }
 
 // WriteConfig serializes xr.json cleanly with indentation.
-func WriteConfig(cfg *config.Config, keys *Keys, certFile, keyFile string) (string, error) {
+func WriteConfig(
+	cfg *config.Config,
+	keys *Keys,
+	certFile, keyFile string,
+) (string, error) {
 	doc := BuildConfig(cfg, keys, certFile, keyFile)
 	data, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
@@ -431,7 +470,13 @@ func newRealitySettings(sni string, keys *Keys) *RealitySettings {
 	}
 }
 
-func buildXHTTPTLS(tag string, port int, uuid, path string, alpn []string, certFile, keyFile string) Inbound {
+func buildXHTTPTLS(
+	tag string,
+	port int,
+	uuid, path string,
+	alpn []string,
+	certFile, keyFile string,
+) Inbound {
 	return Inbound{
 		Tag:      tag,
 		Listen:   "::",

@@ -41,10 +41,17 @@ func DetectPublicIP(ctx context.Context, family string) (string, error) {
 		}
 		lastErr = err
 	}
-	return "", fmt.Errorf("detect public IP (set SERVER_IP to override): %w", lastErr)
+	return "", fmt.Errorf(
+		"detect public IP (set SERVER_IP to override): %w",
+		lastErr,
+	)
 }
 
-func fetchIP(ctx context.Context, c *http.Client, endpoint string) (net.IP, error) {
+func fetchIP(
+	ctx context.Context,
+	c *http.Client,
+	endpoint string,
+) (net.IP, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return nil, err

@@ -83,10 +83,19 @@ func Serve(listenAddr, baseDir string, hooks Hooks) error {
 		}
 	}
 	handler := NewHandlerWithToken(baseDir, hooks, token, allowedHosts...)
-	fmt.Printf("tunx Web UI listening on http://%s/?token=%s\n", listenAddr, token)
-	if strings.HasPrefix(listenAddr, "127.0.0.1:") || strings.HasPrefix(listenAddr, "localhost:") {
+	fmt.Printf(
+		"tunx Web UI listening on http://%s/?token=%s\n",
+		listenAddr,
+		token,
+	)
+	if strings.HasPrefix(listenAddr, "127.0.0.1:") ||
+		strings.HasPrefix(listenAddr, "localhost:") {
 		port := strings.SplitN(listenAddr, ":", 2)[1]
-		fmt.Printf("SSH tunnel tip: ssh -L %s:%s root@<your-vps-ip>\n", port, listenAddr)
+		fmt.Printf(
+			"SSH tunnel tip: ssh -L %s:%s root@<your-vps-ip>\n",
+			port,
+			listenAddr,
+		)
 	}
 	srv := &http.Server{
 		Addr:              listenAddr,
@@ -110,7 +119,12 @@ func NewHandler(baseDir string, hooks Hooks) http.Handler {
 }
 
 // NewHandlerWithToken constructs the HTTP handler secured with token and Host/CSRF defenses.
-func NewHandlerWithToken(baseDir string, hooks Hooks, token string, extraAllowedHosts ...string) http.Handler {
+func NewHandlerWithToken(
+	baseDir string,
+	hooks Hooks,
+	token string,
+	extraAllowedHosts ...string,
+) http.Handler {
 	if token == "" {
 		var err error
 		token, err = generateToken()
@@ -192,33 +206,40 @@ func NewHandlerWithToken(baseDir string, hooks Hooks, token string, extraAllowed
 		_, _ = w.Write([]byte(svg))
 	})
 
-	mux.HandleFunc("/api/scan-sni", func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost {
-			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-			return
-		}
-		ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
-		defer cancel()
-		cands, err := reality.ScanSubnet(ctx, reality.ScanOptions{})
-		if err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-			return
-		}
-		out := make([]scanCandidate, 0, len(cands))
-		for i, c := range cands {
-			if i >= 12 {
-				break
+	mux.HandleFunc(
+		"/api/scan-sni",
+		func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodPost {
+				http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+				return
 			}
-			out = append(out, scanCandidate{
-				IP:         c.IP,
-				Domain:     c.Domain,
-				LatencyMs:  c.Latency.Milliseconds(),
-				HTTPStatus: c.HTTPStatus,
-				Issuer:     c.Issuer,
-			})
-		}
-		writeJSON(w, http.StatusOK, map[string]any{"candidates": out})
-	})
+			ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
+			defer cancel()
+			cands, err := reality.ScanSubnet(ctx, reality.ScanOptions{})
+			if err != nil {
+				writeJSON(
+					w,
+					http.StatusBadRequest,
+					map[string]string{"error": err.Error()},
+				)
+				return
+			}
+			out := make([]scanCandidate, 0, len(cands))
+			for i, c := range cands {
+				if i >= 12 {
+					break
+				}
+				out = append(out, scanCandidate{
+					IP:         c.IP,
+					Domain:     c.Domain,
+					LatencyMs:  c.Latency.Milliseconds(),
+					HTTPStatus: c.HTTPStatus,
+					Issuer:     c.Issuer,
+				})
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"candidates": out})
+		},
+	)
 
 	mux.HandleFunc("/api/apply", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
@@ -227,7 +248,11 @@ func NewHandlerWithToken(baseDir string, hooks Hooks, token string, extraAllowed
 		}
 		var fc config.FileConfig
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&fc); err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			writeJSON(
+				w,
+				http.StatusBadRequest,
+				map[string]string{"error": err.Error()},
+			)
 			return
 		}
 
@@ -236,14 +261,22 @@ func NewHandlerWithToken(baseDir string, hooks Hooks, token string, extraAllowed
 
 		cfg, err := config.InitializeFromEnv()
 		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeJSON(
+				w,
+				http.StatusInternalServerError,
+				map[string]string{"error": err.Error()},
+			)
 			return
 		}
 		// Reset ports/flags from UI payload rather than merging stale ports.
 		cfg.Ports = make(map[config.ProtoKey]int)
 		cfg.SubEnabled = false
 		if err := config.ApplyFileConfig(cfg, &fc); err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			writeJSON(
+				w,
+				http.StatusBadRequest,
+				map[string]string{"error": err.Error()},
+			)
 			return
 		}
 		if fc.RealitySNI != "" {
@@ -258,20 +291,38 @@ func NewHandlerWithToken(baseDir string, hooks Hooks, token string, extraAllowed
 		cfg.IPExport = strings.TrimSpace(fc.IPExport)
 
 		if !cfg.HasXray() && !cfg.HasSingbox() {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "at least one protocol must be enabled"})
+			writeJSON(
+				w,
+				http.StatusBadRequest,
+				map[string]string{
+					"error": "at least one protocol must be enabled",
+				},
+			)
 			return
 		}
 		if err := config.EnsureCredentials(cfg); err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeJSON(
+				w,
+				http.StatusInternalServerError,
+				map[string]string{"error": err.Error()},
+			)
 			return
 		}
 		if err := config.SaveToFile(cfg); err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeJSON(
+				w,
+				http.StatusInternalServerError,
+				map[string]string{"error": err.Error()},
+			)
 			return
 		}
 		if hooks.Deploy != nil {
 			if err := hooks.Deploy(r.Context(), cfg); err != nil {
-				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+				writeJSON(
+					w,
+					http.StatusInternalServerError,
+					map[string]string{"error": err.Error()},
+				)
 				return
 			}
 		}
@@ -287,7 +338,11 @@ func NewHandlerWithToken(baseDir string, hooks Hooks, token string, extraAllowed
 			Action string `json:"action"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body); err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			writeJSON(
+				w,
+				http.StatusBadRequest,
+				map[string]string{"error": err.Error()},
+			)
 			return
 		}
 
@@ -298,19 +353,31 @@ func NewHandlerWithToken(baseDir string, hooks Hooks, token string, extraAllowed
 		case "restart":
 			if hooks.Restart != nil {
 				if err := hooks.Restart(baseDir); err != nil {
-					writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+					writeJSON(
+						w,
+						http.StatusInternalServerError,
+						map[string]string{"error": err.Error()},
+					)
 					return
 				}
 			}
 		case "stop":
 			if hooks.Stop != nil {
 				if err := hooks.Stop(baseDir); err != nil {
-					writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+					writeJSON(
+						w,
+						http.StatusInternalServerError,
+						map[string]string{"error": err.Error()},
+					)
 					return
 				}
 			}
 		default:
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unknown action"})
+			writeJSON(
+				w,
+				http.StatusBadRequest,
+				map[string]string{"error": "unknown action"},
+			)
 			return
 		}
 		writeJSON(w, http.StatusOK, buildState(baseDir))
@@ -325,16 +392,32 @@ func NewHandlerWithToken(baseDir string, hooks Hooks, token string, extraAllowed
 
 		if strings.HasPrefix(r.URL.Path, "/api/") {
 			if !isAuthorized(r, token) {
-				writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+				writeJSON(
+					w,
+					http.StatusUnauthorized,
+					map[string]string{"error": "unauthorized"},
+				)
 				return
 			}
 			if r.Method == http.MethodPost {
 				if !isSameOrigin(r) {
-					writeJSON(w, http.StatusForbidden, map[string]string{"error": "cross-origin request blocked"})
+					writeJSON(
+						w,
+						http.StatusForbidden,
+						map[string]string{
+							"error": "cross-origin request blocked",
+						},
+					)
 					return
 				}
 				if !isJSONContentType(r.Header.Get("Content-Type")) {
-					writeJSON(w, http.StatusUnsupportedMediaType, map[string]string{"error": "Content-Type must be application/json"})
+					writeJSON(
+						w,
+						http.StatusUnsupportedMediaType,
+						map[string]string{
+							"error": "Content-Type must be application/json",
+						},
+					)
 					return
 				}
 			}
@@ -379,7 +462,8 @@ func normalizeHost(hostHeader string) (string, bool) {
 		}
 		return strings.ToLower(h), true
 	}
-	if strings.HasPrefix(hostHeader, "[") && strings.HasSuffix(hostHeader, "]") {
+	if strings.HasPrefix(hostHeader, "[") &&
+		strings.HasSuffix(hostHeader, "]") {
 		inner := hostHeader[1 : len(hostHeader)-1]
 		if net.ParseIP(inner) == nil {
 			return "", false
@@ -436,10 +520,19 @@ func buildState(baseDir string) stateResponse {
 	links, subs := parseSummary(filepath.Join(baseDir, "jh.txt"))
 	return stateResponse{
 		Services: map[string]bool{
-			"xray":        core.IsServiceRunning("xr", filepath.Join(baseDir, "xray")),
-			"singbox":     core.IsServiceRunning("sb", filepath.Join(baseDir, "sing-box")),
-			"cloudflared": core.IsServiceRunning("argo", filepath.Join(baseDir, "cloudflared")),
-			"sub":         core.IsServiceRunning("tunx-sub", "serve-sub"),
+			"xray": core.IsServiceRunning(
+				"xr",
+				filepath.Join(baseDir, "xray"),
+			),
+			"singbox": core.IsServiceRunning(
+				"sb",
+				filepath.Join(baseDir, "sing-box"),
+			),
+			"cloudflared": core.IsServiceRunning(
+				"argo",
+				filepath.Join(baseDir, "cloudflared"),
+			),
+			"sub": core.IsServiceRunning("tunx-sub", "serve-sub"),
 		},
 		Config: fc,
 		Links:  links,
@@ -460,9 +553,15 @@ func parseSummary(jhPath string) ([]linkItem, []subItem) {
 			continue
 		}
 		if strings.Contains(line, "://") && !strings.HasPrefix(line, "Base64") &&
-			!strings.HasPrefix(line, "Shadowrocket") && !strings.HasPrefix(line, "Clash") && !strings.HasPrefix(line, "Sing-box") {
+			!strings.HasPrefix(
+				line,
+				"Shadowrocket",
+			) &&
+			!strings.HasPrefix(line, "Clash") &&
+			!strings.HasPrefix(line, "Sing-box") {
 			name := line
-			if idx := strings.LastIndex(line, "#"); idx >= 0 && idx+1 < len(line) {
+			if idx := strings.LastIndex(line, "#"); idx >= 0 &&
+				idx+1 < len(line) {
 				if decoded, err := url.QueryUnescape(line[idx+1:]); err == nil {
 					name = decoded
 				} else {

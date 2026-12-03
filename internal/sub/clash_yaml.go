@@ -75,7 +75,10 @@ func (p clashNameserverPolicy) MarshalYAML() (any, error) {
 
 func (p *clashNameserverPolicy) UnmarshalYAML(value *yaml.Node) error {
 	if value.Kind != yaml.MappingNode {
-		return fmt.Errorf("nameserver-policy: expected mapping node, got %v", value.Kind)
+		return fmt.Errorf(
+			"nameserver-policy: expected mapping node, got %v",
+			value.Kind,
+		)
 	}
 	entries := make(clashNameserverPolicy, 0, len(value.Content)/2)
 	for i := 0; i+1 < len(value.Content); i += 2 {
@@ -186,7 +189,10 @@ func buildClashYAML(proxies []clashProxy, names []string) ([]byte, error) {
 	}
 	policies := make(clashNameserverPolicy, 0, len(policyKeys))
 	for _, k := range policyKeys {
-		policies = append(policies, clashNameserverPolicyEntry{Key: k, Values: directDoH})
+		policies = append(
+			policies,
+			clashNameserverPolicyEntry{Key: k, Values: directDoH},
+		)
 	}
 
 	rules := []string{
