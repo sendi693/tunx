@@ -63,7 +63,11 @@ func TestGenerateAllFormats(t *testing.T) {
 			config.ProtoMXPT: "???mix",
 		},
 	}
-	xrKeys := &xray.Keys{PublicKey: "pub", ShortID: "12345678", Encryption: "none"}
+	xrKeys := &xray.Keys{
+		PublicKey:  "pub",
+		ShortID:    "12345678",
+		Encryption: "none",
+	}
 	// Key chosen so StdEncoding of "2022-blake3-aes-128-gcm:<key>" would contain '/'.
 	sbKeys := &singbox.Keys{SS2022Key: "???/+++/==="}
 
@@ -71,17 +75,29 @@ func TestGenerateAllFormats(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Generate failed: %v", err)
 	}
-	if !strings.Contains(summary, "vless://") || !strings.Contains(summary, "hysteria2://") {
+	if !strings.Contains(summary, "vless://") ||
+		!strings.Contains(summary, "hysteria2://") {
 		t.Fatalf("missing expected links in summary:\n%s", summary)
 	}
 	if strings.Contains(summary, "www.bing.com") {
-		t.Fatalf("unexpected hardcoded www.bing.com when cert has custom.example.org:\n%s", summary)
+		t.Fatalf(
+			"unexpected hardcoded www.bing.com when cert has custom.example.org:\n%s",
+			summary,
+		)
 	}
-	if !strings.Contains(summary, "vcn=custom.example.org") || !strings.Contains(summary, "sni=custom.example.org") {
-		t.Fatalf("expected cert-derived SNI/vcn custom.example.org:\n%s", summary)
+	if !strings.Contains(summary, "vcn=custom.example.org") ||
+		!strings.Contains(summary, "sni=custom.example.org") {
+		t.Fatalf(
+			"expected cert-derived SNI/vcn custom.example.org:\n%s",
+			summary,
+		)
 	}
-	if !strings.Contains(summary, "pinSHA256=") || !strings.Contains(summary, "pcs=") {
-		t.Fatalf("expected certificate pinSHA256 on hy2 and pcs on xray vless:\n%s", summary)
+	if !strings.Contains(summary, "pinSHA256=") ||
+		!strings.Contains(summary, "pcs=") {
+		t.Fatalf(
+			"expected certificate pinSHA256 on hy2 and pcs on xray vless:\n%s",
+			summary,
+		)
 	}
 
 	subRaw, err := os.ReadFile(filepath.Join(cfg.SubDir, "secret-sub", "sub"))
@@ -102,26 +118,43 @@ func TestGenerateAllFormats(t *testing.T) {
 				t.Fatalf("hysteria2 link should contain pinSHA256=: %s", line)
 			}
 			if !strings.Contains(line, "mport=20000-30000") {
-				t.Fatalf("hysteria2 link should include default port-hopping mport=20000-30000: %s", line)
+				t.Fatalf(
+					"hysteria2 link should include default port-hopping mport=20000-30000: %s",
+					line,
+				)
 			}
 		}
 		if strings.HasPrefix(line, "tuic://") {
-			if strings.Contains(line, "pcs=") || !strings.Contains(line, "allow_insecure=1") {
-				t.Fatalf("tuic link should use allow_insecure=1 without pcs=: %s", line)
+			if strings.Contains(line, "pcs=") ||
+				!strings.Contains(line, "allow_insecure=1") {
+				t.Fatalf(
+					"tuic link should use allow_insecure=1 without pcs=: %s",
+					line,
+				)
 			}
 		}
 		if strings.HasPrefix(line, "anytls://") {
-			if strings.Contains(line, "pcs=") || !strings.Contains(line, "insecure=1") {
-				t.Fatalf("anytls link should use insecure=1 without pcs=: %s", line)
+			if strings.Contains(line, "pcs=") ||
+				!strings.Contains(line, "insecure=1") {
+				t.Fatalf(
+					"anytls link should use insecure=1 without pcs=: %s",
+					line,
+				)
 			}
 		}
 		if strings.HasPrefix(line, "trojan://") {
-			if strings.Contains(line, "pcs=") || !strings.Contains(line, "allowInsecure=1") {
-				t.Fatalf("trojan link should use allowInsecure=1 without pcs=: %s", line)
+			if strings.Contains(line, "pcs=") ||
+				!strings.Contains(line, "allowInsecure=1") {
+				t.Fatalf(
+					"trojan link should use allowInsecure=1 without pcs=: %s",
+					line,
+				)
 			}
 		}
 		if strings.HasPrefix(line, "vmess://") {
-			rawJSON, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(line, "vmess://"))
+			rawJSON, err := base64.StdEncoding.DecodeString(
+				strings.TrimPrefix(line, "vmess://"),
+			)
 			if err != nil {
 				t.Fatalf("decode vmess: %v", err)
 			}
@@ -133,21 +166,31 @@ func TestGenerateAllFormats(t *testing.T) {
 				t.Fatalf("vmess sni = %v, want custom.example.org", vm["sni"])
 			}
 			if vm["allowInsecure"] != float64(1) {
-				t.Fatalf("vmess allowInsecure = %v, want 1", vm["allowInsecure"])
+				t.Fatalf(
+					"vmess allowInsecure = %v, want 1",
+					vm["allowInsecure"],
+				)
 			}
 		}
-		if strings.HasPrefix(line, "ss://") || strings.HasPrefix(line, "socks://") {
+		if strings.HasPrefix(line, "ss://") ||
+			strings.HasPrefix(line, "socks://") {
 			atIdx := strings.Index(line, "@")
 			schemeEnd := strings.Index(line, "://") + 3
 			userinfo := line[schemeEnd:atIdx]
 			if strings.ContainsAny(userinfo, "/+=") {
-				t.Fatalf("ss/socks userinfo should use RawURLEncoding without /+=: %s", line)
+				t.Fatalf(
+					"ss/socks userinfo should use RawURLEncoding without /+=: %s",
+					line,
+				)
 			}
 		}
 		if idx := strings.Index(line, "#"); idx != -1 {
 			frag := line[idx+1:]
 			if strings.Contains(frag, "+") {
-				t.Fatalf("fragment should use PathEscape (%%20), not QueryEscape (+): %s", line)
+				t.Fatalf(
+					"fragment should use PathEscape (%%20), not QueryEscape (+): %s",
+					line,
+				)
 			}
 			if !strings.Contains(frag, "my%20node-") {
 				t.Fatalf("expected %%20-escaped prefix in fragment: %s", line)
@@ -167,13 +210,22 @@ func TestGenerateAllFormats(t *testing.T) {
 		t.Fatalf("decode sr: %v", err)
 	}
 	if strings.Contains(string(srDecoded), "pcs=") {
-		t.Fatalf("sr subscription must not contain Xray pcs=:\n%s", string(srDecoded))
+		t.Fatalf(
+			"sr subscription must not contain Xray pcs=:\n%s",
+			string(srDecoded),
+		)
 	}
-	if !strings.Contains(string(srDecoded), "allowInsecure=1") || !strings.Contains(string(srDecoded), "insecure=1") {
-		t.Fatalf("sr subscription missing standard insecure flags:\n%s", string(srDecoded))
+	if !strings.Contains(string(srDecoded), "allowInsecure=1") ||
+		!strings.Contains(string(srDecoded), "insecure=1") {
+		t.Fatalf(
+			"sr subscription missing standard insecure flags:\n%s",
+			string(srDecoded),
+		)
 	}
 
-	clashYAML, err := os.ReadFile(filepath.Join(cfg.SubDir, "secret-sub", "clash.yaml"))
+	clashYAML, err := os.ReadFile(
+		filepath.Join(cfg.SubDir, "secret-sub", "clash.yaml"),
+	)
 	if err != nil {
 		t.Fatalf("read clash.yaml: %v", err)
 	}
@@ -182,13 +234,24 @@ func TestGenerateAllFormats(t *testing.T) {
 		t.Fatalf("invalid clash.yaml: %v\n%s", err, string(clashYAML))
 	}
 	if strings.Contains(string(clashYAML), "www.bing.com") {
-		t.Fatalf("clash.yaml should not hardcode www.bing.com:\n%s", string(clashYAML))
+		t.Fatalf(
+			"clash.yaml should not hardcode www.bing.com:\n%s",
+			string(clashYAML),
+		)
 	}
-	if !parsedClash.DNS.Enable || parsedClash.DNS.EnhancedMode != "fake-ip" || !parsedClash.DNS.RespectRules {
-		t.Fatalf("clash.yaml missing TUN-compatible split DNS block:\n%s", string(clashYAML))
+	if !parsedClash.DNS.Enable || parsedClash.DNS.EnhancedMode != "fake-ip" ||
+		!parsedClash.DNS.RespectRules {
+		t.Fatalf(
+			"clash.yaml missing TUN-compatible split DNS block:\n%s",
+			string(clashYAML),
+		)
 	}
-	if len(parsedClash.DNS.DirectNameserver) == 0 || parsedClash.DNS.DirectNameserver[0] != "https://223.5.5.5/dns-query" {
-		t.Fatalf("clash.yaml missing DoH proxy/direct nameserver: %+v", parsedClash.DNS.DirectNameserver)
+	if len(parsedClash.DNS.DirectNameserver) == 0 ||
+		parsedClash.DNS.DirectNameserver[0] != "https://223.5.5.5/dns-query" {
+		t.Fatalf(
+			"clash.yaml missing DoH proxy/direct nameserver: %+v",
+			parsedClash.DNS.DirectNameserver,
+		)
 	}
 	hasPolicy := func(key string) bool {
 		for _, entry := range parsedClash.DNS.NameserverPolicy {
@@ -198,8 +261,14 @@ func TestGenerateAllFormats(t *testing.T) {
 		}
 		return false
 	}
-	if !hasPolicy("+.cn") || !hasPolicy("+.apple.com") || !hasPolicy("+.douyin.com") || !hasPolicy("+.deepseek.com") || !hasPolicy("docs.waveshare.net") {
-		t.Fatalf("clash.yaml missing leak-free nameserver-policy entries: %+v", parsedClash.DNS.NameserverPolicy)
+	if !hasPolicy("+.cn") || !hasPolicy("+.apple.com") ||
+		!hasPolicy("+.douyin.com") ||
+		!hasPolicy("+.deepseek.com") ||
+		!hasPolicy("docs.waveshare.net") {
+		t.Fatalf(
+			"clash.yaml missing leak-free nameserver-policy entries: %+v",
+			parsedClash.DNS.NameserverPolicy,
+		)
 	}
 	hasRule := func(want string) bool {
 		for _, r := range parsedClash.Rules {
@@ -229,34 +298,58 @@ func TestGenerateAllFormats(t *testing.T) {
 		}
 	}
 	if strings.Contains(string(clashYAML), "fallback-filter:") {
-		t.Fatalf("clash.yaml should not use domestic-primary fallback-filter that leaks foreign queries:\n%s", string(clashYAML))
+		t.Fatalf(
+			"clash.yaml should not use domestic-primary fallback-filter that leaks foreign queries:\n%s",
+			string(clashYAML),
+		)
 	}
-	if strings.Contains(string(clashYAML), "geodata-mode") || strings.Contains(string(clashYAML), "geo-auto-update") || strings.Contains(string(clashYAML), "GEOSITE,") {
-		t.Fatalf("clash.yaml should not require remote geodata download:\n%s", string(clashYAML))
+	if strings.Contains(string(clashYAML), "geodata-mode") ||
+		strings.Contains(string(clashYAML), "geo-auto-update") ||
+		strings.Contains(string(clashYAML), "GEOSITE,") {
+		t.Fatalf(
+			"clash.yaml should not require remote geodata download:\n%s",
+			string(clashYAML),
+		)
 	}
 	var foundReality, foundHY2 bool
 	for _, p := range parsedClash.Proxies {
 		if p.Type == "vless" && p.Encryption != "" {
-			t.Fatalf("clash.yaml should omit encryption when VLESS encryption is disabled: %+v", p)
+			t.Fatalf(
+				"clash.yaml should omit encryption when VLESS encryption is disabled: %+v",
+				p,
+			)
 		}
 		if p.RealityOpts != nil {
 			foundReality = true
 			if !p.RealityOpts.SupportX25519MLKEM768 {
-				t.Fatalf("clash.yaml missing support-x25519mlkem768 for Xray 26.9.8+ Reality: %+v", p)
+				t.Fatalf(
+					"clash.yaml missing support-x25519mlkem768 for Xray 26.9.8+ Reality: %+v",
+					p,
+				)
 			}
 		}
 		if p.Type == "hysteria2" {
 			foundHY2 = true
 			if p.Ports != "20000-30000" || p.HopInterval != 60 {
-				t.Fatalf("clash.yaml hy2 ports=%q hop-interval=%d, want 20000-30000 / 60", p.Ports, p.HopInterval)
+				t.Fatalf(
+					"clash.yaml hy2 ports=%q hop-interval=%d, want 20000-30000 / 60",
+					p.Ports,
+					p.HopInterval,
+				)
 			}
 		}
 	}
 	if !foundReality || !foundHY2 {
-		t.Fatalf("clash.yaml missing expected proxies (reality=%v, hy2=%v)", foundReality, foundHY2)
+		t.Fatalf(
+			"clash.yaml missing expected proxies (reality=%v, hy2=%v)",
+			foundReality,
+			foundHY2,
+		)
 	}
 
-	sbJSON, err := os.ReadFile(filepath.Join(cfg.SubDir, "secret-sub", "singbox.json"))
+	sbJSON, err := os.ReadFile(
+		filepath.Join(cfg.SubDir, "secret-sub", "singbox.json"),
+	)
 	if err != nil {
 		t.Fatalf("read singbox.json: %v", err)
 	}
@@ -265,37 +358,78 @@ func TestGenerateAllFormats(t *testing.T) {
 		t.Fatalf("invalid singbox.json: %v", err)
 	}
 	if strings.Contains(string(sbJSON), "www.bing.com") {
-		t.Fatalf("singbox.json should not hardcode www.bing.com:\n%s", string(sbJSON))
+		t.Fatalf(
+			"singbox.json should not hardcode www.bing.com:\n%s",
+			string(sbJSON),
+		)
 	}
 	if !strings.Contains(string(sbJSON), "geosite-cn") {
 		t.Fatalf("singbox.json missing geosite-cn rule_set")
 	}
 	if strings.Contains(string(sbJSON), `"download_detour"`) {
-		t.Fatalf("singbox.json should not use deprecated download_detour:\n%s", string(sbJSON))
+		t.Fatalf(
+			"singbox.json should not use deprecated download_detour:\n%s",
+			string(sbJSON),
+		)
 	}
-	if !strings.Contains(string(sbJSON), `"http_clients"`) || !strings.Contains(string(sbJSON), `"http_client"`) {
-		t.Fatalf("singbox.json should configure http_clients and rule_set http_client:\n%s", string(sbJSON))
+	if !strings.Contains(string(sbJSON), `"http_clients"`) ||
+		!strings.Contains(string(sbJSON), `"http_client"`) {
+		t.Fatalf(
+			"singbox.json should configure http_clients and rule_set http_client:\n%s",
+			string(sbJSON),
+		)
 	}
-	if !strings.Contains(string(sbJSON), `"dns-direct"`) || !strings.Contains(string(sbJSON), `"dns-remote"`) || !strings.Contains(string(sbJSON), `"hijack-dns"`) {
+	if !strings.Contains(string(sbJSON), `"dns-direct"`) ||
+		!strings.Contains(string(sbJSON), `"dns-remote"`) ||
+		!strings.Contains(string(sbJSON), `"hijack-dns"`) {
 		t.Fatalf("singbox.json missing split DNS config:\n%s", string(sbJSON))
 	}
-	if !strings.Contains(string(sbJSON), `"type": "https"`) || !strings.Contains(string(sbJSON), `"waveshare.net"`) || !strings.Contains(string(sbJSON), `"docs.waveshare.net"`) {
-		t.Fatalf("singbox.json dns-direct should use https DoH and include waveshare.net/docs.waveshare.net direct rules:\n%s", string(sbJSON))
+	if !strings.Contains(string(sbJSON), `"type": "https"`) ||
+		!strings.Contains(string(sbJSON), `"waveshare.net"`) ||
+		!strings.Contains(string(sbJSON), `"docs.waveshare.net"`) {
+		t.Fatalf(
+			"singbox.json dns-direct should use https DoH and include waveshare.net/docs.waveshare.net direct rules:\n%s",
+			string(sbJSON),
+		)
 	}
-	if !strings.Contains(string(sbJSON), `"chatgpt.com"`) || !strings.Contains(string(sbJSON), `"claude.ai"`) {
-		t.Fatalf("singbox.json missing ChatGPT/Claude proxy rules:\n%s", string(sbJSON))
+	if !strings.Contains(string(sbJSON), `"chatgpt.com"`) ||
+		!strings.Contains(string(sbJSON), `"claude.ai"`) {
+		t.Fatalf(
+			"singbox.json missing ChatGPT/Claude proxy rules:\n%s",
+			string(sbJSON),
+		)
 	}
-	if !strings.Contains(string(sbJSON), `"geosite-apple"`) || !strings.Contains(string(sbJSON), `"apple.com"`) || !strings.Contains(string(sbJSON), `"icloud.com"`) {
+	if !strings.Contains(string(sbJSON), `"geosite-apple"`) ||
+		!strings.Contains(string(sbJSON), `"apple.com"`) ||
+		!strings.Contains(string(sbJSON), `"icloud.com"`) {
 		t.Fatalf("singbox.json missing Apple direct rules:\n%s", string(sbJSON))
 	}
-	if !strings.Contains(string(sbJSON), `"douyin.com"`) || !strings.Contains(string(sbJSON), `"douyinvod.com"`) || !strings.Contains(string(sbJSON), `"snssdk.com"`) {
-		t.Fatalf("singbox.json missing Douyin domestic direct rules:\n%s", string(sbJSON))
+	if !strings.Contains(string(sbJSON), `"douyin.com"`) ||
+		!strings.Contains(string(sbJSON), `"douyinvod.com"`) ||
+		!strings.Contains(string(sbJSON), `"snssdk.com"`) {
+		t.Fatalf(
+			"singbox.json missing Douyin domestic direct rules:\n%s",
+			string(sbJSON),
+		)
 	}
 	if !strings.Contains(string(sbJSON), `"deepseek.com"`) {
-		t.Fatalf("singbox.json missing DeepSeek domestic direct rules:\n%s", string(sbJSON))
+		t.Fatalf(
+			"singbox.json missing DeepSeek domestic direct rules:\n%s",
+			string(sbJSON),
+		)
+	}
+	if !strings.Contains(string(sbJSON), `"experimental"`) ||
+		!strings.Contains(string(sbJSON), `"cache_file"`) {
+		t.Fatalf(
+			"singbox.json should cache remote rule-sets via experimental.cache_file:\n%s",
+			string(sbJSON),
+		)
 	}
 	if strings.Contains(string(sbJSON), `"tun-in"`) {
-		t.Fatalf("singbox.json should not hardcode a tun inbound:\n%s", string(sbJSON))
+		t.Fatalf(
+			"singbox.json should not hardcode a tun inbound:\n%s",
+			string(sbJSON),
+		)
 	}
 	// Verify vmess-ws-tls and trojan-tls use sbTLS (certificate_public_key_sha256, not insecure: true),
 	// and verify hysteria2 uses default server_ports + 60s hop_interval without conflicting server_port.
@@ -305,13 +439,19 @@ func TestGenerateAllFormats(t *testing.T) {
 		if obType == "hysteria2" {
 			ports, ok := ob["server_ports"].([]any)
 			if !ok || len(ports) != 1 || ports[0] != "20000:30000" {
-				t.Fatalf("hy2 server_ports = %#v, want [20000:30000]", ob["server_ports"])
+				t.Fatalf(
+					"hy2 server_ports = %#v, want [20000:30000]",
+					ob["server_ports"],
+				)
 			}
 			if ob["hop_interval"] != "60s" {
 				t.Fatalf("hy2 hop_interval = %v, want 60s", ob["hop_interval"])
 			}
 			if _, hasSinglePort := ob["server_port"]; hasSinglePort {
-				t.Fatalf("hy2 should omit server_port when server_ports is set: %#v", ob)
+				t.Fatalf(
+					"hy2 should omit server_port when server_ports is set: %#v",
+					ob,
+				)
 			}
 		}
 		if obType == "vmess" || obType == "trojan" {
@@ -320,13 +460,20 @@ func TestGenerateAllFormats(t *testing.T) {
 				t.Fatalf("%s outbound missing tls object", obType)
 			}
 			if tlsObj["server_name"] != "custom.example.org" {
-				t.Fatalf("%s tls.server_name = %v, want custom.example.org", obType, tlsObj["server_name"])
+				t.Fatalf(
+					"%s tls.server_name = %v, want custom.example.org",
+					obType,
+					tlsObj["server_name"],
+				)
 			}
 			if _, hasPin := tlsObj["certificate_public_key_sha256"]; !hasPin {
 				t.Fatalf("%s tls missing certificate_public_key_sha256", obType)
 			}
 			if _, hasInsecure := tlsObj["insecure"]; hasInsecure {
-				t.Fatalf("%s tls should not set insecure when cert.crt exists", obType)
+				t.Fatalf(
+					"%s tls should not set insecure when cert.crt exists",
+					obType,
+				)
 			}
 		}
 	}
@@ -367,15 +514,24 @@ func TestGenerateHY2PortHoppingOptOut(t *testing.T) {
 	if strings.Contains(summary, "mport=") {
 		t.Fatalf("expected no mport= when HYJumpPort=off:\n%s", summary)
 	}
-	sbJSON, err := os.ReadFile(filepath.Join(cfg.SubDir, "optout", "singbox.json"))
+	sbJSON, err := os.ReadFile(
+		filepath.Join(cfg.SubDir, "optout", "singbox.json"),
+	)
 	if err != nil {
 		t.Fatalf("read singbox.json: %v", err)
 	}
-	if strings.Contains(string(sbJSON), `"server_ports"`) || strings.Contains(string(sbJSON), `"hop_interval"`) {
-		t.Fatalf("expected single server_port without port hopping when HYJumpPort=off:\n%s", string(sbJSON))
+	if strings.Contains(string(sbJSON), `"server_ports"`) ||
+		strings.Contains(string(sbJSON), `"hop_interval"`) {
+		t.Fatalf(
+			"expected single server_port without port hopping when HYJumpPort=off:\n%s",
+			string(sbJSON),
+		)
 	}
 	if !strings.Contains(string(sbJSON), `"server_port": 8443`) {
-		t.Fatalf("expected server_port 8443 when HYJumpPort=off:\n%s", string(sbJSON))
+		t.Fatalf(
+			"expected server_port 8443 when HYJumpPort=off:\n%s",
+			string(sbJSON),
+		)
 	}
 }
 
@@ -398,21 +554,33 @@ func TestGenerateArgoNodes(t *testing.T) {
 		CFIPs:      []string{"104.16.1.1", "visa.com"},
 		Ports:      map[config.ProtoKey]int{config.ProtoVWPT: 2086},
 	}
-	summary, err := Generate(cfg, &xray.Keys{Encryption: "none"}, nil, "1.2.3.4")
+	summary, err := Generate(
+		cfg,
+		&xray.Keys{Encryption: "none"},
+		nil,
+		"1.2.3.4",
+	)
 	if err != nil {
 		t.Fatalf("Generate failed: %v", err)
 	}
-	if !strings.Contains(summary, "@104.16.1.1:443?") || !strings.Contains(summary, "@visa.com:443?") {
+	if !strings.Contains(summary, "@104.16.1.1:443?") ||
+		!strings.Contains(summary, "@visa.com:443?") {
 		t.Fatalf("missing Argo CFIP 443 links in summary:\n%s", summary)
 	}
-	if !strings.Contains(summary, "security=tls&sni=ws.example.com") || !strings.Contains(summary, "host=ws.example.com") {
+	if !strings.Contains(summary, "security=tls&sni=ws.example.com") ||
+		!strings.Contains(summary, "host=ws.example.com") {
 		t.Fatalf("missing Argo TLS/SNI/Host params:\n%s", summary)
 	}
 	if strings.Contains(summary, "1.2.3.4:2086") {
-		t.Fatalf("plaintext direct vless-ws node should not be exported when Argo handles it:\n%s", summary)
+		t.Fatalf(
+			"plaintext direct vless-ws node should not be exported when Argo handles it:\n%s",
+			summary,
+		)
 	}
 
-	clashYAML, err := os.ReadFile(filepath.Join(cfg.SubDir, "argo-sub", "clash.yaml"))
+	clashYAML, err := os.ReadFile(
+		filepath.Join(cfg.SubDir, "argo-sub", "clash.yaml"),
+	)
 	if err != nil {
 		t.Fatalf("read clash.yaml: %v", err)
 	}
@@ -421,22 +589,33 @@ func TestGenerateArgoNodes(t *testing.T) {
 		t.Fatalf("invalid argo clash.yaml: %v\n%s", err, string(clashYAML))
 	}
 	if len(parsedArgoClash.Proxies) != 2 {
-		t.Fatalf("got %d argo clash proxies, want 2", len(parsedArgoClash.Proxies))
+		t.Fatalf(
+			"got %d argo clash proxies, want 2",
+			len(parsedArgoClash.Proxies),
+		)
 	}
 	for _, p := range parsedArgoClash.Proxies {
 		if p.Port == 2086 {
-			t.Fatalf("clash.yaml should not export plaintext port 2086 when Argo handles vless-ws: %+v", p)
+			t.Fatalf(
+				"clash.yaml should not export plaintext port 2086 when Argo handles vless-ws: %+v",
+				p,
+			)
 		}
-		if p.Port != 443 || p.Servername != "ws.example.com" || p.WSOpts == nil || p.WSOpts.Headers["Host"] != "ws.example.com" {
+		if p.Port != 443 || p.Servername != "ws.example.com" ||
+			p.WSOpts == nil ||
+			p.WSOpts.Headers["Host"] != "ws.example.com" {
 			t.Fatalf("clash.yaml missing Argo TLS/Host config: %+v", p)
 		}
 	}
 
-	sbJSON, err := os.ReadFile(filepath.Join(cfg.SubDir, "argo-sub", "singbox.json"))
+	sbJSON, err := os.ReadFile(
+		filepath.Join(cfg.SubDir, "argo-sub", "singbox.json"),
+	)
 	if err != nil {
 		t.Fatalf("read singbox.json: %v", err)
 	}
-	if !strings.Contains(string(sbJSON), `"server_port": 443`) || !strings.Contains(string(sbJSON), `"server_name": "ws.example.com"`) {
+	if !strings.Contains(string(sbJSON), `"server_port": 443`) ||
+		!strings.Contains(string(sbJSON), `"server_name": "ws.example.com"`) {
 		t.Fatalf("singbox.json missing Argo TLS outbound:\n%s", string(sbJSON))
 	}
 }
@@ -466,8 +645,16 @@ func TestGenerateProtocolAliasesNoHostname(t *testing.T) {
 			config.ProtoHTPT: 8080,
 		},
 	}
-	xrKeys := &xray.Keys{PublicKey: "pub", ShortID: "12345678", Encryption: "none"}
-	sbKeys := &singbox.Keys{PublicKey: "sbpub", ShortID: "87654321", SS2022Key: "test-ss2022-key"}
+	xrKeys := &xray.Keys{
+		PublicKey:  "pub",
+		ShortID:    "12345678",
+		Encryption: "none",
+	}
+	sbKeys := &singbox.Keys{
+		PublicKey: "sbpub",
+		ShortID:   "87654321",
+		SS2022Key: "test-ss2022-key",
+	}
 
 	summary, err := Generate(cfg, xrKeys, sbKeys, "1.2.3.4")
 	if err != nil {
@@ -475,7 +662,11 @@ func TestGenerateProtocolAliasesNoHostname(t *testing.T) {
 	}
 
 	if hostname != "" && strings.Contains(summary, hostname) {
-		t.Fatalf("generated links must not contain OS hostname %q:\n%s", hostname, summary)
+		t.Fatalf(
+			"generated links must not contain OS hostname %q:\n%s",
+			hostname,
+			summary,
+		)
 	}
 
 	expectedFragments := []string{

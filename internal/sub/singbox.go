@@ -111,13 +111,26 @@ var deepseekDirectDomainSuffixes = []string{
 // directDomainSuffixes is the single list of suffixes that must always
 // resolve and connect directly, never through GEOIP,CN or the proxy.
 func directDomainSuffixes() []string {
-	out := make([]string, 0, len(appleDirectDomainSuffixes)+len(douyinDirectDomainSuffixes)+len(deepseekDirectDomainSuffixes))
+	out := make(
+		[]string,
+		0,
+		len(
+			appleDirectDomainSuffixes,
+		)+len(
+			douyinDirectDomainSuffixes,
+		)+len(
+			deepseekDirectDomainSuffixes,
+		),
+	)
 	out = append(out, appleDirectDomainSuffixes...)
 	out = append(out, douyinDirectDomainSuffixes...)
 	return append(out, deepseekDirectDomainSuffixes...)
 }
 
-func buildSingboxClientJSON(outbounds []sbOutbound, tags []string) ([]byte, error) {
+func buildSingboxClientJSON(
+	outbounds []sbOutbound,
+	tags []string,
+) ([]byte, error) {
 	directSuffixes := directDomainSuffixes()
 
 	allOuts := make([]sbOutbound, 0, len(outbounds)+3)
@@ -162,8 +175,11 @@ func buildSingboxClientJSON(outbounds []sbOutbound, tags []string) ([]byte, erro
 	}
 
 	doc := sbClientConfig{
-		Log:         sbLog{Level: "info", Timestamp: true},
-		HTTPClients: []sbHTTPClient{httpClient},
+		Log: sbLog{Level: "info", Timestamp: true},
+		// Reuse the rule-set downloads across restarts; without this every
+		// start refetches the three remote .srs files from GitHub.
+		Experimental: sbExperimental{CacheFile: sbCacheFile{Enabled: true}},
+		HTTPClients:  []sbHTTPClient{httpClient},
 		DNS: sbDNS{
 			Servers: []sbDNSServer{
 				{
@@ -179,13 +195,21 @@ func buildSingboxClientJSON(outbounds []sbOutbound, tags []string) ([]byte, erro
 				{Domain: []string{"docs.waveshare.net"}, Server: "dns-direct"},
 				{DomainSuffix: []string{"waveshare.net"}, Server: "dns-direct"},
 				{DomainSuffix: directSuffixes, Server: "dns-direct"},
-				{RuleSet: []string{"geosite-cn", "geosite-apple"}, Server: "dns-direct"},
+				{
+					RuleSet: []string{"geosite-cn", "geosite-apple"},
+					Server:  "dns-direct",
+				},
 			},
 			Strategy: "ipv4_only",
 			Final:    "dns-remote",
 		},
 		Inbounds: []sbInbound{
-			{Type: "mixed", Tag: "mixed-in", Listen: "127.0.0.1", ListenPort: 2080},
+			{
+				Type:       "mixed",
+				Tag:        "mixed-in",
+				Listen:     "127.0.0.1",
+				ListenPort: 2080,
+			},
 		},
 		Outbounds: allOuts,
 		Route: sbRoute{
@@ -222,7 +246,14 @@ func buildSingboxClientJSON(outbounds []sbOutbound, tags []string) ([]byte, erro
 				{Domain: []string{"docs.waveshare.net"}, Outbound: "direct"},
 				{DomainSuffix: []string{"waveshare.net"}, Outbound: "direct"},
 				{DomainSuffix: directSuffixes, Outbound: "direct"},
-				{RuleSet: []string{"geosite-cn", "geoip-cn", "geosite-apple"}, Outbound: "direct"},
+				{
+					RuleSet: []string{
+						"geosite-cn",
+						"geoip-cn",
+						"geosite-apple",
+					},
+					Outbound: "direct",
+				},
 			},
 			DefaultDomainResolver: "dns-direct",
 			Final:                 finalTag,

@@ -1,12 +1,24 @@
 package sub
 
 type sbClientConfig struct {
-	Log         sbLog          `json:"log"`
-	HTTPClients []sbHTTPClient `json:"http_clients,omitempty"`
-	DNS         sbDNS          `json:"dns"`
-	Inbounds    []sbInbound    `json:"inbounds"`
-	Outbounds   []sbOutbound   `json:"outbounds"`
-	Route       sbRoute        `json:"route"`
+	Log          sbLog          `json:"log"`
+	Experimental sbExperimental `json:"experimental"`
+	HTTPClients  []sbHTTPClient `json:"http_clients,omitempty"`
+	DNS          sbDNS          `json:"dns"`
+	Inbounds     []sbInbound    `json:"inbounds"`
+	Outbounds    []sbOutbound   `json:"outbounds"`
+	Route        sbRoute        `json:"route"`
+}
+
+// sbExperimental carries runtime state tuning. cache_file persists the
+// downloaded rule-sets (geosite-cn, geoip-cn, geosite-apple) so every client
+// start does not re-download them from GitHub.
+type sbExperimental struct {
+	CacheFile sbCacheFile `json:"cache_file"`
+}
+
+type sbCacheFile struct {
+	Enabled bool `json:"enabled"`
 }
 
 type sbLog struct {
