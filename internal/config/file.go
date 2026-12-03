@@ -121,20 +121,20 @@ func LoadFileConfig(baseDir string) (*FileConfig, error) {
 // SaveToFile writes the current Config to ~/.tunx/tunx.json.
 func SaveToFile(c *Config) error {
 	fc := FileConfig{
-		Protocols:         make(map[string]int),
-		RealitySNI:        c.RealitySNI,
-		Warp:              c.WarpRaw,
-		HY2JumpPorts:      c.HYJumpPort,
-		HY2Obfs:           c.HY2Obfs,
-		CDNDomain:         c.CDNDomain,
-		NamePrefix:        c.NamePrefix,
-		IPExport:          c.IPExport,
-		ALNS:              c.ALNS,
+		Protocols:       make(map[string]int),
+		RealitySNI:      c.RealitySNI,
+		Warp:            c.WarpRaw,
+		HY2JumpPorts:    c.HYJumpPort,
+		HY2Obfs:         c.HY2Obfs,
+		CDNDomain:       c.CDNDomain,
+		NamePrefix:      c.NamePrefix,
+		IPExport:        c.IPExport,
+		ALNS:            c.ALNS,
 		VLESSEnc:        c.VLESSEnc,
 		HY2BlockPrivate: c.HY2BlockPrivate,
-		SnellMode:         c.SnellMode,
-		SnellDNSIPPref:    c.SnellDNSIPPref,
-		CFIPs:             c.CFIPs,
+		SnellMode:       c.SnellMode,
+		SnellDNSIPPref:  c.SnellDNSIPPref,
+		CFIPs:           c.CFIPs,
 	}
 	for k, p := range c.Ports {
 		if p > 0 {
