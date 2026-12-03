@@ -141,6 +141,52 @@ func EnsureSingbox(baseDir string, force bool) (string, error) {
 	return binPath, nil
 }
 
+const defaultSnellVersion = "v6.0.0"
+
+// EnsureSnell downloads the official Snell v6 server binary if missing or force=true.
+func EnsureSnell(baseDir string, force bool) (string, error) {
+	binPath := filepath.Join(baseDir, "snell-server")
+	if !force {
+		if _, err := os.Stat(binPath); err == nil {
+			return binPath, nil
+		}
+	}
+	arch, err := Arch()
+	if err != nil {
+		return "", err
+	}
+	snellArch := map[string]string{"amd64": "amd64", "arm64": "aarch64"}[arch]
+	ver := strings.TrimSpace(os.Getenv("TUNX_SNELL_VERSION"))
+	if ver == "" {
+		ver = defaultSnellVersion
+	}
+	assetName := fmt.Sprintf("snell-server-%s-linux-%s.zip", ver, snellArch)
+	url := fmt.Sprintf("https://dl.nssurge.com/snell/%s", assetName)
+	expectedSHA := strings.TrimSpace(os.Getenv("TUNX_SNELL_SHA256"))
+	if mirror := strings.TrimSpace(os.Getenv("TUNX_SNELL_URL")); mirror != "" {
+		url = mirror
+		assetName = filepath.Base(url)
+	}
+	data, err := httpGetBytes(url)
+	if err != nil {
+		return "", fmt.Errorf("download snell-server: %w", err)
+	}
+	if expectedSHA == "" {
+		if shaBytes, shaErr := httpGetBytes(url + ".sha256"); shaErr == nil {
+			expectedSHA = parseChecksumText(string(shaBytes), assetName)
+		}
+	}
+	if err := verifyDownloadChecksum("snell-server", "TUNX_SNELL_SHA256", data, expectedSHA); err != nil {
+		return "", err
+	}
+	if err := install_core_binary(baseDir, "snell-server", "", func(path string) error {
+		return extractZipBinary(data, "snell-server", path)
+	}); err != nil {
+		return "", fmt.Errorf("extract snell-server: %w", err)
+	}
+	return binPath, nil
+}
+
 func with_core_lock(base_dir, kind string, action func() error) error {
 	lock, err := os.OpenFile(
 		filepath.Join(base_dir, "."+kind+".lock"),
@@ -160,6 +206,9 @@ func with_core_lock(base_dir, kind string, action func() error) error {
 func validate_core_candidate(
 	base_dir, kind, config_name, candidate string,
 ) error {
+	if config_name == "" {
+		return nil
+	}
 	config_path := filepath.Join(base_dir, config_name)
 	if _, err := os.Stat(config_path); err != nil {
 		if os.IsNotExist(err) {
@@ -200,9 +249,8 @@ func install_core_binary(
 		} else if !os.IsNotExist(err) {
 			return err
 		}
-		previous := filepath.Join(stage, "previous")
-		if err := os.Link(active, previous); err == nil {
-			if err := os.Rename(previous, active+".previous"); err != nil {
+		if _, err := os.Stat(active); err == nil {
+			if err := backupPreviousBinary(stage, active); err != nil {
 				return err
 			}
 		} else if !os.IsNotExist(err) {
@@ -243,6 +291,8 @@ func RestorePreviousCore(base_dir, kind string) error {
 		return rollback_core(base_dir, kind, "xr.json")
 	case "sing-box":
 		return rollback_core(base_dir, kind, "sb.json")
+	case "snell", "snell-server":
+		return rollback_core(base_dir, "snell-server", "")
 	default:
 		return fmt.Errorf("unsupported rollback core: %s", kind)
 	}

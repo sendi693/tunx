@@ -64,6 +64,7 @@
     <div class="pills">
       <span class="pill" id="svc-xray">xray</span>
       <span class="pill" id="svc-singbox">sing-box</span>
+      <span class="pill" id="svc-snell">snell</span>
       <span class="pill" id="svc-cloudflared">cloudflared</span>
       <span class="pill" id="svc-sub">sub-server</span>
       <button onclick="loadState()">Refresh</button>
@@ -79,6 +80,8 @@
     <div class="grid" id="xray-grid"></div>
     <h2 style="margin-top:16px">Sing-box Protocols</h2>
     <div class="grid" id="sb-grid"></div>
+    <h2 style="margin-top:16px">Snell v6</h2>
+    <div class="grid" id="snell-grid"></div>
   </div>
 
   <div class="card">
@@ -142,6 +145,24 @@
           <span style="font-size:12px;color:var(--sub)">Enable post-quantum vlessenc (off = max compatibility)</span>
         </div>
       </div>
+      <div class="field">
+        <label>Snell v6 Mode</label>
+        <select id="snell_mode">
+          <option value="default">default (encrypted + PSK shaping)</option>
+          <option value="unshaped">unshaped (encrypted, no shaping)</option>
+          <option value="unsafe-raw">unsafe-raw (plaintext, debug/tunnel only)</option>
+        </select>
+      </div>
+      <div class="field">
+        <label>Snell v6 DNS IP Preference</label>
+        <select id="snell_dns_ip_preference">
+          <option value="default">default</option>
+          <option value="prefer-ipv4">prefer-ipv4</option>
+          <option value="prefer-ipv6">prefer-ipv6</option>
+          <option value="ipv4-only">ipv4-only</option>
+          <option value="ipv6-only">ipv6-only</option>
+        </select>
+      </div>
     </div>
 
     <div id="scan-results"></div>
@@ -194,6 +215,9 @@ const SB_PROTOS = [
   ["mixed", "Mixed (SOCKS+HTTP)", 1081],
   ["http", "HTTP(S) Proxy", 8080]
 ];
+const SNELL_PROTOS = [
+  ["snell", "Snell v6", 6160]
+];
 
 function renderProtoGrid(id, list, active) {
   const el = document.getElementById(id);
@@ -231,12 +255,14 @@ async function loadState() {
   }
   setPill("svc-xray", "xray", data.services.xray);
   setPill("svc-singbox", "sing-box", data.services.singbox);
+  setPill("svc-snell", "snell", data.services.snell);
   setPill("svc-cloudflared", "cloudflared", data.services.cloudflared);
   setPill("svc-sub", "sub-server", data.services.sub);
 
   const cfg = data.config || {};
   renderProtoGrid("xray-grid", XRAY_PROTOS, cfg.protocols || {});
   renderProtoGrid("sb-grid", SB_PROTOS, cfg.protocols || {});
+  renderProtoGrid("snell-grid", SNELL_PROTOS, cfg.protocols || {});
 
   document.getElementById("reality_sni").value = cfg.reality_sni || "";
   document.getElementById("warp").value = cfg.warp || "";
@@ -248,6 +274,8 @@ async function loadState() {
   document.getElementById("name_prefix").value = cfg.name_prefix || "";
   document.getElementById("ip_export").value = cfg.ip_export || "";
   document.getElementById("vless_enc").checked = !!cfg.vless_enc;
+  document.getElementById("snell_mode").value = cfg.snell_mode || "default";
+  document.getElementById("snell_dns_ip_preference").value = cfg.snell_dns_ip_preference || "default";
 
   renderLinks(data.links || [], data.subs || []);
 }
@@ -433,7 +461,9 @@ async function applyConfig() {
       hy2_block_private: document.getElementById("hy2_block_private").checked,
       name_prefix: document.getElementById("name_prefix").value.trim(),
       ip_export: document.getElementById("ip_export").value,
-      vless_enc: document.getElementById("vless_enc").checked
+      vless_enc: document.getElementById("vless_enc").checked,
+      snell_mode: document.getElementById("snell_mode").value,
+      snell_dns_ip_preference: document.getElementById("snell_dns_ip_preference").value
     };
     const res = await fetch("/api/apply", {
       method: "POST",

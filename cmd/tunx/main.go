@@ -56,7 +56,7 @@ func main() {
 		fatalIf(run_firewall(args))
 	case "rollback":
 		if len(args) != 1 {
-			fatalIf(fmt.Errorf("usage: tunx rollback <xray|sing-box>"))
+			fatalIf(fmt.Errorf("usage: tunx rollback <xray|sing-box|snell>"))
 		}
 		home, err := os.UserHomeDir()
 		fatalIf(err)
@@ -94,7 +94,7 @@ func main() {
 
 func printHelp() {
 	fmt.Print(
-		`tunx - Minimalist multi-core proxy manager (Xray-core + Sing-box + Cloudflared)
+		`tunx - Minimalist multi-core proxy manager (Xray-core + Sing-box + Snell + Cloudflared)
 
 Usage:
   tunx                          Interactive setup wizard (if no env vars set)
@@ -103,9 +103,9 @@ Usage:
   tunx status [--qr]            Show running services, node links, and optional QR codes
   tunx restart                  Restart all deployed services
   tunx down                     Stop all running services (keep configs)
-  tunx upgrade [core]           Upgrade xray, sing-box, cloudflared (or all if omitted)
+  tunx upgrade [core]           Upgrade xray, sing-box, snell, cloudflared (or installed cores if omitted)
   tunx firewall <action> <port> Manage a per-IP TCP connection rate limit (add, status, remove)
-  tunx rollback <core>          Restore previous xray or sing-box binary
+  tunx rollback <core>          Restore previous xray, sing-box, or snell binary
   tunx self-update              Download and atomically update the tunx binary
   tunx self-rollback            Restore previous tunx binary
   tunx backup [out-dir]         Archive ~/.tunx deployment to a .tar.gz snapshot
@@ -157,6 +157,7 @@ func runInit() {
 	promptPort("AnyTLS", config.ProtoANPT, 0)
 	promptPort("VMess-WS", config.ProtoVMPT, 0)
 	promptPort("Shadowsocks-2022", config.ProtoSSPT, 0)
+	promptPort("Snell v6", config.ProtoSNPT, 0)
 
 	if cfg.Ports[config.ProtoHYPT] > 0 {
 		defJump := config.EffectiveHY2JumpPorts(cfg)
@@ -217,7 +218,7 @@ func runInit() {
 	fatalIf(config.SaveToFile(cfg))
 	fmt.Println("\nSaved config to:", config.ConfigFilePath(cfg.BaseDir))
 
-	if !cfg.HasXray() && !cfg.HasSingbox() {
+	if !cfg.HasXray() && !cfg.HasSingbox() && !cfg.HasSnell() {
 		fmt.Println(
 			"No protocols enabled, exiting. Run 'tunx init' anytime to reconfigure.",
 		)
@@ -262,6 +263,17 @@ func runUp(args []string) {
 	sopt := fs.Int("socks5", 0, "SOCKS5 port")
 	mxpt := fs.Int("mixed", 0, "Mixed (SOCKS5 + HTTP) port")
 	htpt := fs.Int("http", 0, "HTTP(S) proxy port")
+	snpt := fs.Int("snell", 0, "Snell v6 port")
+	snellMode := fs.String(
+		"snell-mode",
+		"",
+		"Snell v6 transport mode (default, unshaped, unsafe-raw)",
+	)
+	snellDNSPref := fs.String(
+		"snell-dns-ip-pref",
+		"",
+		"Snell v6 DNS IP preference (default, prefer-ipv4, prefer-ipv6, ipv4-only, ipv6-only)",
+	)
 	subPort := fs.Int("sub", 0, "Enable HTTP subscription server on port")
 	subOff := fs.Bool("sub-off", false, "Disable HTTP subscription server")
 	sni := fs.String("sni", "", "Reality SNI domain")
@@ -354,6 +366,17 @@ func runUp(args []string) {
 	setPortIfFlag(*sopt, config.ProtoSOPT)
 	setPortIfFlag(*mxpt, config.ProtoMXPT)
 	setPortIfFlag(*htpt, config.ProtoHTPT)
+	setPortIfFlag(*snpt, config.ProtoSNPT)
+	if *snellMode != "" {
+		mode, err := config.NormalizeSnellMode(*snellMode)
+		fatalIf(err)
+		cfg.SnellMode = mode
+	}
+	if *snellDNSPref != "" {
+		pref, err := config.NormalizeSnellDNSIPPref(*snellDNSPref)
+		fatalIf(err)
+		cfg.SnellDNSIPPref = pref
+	}
 
 	if *subPort > 0 && *subPort <= 65535 {
 		cfg.SubEnabled = true
@@ -451,7 +474,7 @@ func runUp(args []string) {
 		}
 	}
 
-	if !cfg.HasXray() && !cfg.HasSingbox() {
+	if !cfg.HasXray() && !cfg.HasSingbox() && !cfg.HasSnell() {
 		fmt.Fprintln(
 			os.Stderr,
 			"Error: no protocols enabled. Run 'tunx init' or pass flags like 'tunx up --vless-reality 443 --hy2 8443 --sub 18080'.",
@@ -517,6 +540,7 @@ func runStatus(args []string) {
 	}
 	printSvc("xray", "xr", filepath.Join(baseDir, "xray"))
 	printSvc("sing-box", "sb", filepath.Join(baseDir, "sing-box"))
+	printSvc("snell", "snell", filepath.Join(baseDir, "snell-server"))
 	printSvc("cloudflared", "argo", filepath.Join(baseDir, "cloudflared"))
 	printSvc("sub-server", "tunx-sub", "serve-sub")
 	fmt.Println()
@@ -547,7 +571,8 @@ func printSummaryQR(jhPath string) {
 			strings.HasPrefix(line, "tuic://") ||
 			strings.HasPrefix(line, "anytls://") ||
 			strings.HasPrefix(line, "ss://") ||
-			strings.HasPrefix(line, "socks://") {
+			strings.HasPrefix(line, "socks://") ||
+			strings.HasPrefix(line, "snell://") {
 			code, err := qr.RenderTerminal(line)
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "[WARN] QR render skipped: %v\n", err)
@@ -595,6 +620,13 @@ func restartServices(baseDir string) error {
 			return err
 		}
 	}
+	snellBin := filepath.Join(baseDir, "snell-server")
+	snellCfg := filepath.Join(baseDir, "snell.conf")
+	if _, err := os.Stat(snellCfg); err == nil {
+		if err := core.StartService("snell", snellBin, []string{"-c", snellCfg}); err != nil {
+			return err
+		}
+	}
 	if fc, err := config.LoadFileConfig(baseDir); err == nil &&
 		fc.Subscription.Enabled {
 		if exe, err := os.Executable(); err == nil && exe != "" {
@@ -610,6 +642,10 @@ func runUpgrade(args []string) {
 	targets := []string{"xray", "sing-box", "cloudflared"}
 	if len(args) > 0 {
 		targets = args
+	} else if baseDir, err := config.BaseDir(); err == nil {
+		if _, err := os.Stat(filepath.Join(baseDir, "snell-server")); err == nil {
+			targets = append(targets, "snell")
+		}
 	}
 	for _, t := range targets {
 		mustUpgrade(t)
@@ -715,10 +751,14 @@ func mustUpgrade(kind string) {
 		p, err := core.EnsureCloudflared(baseDir, true)
 		fatalIf(err)
 		fmt.Println("[OK] Upgraded cloudflared:", p)
+	case "snell", "snell-server":
+		p, err := core.EnsureSnell(baseDir, true)
+		fatalIf(err)
+		fmt.Println("[OK] Snell binary ready on disk. Restart to activate:", p)
 	default:
 		fmt.Fprintf(
 			os.Stderr,
-			"Unknown core %q (supported: xray, sing-box, cloudflared)\n",
+			"Unknown core %q (supported: xray, sing-box, snell, cloudflared)\n",
 			kind,
 		)
 		os.Exit(1)

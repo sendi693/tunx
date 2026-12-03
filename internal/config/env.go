@@ -42,7 +42,10 @@ const (
 	ProtoSOPT ProtoKey = "sopt" // SOCKS5
 	ProtoMXPT ProtoKey = "mxpt" // Mixed (SOCKS5 + HTTP)
 	ProtoHTPT ProtoKey = "htpt" // HTTP Proxy
+	ProtoSNPT ProtoKey = "snpt" // Snell v6
 
+	DefaultSnellMode      = "default"
+	DefaultSnellDNSIPPref = "default"
 	DefaultHY2JumpPorts   = "20000:30000"
 	DefaultHY2HopInterval = "60s"
 	DefaultHY2HopSeconds  = 60
@@ -94,6 +97,10 @@ type Config struct {
 	WarpV6     string
 	WarpRes    []int
 
+	// Snell v6
+	SnellMode      string // default | unshaped | unsafe-raw
+	SnellDNSIPPref string // default | prefer-ipv4 | prefer-ipv6 | ipv4-only | ipv6-only
+
 	// Enabled protocol ports (0 means disabled; allocated if enabled with empty value)
 	Ports     map[ProtoKey]int
 	Passwords map[ProtoKey]string
@@ -103,6 +110,7 @@ type Config struct {
 var allProtos = []ProtoKey{
 	ProtoVLPT, ProtoXHPT, ProtoVXPT, ProtoVWPT, ProtoXUPT, ProtoXCPT, ProtoVWST, ProtoVGRT, ProtoVHPT, ProtoTRRP,
 	ProtoVMPT, ProtoVMST, ProtoTRPT, ProtoHYPT, ProtoTUPT, ProtoANPT, ProtoARPT, ProtoNVPT, ProtoSTPT, ProtoSSPT, ProtoSOPT, ProtoMXPT, ProtoHTPT,
+	ProtoSNPT,
 }
 
 // EffectiveHY2JumpPorts returns the active Hysteria2 port-hopping specification.
@@ -169,6 +177,40 @@ func NormalizeArgoProto(raw string) (string, error) {
 	}
 }
 
+// NormalizeSnellMode validates and normalizes the Snell v6 transport mode.
+// Empty input defaults to "default".
+func NormalizeSnellMode(raw string) (string, error) {
+	v := strings.ToLower(strings.TrimSpace(raw))
+	switch v {
+	case "", "default":
+		return DefaultSnellMode, nil
+	case "unshaped", "unsafe-raw":
+		return v, nil
+	default:
+		return "", fmt.Errorf(
+			"unsupported snell mode %q (use default, unshaped, or unsafe-raw)",
+			raw,
+		)
+	}
+}
+
+// NormalizeSnellDNSIPPref validates and normalizes the Snell v6 dns-ip-preference setting.
+// Empty input defaults to "default".
+func NormalizeSnellDNSIPPref(raw string) (string, error) {
+	v := strings.ToLower(strings.TrimSpace(raw))
+	switch v {
+	case "", "default":
+		return DefaultSnellDNSIPPref, nil
+	case "prefer-ipv4", "prefer-ipv6", "ipv4-only", "ipv6-only":
+		return v, nil
+	default:
+		return "", fmt.Errorf(
+			"unsupported snell dns-ip-preference %q (use default, prefer-ipv4, prefer-ipv6, ipv4-only, or ipv6-only)",
+			raw,
+		)
+	}
+}
+
 // BaseDir resolves the deployment directory without creating it.
 func BaseDir() (string, error) {
 	home, err := os.UserHomeDir()
@@ -229,9 +271,11 @@ func InitializeFromEnv() (*Config, error) {
 			strings.TrimSpace(os.Getenv("warp_v6")),
 			readFileTrim(filepath.Join(baseDir, "warp_v6")),
 		),
-		Ports:     make(map[ProtoKey]int),
-		Passwords: make(map[ProtoKey]string),
-		Usernames: make(map[ProtoKey]string),
+		SnellMode:      strings.TrimSpace(os.Getenv("snell_mode")),
+		SnellDNSIPPref: strings.TrimSpace(os.Getenv("snell_dns_ip_preference")),
+		Ports:          make(map[ProtoKey]int),
+		Passwords:      make(map[ProtoKey]string),
+		Usernames:      make(map[ProtoKey]string),
 	}
 
 	if cfip := strings.TrimSpace(os.Getenv("cfip")); cfip != "" {
@@ -267,6 +311,21 @@ func InitializeFromEnv() (*Config, error) {
 
 	if err := EnsureCredentials(cfg); err != nil {
 		return nil, err
+	}
+
+	if cfg.SnellMode != "" {
+		mode, err := NormalizeSnellMode(cfg.SnellMode)
+		if err != nil {
+			return nil, err
+		}
+		cfg.SnellMode = mode
+	}
+	if cfg.SnellDNSIPPref != "" {
+		pref, err := NormalizeSnellDNSIPPref(cfg.SnellDNSIPPref)
+		if err != nil {
+			return nil, err
+		}
+		cfg.SnellDNSIPPref = pref
 	}
 
 	cfg.WarpPolicy = ParseWarpPolicy(cfg.WarpRaw)
@@ -327,6 +386,11 @@ func (c *Config) HasSingbox() bool {
 		}
 	}
 	return false
+}
+
+// HasSnell returns true if Snell v6 is enabled.
+func (c *Config) HasSnell() bool {
+	return c.Ports[ProtoSNPT] > 0
 }
 
 // ParseWarpPolicy maps the 15 WARP routing modes into explicit Sing-box & Xray policies.

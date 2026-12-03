@@ -289,8 +289,36 @@ func NewHandlerWithToken(
 		cfg.VLESSEnc = fc.VLESSEnc
 		cfg.NamePrefix = strings.TrimSpace(fc.NamePrefix)
 		cfg.IPExport = strings.TrimSpace(fc.IPExport)
+		if fc.SnellMode != "" {
+			mode, err := config.NormalizeSnellMode(fc.SnellMode)
+			if err != nil {
+				writeJSON(
+					w,
+					http.StatusBadRequest,
+					map[string]string{"error": err.Error()},
+				)
+				return
+			}
+			cfg.SnellMode = mode
+		} else {
+			cfg.SnellMode = ""
+		}
+		if fc.SnellDNSIPPref != "" {
+			pref, err := config.NormalizeSnellDNSIPPref(fc.SnellDNSIPPref)
+			if err != nil {
+				writeJSON(
+					w,
+					http.StatusBadRequest,
+					map[string]string{"error": err.Error()},
+				)
+				return
+			}
+			cfg.SnellDNSIPPref = pref
+		} else {
+			cfg.SnellDNSIPPref = ""
+		}
 
-		if !cfg.HasXray() && !cfg.HasSingbox() {
+		if !cfg.HasXray() && !cfg.HasSingbox() && !cfg.HasSnell() {
 			writeJSON(
 				w,
 				http.StatusBadRequest,
@@ -527,6 +555,10 @@ func buildState(baseDir string) stateResponse {
 			"singbox": core.IsServiceRunning(
 				"sb",
 				filepath.Join(baseDir, "sing-box"),
+			),
+			"snell": core.IsServiceRunning(
+				"snell",
+				filepath.Join(baseDir, "snell-server"),
 			),
 			"cloudflared": core.IsServiceRunning(
 				"argo",

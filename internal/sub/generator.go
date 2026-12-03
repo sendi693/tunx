@@ -76,6 +76,7 @@ func Generate(
 	out := nodeOutputs{}
 	out.addXray(p)
 	out.addSingbox(p)
+	out.addSnell(p)
 	appendArgoNodes(p, &out)
 
 	return renderAndSave(
@@ -83,6 +84,7 @@ func Generate(
 		host,
 		out.allLinks,
 		out.srLinks,
+		out.surgeLines,
 		out.clashProxies,
 		out.clashNames,
 		out.sbOutbounds,
@@ -110,6 +112,7 @@ type buildParams struct {
 type nodeOutputs struct {
 	allLinks     []string
 	srLinks      []string
+	surgeLines   []string
 	clashProxies []clashProxy
 	clashNames   []string
 	sbOutbounds  []sbOutbound

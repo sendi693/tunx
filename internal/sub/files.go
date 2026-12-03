@@ -18,7 +18,7 @@ type subscriptionFile struct {
 func renderAndSave(
 	cfg *config.Config,
 	host string,
-	allLinks, srLinks []string,
+	allLinks, srLinks, surgeLines []string,
 	proxies []clashProxy,
 	names []string,
 	outbounds []sbOutbound,
@@ -39,7 +39,7 @@ func renderAndSave(
 			return "", err
 		}
 	}
-	summary := renderSummary(cfg, host, allLinks)
+	summary := renderSummary(cfg, host, allLinks, surgeLines)
 	if cfg.SubEnabled {
 		dir := filepath.Join(cfg.SubDir, cfg.SubID)
 		if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -88,11 +88,21 @@ func encodeLinks(links []string) []byte {
 	)
 }
 
-func renderSummary(cfg *config.Config, host string, links []string) string {
+func renderSummary(
+	cfg *config.Config,
+	host string,
+	links, surgeLines []string,
+) string {
 	var summary strings.Builder
 	summary.WriteString("=== Single Node Links ===\n")
 	for _, link := range links {
 		summary.WriteString(link + "\n")
+	}
+	if len(surgeLines) > 0 {
+		summary.WriteString("\n=== Surge Proxy ===\n")
+		for _, line := range surgeLines {
+			summary.WriteString(line + "\n")
+		}
 	}
 	if cfg.SubEnabled {
 		baseURL := fmt.Sprintf("http://%s:%d/%s", host, cfg.SubPort, cfg.SubID)

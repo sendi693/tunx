@@ -1,8 +1,12 @@
 package core
 
 import (
+	"archive/zip"
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -119,5 +123,77 @@ func TestVerifyDownloadChecksum(t *testing.T) {
 			"expected TUNX_ALLOW_UNVERIFIED=1 to allow missing checksum, got %v",
 			err,
 		)
+	}
+}
+
+func TestEnsureSnellAndRollback(t *testing.T) {
+	makeZip := func(content string) []byte {
+		var buf bytes.Buffer
+		zw := zip.NewWriter(&buf)
+		w, err := zw.Create("snell-server")
+		if err != nil {
+			t.Fatalf("zip create: %v", err)
+		}
+		if _, err := w.Write([]byte(content)); err != nil {
+			t.Fatalf("zip write: %v", err)
+		}
+		if err := zw.Close(); err != nil {
+			t.Fatalf("zip close: %v", err)
+		}
+		return buf.Bytes()
+	}
+
+	zipV1 := makeZip("snell-v6-bin-1")
+	sumV1 := sha256.Sum256(zipV1)
+	hexV1 := hex.EncodeToString(sumV1[:])
+
+	zipV2 := makeZip("snell-v6-bin-2")
+	sumV2 := sha256.Sum256(zipV2)
+	hexV2 := hex.EncodeToString(sumV2[:])
+
+	currentZip := zipV1
+	currentSHA := hexV1
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/snell-server-v6.0.0-linux-amd64.zip":
+			_, _ = w.Write(currentZip)
+		case "/snell-server-v6.0.0-linux-amd64.zip.sha256":
+			_, _ = w.Write([]byte(currentSHA + "  snell-server-v6.0.0-linux-amd64.zip\n"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	baseDir := t.TempDir()
+	t.Setenv("TUNX_SNELL_URL", srv.URL+"/snell-server-v6.0.0-linux-amd64.zip")
+	t.Setenv("TUNX_SNELL_SHA256", "")
+	t.Setenv("TUNX_ALLOW_UNVERIFIED", "")
+
+	binPath, err := EnsureSnell(baseDir, false)
+	if err != nil {
+		t.Fatalf("EnsureSnell v1 failed: %v", err)
+	}
+	got, err := os.ReadFile(binPath)
+	if err != nil || string(got) != "snell-v6-bin-1" {
+		t.Fatalf("got %q (err=%v), want snell-v6-bin-1", string(got), err)
+	}
+
+	currentZip = zipV2
+	currentSHA = hexV2
+	if _, err := EnsureSnell(baseDir, true); err != nil {
+		t.Fatalf("EnsureSnell v2 failed: %v", err)
+	}
+	got, err = os.ReadFile(binPath)
+	if err != nil || string(got) != "snell-v6-bin-2" {
+		t.Fatalf("got %q (err=%v), want snell-v6-bin-2", string(got), err)
+	}
+
+	if err := RestorePreviousCore(baseDir, "snell"); err != nil {
+		t.Fatalf("RestorePreviousCore snell failed: %v", err)
+	}
+	got, err = os.ReadFile(binPath)
+	if err != nil || string(got) != "snell-v6-bin-1" {
+		t.Fatalf("after rollback got %q (err=%v), want snell-v6-bin-1", string(got), err)
 	}
 }

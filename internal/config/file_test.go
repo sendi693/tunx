@@ -219,3 +219,56 @@ func TestFileConfigArgoOmitEmptyAndRoundTrip(t *testing.T) {
 		)
 	}
 }
+
+func TestFileConfigSnellRoundTrip(t *testing.T) {
+	t.Setenv("snell_mode", "")
+	t.Setenv("snell_dns_ip_preference", "")
+	t.Setenv("snpt_pass", "")
+
+	tmp := t.TempDir()
+	u, err := GenerateUUIDv4()
+	if err != nil {
+		t.Fatalf("uuid: %v", err)
+	}
+	cfg := &Config{
+		BaseDir:        tmp,
+		UUID:           u,
+		SnellMode:      "unshaped",
+		SnellDNSIPPref: "prefer-ipv4",
+		Ports: map[ProtoKey]int{
+			ProtoSNPT: 6160,
+		},
+		Passwords: make(map[ProtoKey]string),
+		Usernames: make(map[ProtoKey]string),
+	}
+	if !cfg.HasSnell() {
+		t.Fatal("expected HasSnell() to be true")
+	}
+	if err := SaveToFile(cfg); err != nil {
+		t.Fatalf("SaveToFile: %v", err)
+	}
+	fc, err := LoadFileConfig(tmp)
+	if err != nil {
+		t.Fatalf("LoadFileConfig: %v", err)
+	}
+	if fc.Protocols["snell"] != 6160 || fc.SnellMode != "unshaped" || fc.SnellDNSIPPref != "prefer-ipv4" {
+		t.Fatalf("unexpected snell file config: %+v", fc)
+	}
+
+	applied := &Config{
+		BaseDir:   tmp,
+		UUID:      u,
+		Ports:     make(map[ProtoKey]int),
+		Passwords: make(map[ProtoKey]string),
+		Usernames: make(map[ProtoKey]string),
+	}
+	if err := ApplyFileConfig(applied, fc); err != nil {
+		t.Fatalf("ApplyFileConfig: %v", err)
+	}
+	if applied.Ports[ProtoSNPT] != 6160 || applied.SnellMode != "unshaped" || applied.SnellDNSIPPref != "prefer-ipv4" {
+		t.Fatalf("ApplyFileConfig snell mismatch: %+v", applied)
+	}
+	if len(applied.Passwords[ProtoSNPT]) != 32 {
+		t.Fatalf("expected 32-char hex snell PSK, got %q", applied.Passwords[ProtoSNPT])
+	}
+}

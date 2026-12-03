@@ -31,6 +31,7 @@ var FriendlyToProtoKey = map[string]ProtoKey{
 	"socks5":              ProtoSOPT,
 	"mixed":               ProtoMXPT,
 	"http":                ProtoHTPT,
+	"snell":               ProtoSNPT,
 }
 
 var protoKeyToFriendly = func() map[ProtoKey]string {
@@ -67,6 +68,8 @@ type FileConfig struct {
 	ALNS              bool        `json:"alns,omitempty"`
 	VLESSEnc          bool        `json:"vless_enc,omitempty"`
 	Hy2_block_private bool        `json:"hy2_block_private,omitempty"`
+	SnellMode         string      `json:"snell_mode,omitempty"`
+	SnellDNSIPPref    string      `json:"snell_dns_ip_preference,omitempty"`
 	CFIPs             []string    `json:"cf_ips,omitempty"`
 	Argo              *ArgoConfig `json:"argo,omitempty"`
 }
@@ -143,6 +146,8 @@ func SaveToFile(c *Config) error {
 		ALNS:              c.ALNS,
 		VLESSEnc:          c.VLESSEnc,
 		Hy2_block_private: c.Hy2_block_private,
+		SnellMode:         c.SnellMode,
+		SnellDNSIPPref:    c.SnellDNSIPPref,
 		CFIPs:             c.CFIPs,
 	}
 	for k, p := range c.Ports {
@@ -233,6 +238,20 @@ func ApplyFileConfig(c *Config, fc *FileConfig) error {
 		c.VLESSEnc = true
 	}
 	c.Hy2_block_private = fc.Hy2_block_private
+	if os.Getenv("snell_mode") == "" && fc.SnellMode != "" {
+		mode, err := NormalizeSnellMode(fc.SnellMode)
+		if err != nil {
+			return err
+		}
+		c.SnellMode = mode
+	}
+	if os.Getenv("snell_dns_ip_preference") == "" && fc.SnellDNSIPPref != "" {
+		pref, err := NormalizeSnellDNSIPPref(fc.SnellDNSIPPref)
+		if err != nil {
+			return err
+		}
+		c.SnellDNSIPPref = pref
+	}
 	if os.Getenv("cfip") == "" && len(fc.CFIPs) > 0 {
 		c.CFIPs = append([]string(nil), fc.CFIPs...)
 	}
@@ -258,7 +277,7 @@ func ApplyFileConfig(c *Config, fc *FileConfig) error {
 
 // EnsureCredentials allocates or loads independent passwords/usernames for enabled protocols.
 func EnsureCredentials(c *Config) error {
-	for _, k := range []ProtoKey{ProtoHYPT, ProtoTUPT, ProtoANPT, ProtoARPT, ProtoNVPT, ProtoSOPT, ProtoTRPT, ProtoTRRP, ProtoSTPT, ProtoMXPT, ProtoHTPT} {
+	for _, k := range []ProtoKey{ProtoHYPT, ProtoTUPT, ProtoANPT, ProtoARPT, ProtoNVPT, ProtoSOPT, ProtoTRPT, ProtoTRRP, ProtoSTPT, ProtoMXPT, ProtoHTPT, ProtoSNPT} {
 		if c.Ports[k] == 0 || c.Passwords[k] != "" {
 			continue
 		}

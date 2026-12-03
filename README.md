@@ -1,6 +1,6 @@
 # tunx
 
-A minimalist Go CLI for deploying and managing multi-protocol proxy nodes (`Xray-core`, `Sing-box`, and `Cloudflared`) on Linux (`amd64` / `arm64`, root or non-root).
+A minimalist Go CLI for deploying and managing multi-protocol proxy nodes (`Xray-core`, `Sing-box`, `Snell v6`, and `Cloudflared`) on Linux (`amd64` / `arm64`, root or non-root).
 
 ---
 
@@ -49,7 +49,7 @@ TUNX_REPO="sendi693/tunx" vlpt=443 hypt=8443 sub=y bash tunx.sh
 | `tunx down` | Stop all running services (keep configs) |
 | `tunx scan-sni` | Scan local `/24` subnet for Reality SNI candidates (TLS 1.3 + `h2`, non-CDN) |
 | `tunx ui [--listen addr]` | Start built-in Web Console (default `127.0.0.1:18081`; use via `ssh -L 18081:127.0.0.1:18081`) |
-| `tunx upgrade [core]` | Upgrade `xray`, `sing-box`, or `cloudflared` (all if omitted) |
+| `tunx upgrade [core]` | Upgrade `xray`, `sing-box`, `snell`, or `cloudflared` (installed cores if omitted) |
 | `tunx uninstall [--yes]` | Stop services and remove `~/.tunx` |
 | `tunx version` | Print CLI version |
 
@@ -80,6 +80,9 @@ TUNX_REPO="sendi693/tunx" vlpt=443 hypt=8443 sub=y bash tunx.sh
 | `--socks5` | `--socks5 1080` | SOCKS5 |
 | `--mixed` | `--mixed 1081` | Mixed (SOCKS5 + HTTP) |
 | `--http` | `--http 8080` | HTTP(S) proxy |
+| `--snell` | `--snell 6160` | Snell v6 (`snell-server` v6.0.0) |
+| `--snell-mode` | `--snell-mode default` | Snell v6 transport mode (`default`, `unshaped`, `unsafe-raw`) |
+| `--snell-dns-ip-pref` | `--snell-dns-ip-pref default` | Snell v6 DNS IP preference (`default`, `prefer-ipv4`, `prefer-ipv6`, `ipv4-only`, `ipv6-only`) |
 | `--sni` | `--sni auto` | Reality SNI domain, or `auto` to scan `/24` neighbors |
 | `--sub` / `--sub-off` | `--sub 18080` | Enable/disable built-in HTTP subscription server |
 | `--hy2-ports` | `--hy2-ports "20000:30000"` | Hysteria2 port hopping range (enabled by default as `20000:30000` with `60s` hop interval; pass `off` to disable) |

@@ -13,6 +13,7 @@ import (
 	"tunx/internal/config"
 	"tunx/internal/core"
 	"tunx/internal/singbox"
+	"tunx/internal/snell"
 	"tunx/internal/sub"
 	"tunx/internal/warp"
 	"tunx/internal/xray"
@@ -127,6 +128,28 @@ func deployConfig(ctx context.Context, cfg *config.Config) error {
 		core.StopService("sb", filepath.Join(cfg.BaseDir, "sing-box"))
 		_ = os.Remove(filepath.Join(cfg.BaseDir, "sb.json"))
 		core.ClearHY2PortHopping()
+	}
+
+	if cfg.HasSnell() {
+		snellBin, err := core.EnsureSnell(cfg.BaseDir, false)
+		if err != nil {
+			return err
+		}
+		snellConf, err := snell.BuildConfig(cfg)
+		if err != nil {
+			return err
+		}
+		snellCfg := filepath.Join(cfg.BaseDir, "snell.conf")
+		if err := config.WriteFileAtomic(snellCfg, []byte(snellConf), 0o600); err != nil {
+			return err
+		}
+		if err := core.StartService("snell", snellBin, []string{"-c", snellCfg}); err != nil {
+			return err
+		}
+		fmt.Println("[OK] Snell v6 started:", snellCfg)
+	} else {
+		core.StopService("snell", filepath.Join(cfg.BaseDir, "snell-server"))
+		_ = os.Remove(filepath.Join(cfg.BaseDir, "snell.conf"))
 	}
 
 	if cfg.ArgoProto != "" {

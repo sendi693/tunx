@@ -107,6 +107,10 @@ type clashProxy struct {
 	Cipher               string              `yaml:"cipher,omitempty"`
 	Username             string              `yaml:"username,omitempty"`
 	Password             string              `yaml:"password,omitempty"`
+	PSK                  string              `yaml:"psk,omitempty"`
+	Version              int                 `yaml:"version,omitempty"`
+	Mode                 string              `yaml:"mode,omitempty"`
+	Reuse                *bool               `yaml:"reuse,omitempty"`
 	Encryption           string              `yaml:"encryption,omitempty"`
 	Network              string              `yaml:"network,omitempty"`
 	TLS                  *bool               `yaml:"tls,omitempty"`

@@ -409,7 +409,7 @@ func StartService(name, binPath string, args []string) error {
 	return startDetached(binPath, args)
 }
 
-var managedServices = []string{"xr", "sb", "argo", "tunx-sub"}
+var managedServices = []string{"xr", "sb", "snell", "argo", "tunx-sub"}
 
 // StopService stops a single managed service across systemd, OpenRC, and background processes.
 func StopService(svcName, procPattern string) {
@@ -454,6 +454,7 @@ func stopProcessPatterns(baseDir string) []string {
 	return []string{
 		filepath.Join(baseDir, "xray"),
 		filepath.Join(baseDir, "sing-box"),
+		filepath.Join(baseDir, "snell-server"),
 		filepath.Join(baseDir, "cloudflared"),
 		"serve-sub",
 	}
