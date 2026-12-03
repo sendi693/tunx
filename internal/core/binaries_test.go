@@ -5,10 +5,16 @@ import (
 	"encoding/hex"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
 func TestCoreUpgradeAndRollback(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip(
+			"fake core binaries are shell scripts; the upgrade flow is exercised on Unix runners",
+		)
+	}
 	base_dir := t.TempDir()
 	active := filepath.Join(base_dir, "xray")
 	old_bin := "#!/bin/sh\n# old\nexit 0\n"
@@ -20,9 +26,14 @@ func TestCoreUpgradeAndRollback(t *testing.T) {
 		}
 	}
 	upgrade := func(content string) error {
-		return install_core_binary(base_dir, "xray", "xr.json", func(path string) error {
-			return os.WriteFile(path, []byte(content), 0o700)
-		})
+		return install_core_binary(
+			base_dir,
+			"xray",
+			"xr.json",
+			func(path string) error {
+				return os.WriteFile(path, []byte(content), 0o700)
+			},
+		)
 	}
 	expect_binary := func(path, want string) {
 		t.Helper()
@@ -104,6 +115,9 @@ func TestVerifyDownloadChecksum(t *testing.T) {
 	}
 	t.Setenv("TUNX_ALLOW_UNVERIFIED", "1")
 	if err := verifyDownloadChecksum("xray", "TUNX_XRAY_SHA256", payload, ""); err != nil {
-		t.Fatalf("expected TUNX_ALLOW_UNVERIFIED=1 to allow missing checksum, got %v", err)
+		t.Fatalf(
+			"expected TUNX_ALLOW_UNVERIFIED=1 to allow missing checksum, got %v",
+			err,
+		)
 	}
 }

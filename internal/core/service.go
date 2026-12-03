@@ -18,14 +18,18 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"text/template"
 	"time"
+
+	"tunx/internal/platform"
 )
 
 // EnsureSelfSignedCert generates a local ECDSA self-signed certificate using Go crypto/x509
 // (eliminating external openssl dependency), regenerating when missing, expiring, or mismatched.
-func EnsureSelfSignedCert(baseDir string, commonName ...string) (certPath, keyPath string, err error) {
+func EnsureSelfSignedCert(
+	baseDir string,
+	commonName ...string,
+) (certPath, keyPath string, err error) {
 	certPath = filepath.Join(baseDir, "cert.crt")
 	keyPath = filepath.Join(baseDir, "private.key")
 	wantCN := ""
@@ -59,7 +63,13 @@ func EnsureSelfSignedCert(baseDir string, commonName ...string) (certPath, keyPa
 		KeyUsage:     x509.KeyUsageKeyEncipherment | x509.KeyUsageDigitalSignature,
 		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 	}
-	der, err := x509.CreateCertificate(rand.Reader, &tmpl, &tmpl, &priv.PublicKey, priv)
+	der, err := x509.CreateCertificate(
+		rand.Reader,
+		&tmpl,
+		&tmpl,
+		&priv.PublicKey,
+		priv,
+	)
 	if err != nil {
 		return "", "", err
 	}
@@ -68,7 +78,9 @@ func EnsureSelfSignedCert(baseDir string, commonName ...string) (certPath, keyPa
 	if err != nil {
 		return "", "", err
 	}
-	keyOut := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyBytes})
+	keyOut := pem.EncodeToMemory(
+		&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyBytes},
+	)
 
 	if err := os.WriteFile(certPath, certOut, 0o644); err != nil {
 		return "", "", err
@@ -124,7 +136,11 @@ func CertPinSHA256(certPath string) (hexPin, b64Pin string, err error) {
 	}
 	certSum := sha256.Sum256(block.Bytes)
 	spkiSum := sha256.Sum256(cert.RawSubjectPublicKeyInfo)
-	return hex.EncodeToString(certSum[:]), base64.StdEncoding.EncodeToString(spkiSum[:]), nil
+	return hex.EncodeToString(
+			certSum[:],
+		), base64.StdEncoding.EncodeToString(
+			spkiSum[:],
+		), nil
 }
 
 // ValidateConfig checks xray / sing-box configs before launching services.
@@ -140,7 +156,12 @@ func ValidateConfig(binPath, cfgPath, kind string) error {
 	}
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("%s config check failed: %w\n%s", kind, err, string(out))
+		return fmt.Errorf(
+			"%s config check failed: %w\n%s",
+			kind,
+			err,
+			string(out),
+		)
 	}
 	return nil
 }
@@ -171,7 +192,8 @@ StandardError=journal
 WantedBy=multi-user.target
 `))
 
-var openRCScriptTmpl = template.Must(template.New("openrc").Parse(`#!/sbin/openrc-run
+var openRCScriptTmpl = template.Must(
+	template.New("openrc").Parse(`#!/sbin/openrc-run
 description="{{.Description}}"
 command="{{.Command}}"
 command_args="{{.CommandArgs}}"
@@ -180,7 +202,8 @@ pidfile="/run/{{.Name}}.pid"
 depend() {
   need net
 }
-`))
+`),
+)
 
 func validateServiceSpec(spec serviceSpec) error {
 	if spec.Name == "" {
@@ -340,7 +363,7 @@ func startDetached(binPath string, args []string) error {
 	cmd.Stdin = nil
 	cmd.Stdout = devNull
 	cmd.Stderr = devNull
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	cmd.SysProcAttr = platform.DetachedProcAttr()
 	return cmd.Start()
 }
 
@@ -351,7 +374,7 @@ func StartService(name, binPath string, args []string) error {
 		BinPath: binPath,
 		Args:    args,
 	}
-	if os.Geteuid() == 0 && hasSystemd() {
+	if platform.IsRoot() && hasSystemd() {
 		homeDir, err := os.UserHomeDir()
 		if err != nil || homeDir == "" {
 			homeDir = "/root"
@@ -370,7 +393,7 @@ func StartService(name, binPath string, args []string) error {
 		return exec.Command("systemctl", "restart", name).Run()
 	}
 
-	if os.Geteuid() == 0 && hasOpenRC() {
+	if platform.IsRoot() && hasOpenRC() {
 		rc, err := renderOpenRCScript(spec)
 		if err != nil {
 			return err
@@ -445,7 +468,7 @@ func killProcessesByPattern(pattern string, selfPID int) {
 		pids = findMatchingPIDsViaPgrep(pattern, selfPID)
 	}
 	for _, pid := range pids {
-		_ = syscall.Kill(pid, syscall.SIGTERM)
+		_ = platform.TerminatePID(pid)
 	}
 }
 
@@ -463,11 +486,15 @@ func findMatchingPIDs(procRoot, pattern string, selfPID int) ([]int, error) {
 		if err != nil || pid <= 0 || pid == selfPID {
 			continue
 		}
-		raw, err := os.ReadFile(filepath.Join(procRoot, entry.Name(), "cmdline"))
+		raw, err := os.ReadFile(
+			filepath.Join(procRoot, entry.Name(), "cmdline"),
+		)
 		if err != nil || len(raw) == 0 {
 			continue
 		}
-		cmdline := strings.TrimSpace(strings.ReplaceAll(string(raw), "\x00", " "))
+		cmdline := strings.TrimSpace(
+			strings.ReplaceAll(string(raw), "\x00", " "),
+		)
 		if strings.Contains(cmdline, pattern) {
 			pids = append(pids, pid)
 		}
@@ -493,8 +520,10 @@ func findMatchingPIDsViaPgrep(pattern string, selfPID int) []int {
 
 // IsServiceRunning checks whether a service or process is currently active.
 func IsServiceRunning(svcName, procPattern string) bool {
-	if os.Geteuid() == 0 && hasSystemd() {
-		if exec.Command("systemctl", "is-active", "--quiet", svcName).Run() == nil {
+	if platform.IsRoot() && hasSystemd() {
+		if exec.Command("systemctl", "is-active", "--quiet", svcName).
+			Run() ==
+			nil {
 			return true
 		}
 	}

@@ -16,8 +16,9 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"syscall"
 	"time"
+
+	"tunx/internal/platform"
 )
 
 // Arch returns normalized cpu architecture ("amd64" or "arm64").
@@ -44,7 +45,10 @@ func EnsureXray(baseDir string, force bool) (string, error) {
 	}
 	xrayArch := map[string]string{"amd64": "64", "arm64": "arm64-v8a"}[arch]
 	assetName := fmt.Sprintf("Xray-linux-%s.zip", xrayArch)
-	url := fmt.Sprintf("https://github.com/XTLS/Xray-core/releases/latest/download/%s", assetName)
+	url := fmt.Sprintf(
+		"https://github.com/XTLS/Xray-core/releases/latest/download/%s",
+		assetName,
+	)
 	expectedSHA := strings.TrimSpace(os.Getenv("TUNX_XRAY_SHA256"))
 	if mirror := os.Getenv("TUNX_XRAY_URL"); mirror != "" {
 		url = mirror
@@ -138,18 +142,24 @@ func EnsureSingbox(baseDir string, force bool) (string, error) {
 }
 
 func with_core_lock(base_dir, kind string, action func() error) error {
-	lock, err := os.OpenFile(filepath.Join(base_dir, "."+kind+".lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	lock, err := os.OpenFile(
+		filepath.Join(base_dir, "."+kind+".lock"),
+		os.O_CREATE|os.O_RDWR,
+		0o600,
+	)
 	if err != nil {
 		return err
 	}
 	defer lock.Close()
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+	if err := platform.LockFile(lock); err != nil {
 		return err
 	}
 	return action()
 }
 
-func validate_core_candidate(base_dir, kind, config_name, candidate string) error {
+func validate_core_candidate(
+	base_dir, kind, config_name, candidate string,
+) error {
 	config_path := filepath.Join(base_dir, config_name)
 	if _, err := os.Stat(config_path); err != nil {
 		if os.IsNotExist(err) {
@@ -160,7 +170,10 @@ func validate_core_candidate(base_dir, kind, config_name, candidate string) erro
 	return ValidateConfig(candidate, config_path, kind)
 }
 
-func install_core_binary(base_dir, kind, config_name string, extract func(string) error) error {
+func install_core_binary(
+	base_dir, kind, config_name string,
+	extract func(string) error,
+) error {
 	return with_core_lock(base_dir, kind, func() error {
 		stage, err := os.MkdirTemp(base_dir, "."+kind+"-upgrade-")
 		if err != nil {
@@ -248,7 +261,10 @@ func EnsureCloudflared(baseDir string, force bool) (string, error) {
 		return "", err
 	}
 	assetName := fmt.Sprintf("cloudflared-linux-%s", arch)
-	url := fmt.Sprintf("https://github.com/cloudflare/cloudflared/releases/latest/download/%s", assetName)
+	url := fmt.Sprintf(
+		"https://github.com/cloudflare/cloudflared/releases/latest/download/%s",
+		assetName,
+	)
 	expectedSHA := strings.TrimSpace(os.Getenv("TUNX_CF_SHA256"))
 	if mirror := os.Getenv("TUNX_CF_URL"); mirror != "" {
 		url = mirror
@@ -276,8 +292,15 @@ func EnsureCloudflared(baseDir string, force bool) (string, error) {
 	return binPath, nil
 }
 
-func fetchGitHubAsset(repo string, match func(name string) bool) (string, string, error) {
-	req, err := http.NewRequest(http.MethodGet, fmt.Sprintf("https://api.github.com/repos/%s/releases/latest", repo), nil)
+func fetchGitHubAsset(
+	repo string,
+	match func(name string) bool,
+) (string, string, error) {
+	req, err := http.NewRequest(
+		http.MethodGet,
+		fmt.Sprintf("https://api.github.com/repos/%s/releases/latest", repo),
+		nil,
+	)
 	if err != nil {
 		return "", "", err
 	}
@@ -289,7 +312,11 @@ func fetchGitHubAsset(repo string, match func(name string) bool) (string, string
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", "", fmt.Errorf("github api HTTP %d for %s", resp.StatusCode, repo)
+		return "", "", fmt.Errorf(
+			"github api HTTP %d for %s",
+			resp.StatusCode,
+			repo,
+		)
 	}
 	var payload struct {
 		Body   string `json:"body"`
@@ -311,25 +338,42 @@ func fetchGitHubAsset(repo string, match func(name string) bool) (string, string
 			sha = parseChecksumText(payload.Body, a.Name)
 		}
 		if a.BrowserDownloadURL == "" {
-			return "", "", fmt.Errorf("empty download URL for %s in %s", a.Name, repo)
+			return "", "", fmt.Errorf(
+				"empty download URL for %s in %s",
+				a.Name,
+				repo,
+			)
 		}
 		return a.BrowserDownloadURL, sha, nil
 	}
 	return "", "", fmt.Errorf("matching release asset not found in %s", repo)
 }
 
-func verifyDownloadChecksum(kind, envVar string, data []byte, expected string) error {
+func verifyDownloadChecksum(
+	kind, envVar string,
+	data []byte,
+	expected string,
+) error {
 	sha := normalizeSHA256(expected)
 	if sha == "" {
 		if os.Getenv("TUNX_ALLOW_UNVERIFIED") == "1" {
 			return nil
 		}
-		return fmt.Errorf("%s SHA-256 checksum unavailable; set %s or TUNX_ALLOW_UNVERIFIED=1", kind, envVar)
+		return fmt.Errorf(
+			"%s SHA-256 checksum unavailable; set %s or TUNX_ALLOW_UNVERIFIED=1",
+			kind,
+			envVar,
+		)
 	}
 	sum := sha256.Sum256(data)
 	actual := hex.EncodeToString(sum[:])
 	if subtle.ConstantTimeCompare([]byte(actual), []byte(sha)) != 1 {
-		return fmt.Errorf("%s SHA-256 mismatch: got %s, want %s", kind, actual, sha)
+		return fmt.Errorf(
+			"%s SHA-256 mismatch: got %s, want %s",
+			kind,
+			actual,
+			sha,
+		)
 	}
 	return nil
 }
@@ -400,7 +444,9 @@ func fetchLatestGitHubTag(repo string) (string, error) {
 			return http.ErrUseLastResponse
 		},
 	}
-	resp, err := client.Get(fmt.Sprintf("https://github.com/%s/releases/latest", repo))
+	resp, err := client.Get(
+		fmt.Sprintf("https://github.com/%s/releases/latest", repo),
+	)
 	if err == nil {
 		defer resp.Body.Close()
 		if loc := resp.Header.Get("Location"); loc != "" {
@@ -409,7 +455,9 @@ func fetchLatestGitHubTag(repo string) (string, error) {
 			}
 		}
 	}
-	apiResp, err := (&http.Client{Timeout: 15 * time.Second}).Get(fmt.Sprintf("https://api.github.com/repos/%s/releases/latest", repo))
+	apiResp, err := (&http.Client{Timeout: 15 * time.Second}).Get(
+		fmt.Sprintf("https://api.github.com/repos/%s/releases/latest", repo),
+	)
 	if err != nil {
 		return "", err
 	}
@@ -472,7 +520,8 @@ func extractTarGzBinary(tgzData []byte, targetBase, dstPath string) error {
 		if err != nil {
 			return err
 		}
-		if filepath.Base(hdr.Name) == targetBase && hdr.Typeflag == tar.TypeReg {
+		if filepath.Base(hdr.Name) == targetBase &&
+			hdr.Typeflag == tar.TypeReg {
 			return writeExecutable(tr, dstPath)
 		}
 	}

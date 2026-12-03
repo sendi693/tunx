@@ -21,16 +21,29 @@ const testToken = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abc
 func newLocalRequest(method, target string, body string) *http.Request {
 	var req *http.Request
 	if body != "" {
-		req = httptest.NewRequest(method, "http://127.0.0.1:18081"+target, strings.NewReader(body))
+		req = httptest.NewRequest(
+			method,
+			"http://127.0.0.1:18081"+target,
+			strings.NewReader(body),
+		)
 	} else {
 		req = httptest.NewRequest(method, "http://127.0.0.1:18081"+target, nil)
 	}
 	return req
 }
 
+// setTestHome points os.UserHomeDir at dir on both Unix (HOME) and Windows
+// (USERPROFILE), so handlers that resolve the deployment directory never
+// touch the real user profile.
+func setTestHome(t *testing.T, dir string) {
+	t.Helper()
+	t.Setenv("HOME", dir)
+	t.Setenv("USERPROFILE", dir)
+}
+
 func TestWebUIServeAndState(t *testing.T) {
 	tmp := t.TempDir()
-	t.Setenv("HOME", tmp)
+	setTestHome(t, tmp)
 	baseDir := filepath.Join(tmp, ".tunx")
 	if err := os.MkdirAll(baseDir, 0o700); err != nil {
 		t.Fatal(err)
@@ -52,14 +65,17 @@ func TestWebUIServeAndState(t *testing.T) {
 	req := newLocalRequest(http.MethodGet, "/", "")
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "tunx Web Console") {
+	if rec.Code != http.StatusOK ||
+		!strings.Contains(rec.Body.String(), "tunx Web Console") {
 		t.Fatalf("unexpected index response: %d", rec.Code)
 	}
 	// Verify DOM XSS sinks are gone from index.html.
 	if strings.Contains(rec.Body.String(), "onclick=\"pickSNI") ||
 		strings.Contains(rec.Body.String(), "onclick='copyText") ||
 		strings.Contains(rec.Body.String(), "onclick='openQR") {
-		t.Fatalf("index.html still contains unsafe inline onclick interpolation")
+		t.Fatalf(
+			"index.html still contains unsafe inline onclick interpolation",
+		)
 	}
 
 	// 2. Token bootstrap sets HttpOnly SameSite=Strict cookie and redirects.
@@ -67,14 +83,22 @@ func TestWebUIServeAndState(t *testing.T) {
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/" {
-		t.Fatalf("expected 303 redirect to /, got %d loc=%q", rec.Code, rec.Header().Get("Location"))
+		t.Fatalf(
+			"expected 303 redirect to /, got %d loc=%q",
+			rec.Code,
+			rec.Header().Get("Location"),
+		)
 	}
 	cookies := rec.Result().Cookies()
-	if len(cookies) != 1 || cookies[0].Name != sessionCookieName || cookies[0].Value != testToken {
+	if len(cookies) != 1 || cookies[0].Name != sessionCookieName ||
+		cookies[0].Value != testToken {
 		t.Fatalf("unexpected cookies: %+v", cookies)
 	}
 	if !cookies[0].HttpOnly || cookies[0].SameSite != http.SameSiteStrictMode {
-		t.Fatalf("expected HttpOnly SameSite=Strict cookie, got %+v", cookies[0])
+		t.Fatalf(
+			"expected HttpOnly SameSite=Strict cookie, got %+v",
+			cookies[0],
+		)
 	}
 	sessionCookie := cookies[0]
 
@@ -95,11 +119,16 @@ func TestWebUIServeAndState(t *testing.T) {
 	}
 
 	// 4. QR SVG via Bearer auth
-	req = newLocalRequest(http.MethodGet, "/api/qr?text=https://example.org", "")
+	req = newLocalRequest(
+		http.MethodGet,
+		"/api/qr?text=https://example.org",
+		"",
+	)
 	req.Header.Set("Authorization", "Bearer "+testToken)
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "<svg ") {
+	if rec.Code != http.StatusOK ||
+		!strings.Contains(rec.Body.String(), "<svg ") {
 		t.Fatalf("unexpected /api/qr response: %d", rec.Code)
 	}
 
@@ -113,16 +142,21 @@ func TestWebUIServeAndState(t *testing.T) {
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
-		t.Fatalf("unexpected /api/apply code %d: %s", rec.Code, rec.Body.String())
+		t.Fatalf(
+			"unexpected /api/apply code %d: %s",
+			rec.Code,
+			rec.Body.String(),
+		)
 	}
-	if deployed == nil || deployed.Ports[config.ProtoVLPT] != 443 || deployed.RealitySNI != "example.org" {
+	if deployed == nil || deployed.Ports[config.ProtoVLPT] != 443 ||
+		deployed.RealitySNI != "example.org" {
 		t.Fatalf("unexpected deployed config: %+v", deployed)
 	}
 }
 
 func TestWebUIAuthAndCSRFDefenses(t *testing.T) {
 	tmp := t.TempDir()
-	t.Setenv("HOME", tmp)
+	setTestHome(t, tmp)
 	baseDir := filepath.Join(tmp, ".tunx")
 	if err := os.MkdirAll(baseDir, 0o700); err != nil {
 		t.Fatal(err)
@@ -146,7 +180,12 @@ func TestWebUIAuthAndCSRFDefenses(t *testing.T) {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
 		if rec.Code != http.StatusUnauthorized {
-			t.Fatalf("%s %s without token: got %d, want 401", tc.method, tc.path, rec.Code)
+			t.Fatalf(
+				"%s %s without token: got %d, want 401",
+				tc.method,
+				tc.path,
+				rec.Code,
+			)
 		}
 	}
 
@@ -167,7 +206,11 @@ func TestWebUIAuthAndCSRFDefenses(t *testing.T) {
 	}
 
 	// DNS rebinding: disallowed Host header must return 403.
-	req = httptest.NewRequest(http.MethodGet, "http://evil.example:18081/api/state", nil)
+	req = httptest.NewRequest(
+		http.MethodGet,
+		"http://evil.example:18081/api/state",
+		nil,
+	)
 	req.Header.Set("Authorization", "Bearer "+testToken)
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -177,7 +220,11 @@ func TestWebUIAuthAndCSRFDefenses(t *testing.T) {
 
 	// Allowed extra host and IPv6 localhost must succeed.
 	for _, host := range []string{"localhost:18081", "[::1]:18081", "192.168.1.50:18081"} {
-		req = httptest.NewRequest(http.MethodGet, "http://"+host+"/api/state", nil)
+		req = httptest.NewRequest(
+			http.MethodGet,
+			"http://"+host+"/api/state",
+			nil,
+		)
 		req.Header.Set("Authorization", "Bearer "+testToken)
 		rec = httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
@@ -220,7 +267,7 @@ func TestWebUIAuthAndCSRFDefenses(t *testing.T) {
 
 func TestWebUIMutatingEndpointsSerialized(t *testing.T) {
 	tmp := t.TempDir()
-	t.Setenv("HOME", tmp)
+	setTestHome(t, tmp)
 	baseDir := filepath.Join(tmp, ".tunx")
 	if err := os.MkdirAll(baseDir, 0o700); err != nil {
 		t.Fatal(err)
@@ -252,13 +299,22 @@ func TestWebUIMutatingEndpointsSerialized(t *testing.T) {
 		wg.Add(1)
 		go func(act string) {
 			defer wg.Done()
-			req := newLocalRequest(http.MethodPost, "/api/action", `{"action":"`+act+`"}`)
+			req := newLocalRequest(
+				http.MethodPost,
+				"/api/action",
+				`{"action":"`+act+`"}`,
+			)
 			req.Header.Set("Authorization", "Bearer "+testToken)
 			req.Header.Set("Content-Type", "application/json")
 			rec := httptest.NewRecorder()
 			h.ServeHTTP(rec, req)
 			if rec.Code != http.StatusOK {
-				t.Errorf("action %s failed: %d %s", act, rec.Code, rec.Body.String())
+				t.Errorf(
+					"action %s failed: %d %s",
+					act,
+					rec.Code,
+					rec.Body.String(),
+				)
 			}
 		}(action)
 	}

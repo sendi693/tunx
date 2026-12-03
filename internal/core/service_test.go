@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"sort"
 	"strings"
 	"testing"
@@ -52,7 +53,9 @@ func TestCertPinSHA256(t *testing.T) {
 		t.Errorf("b64Pin = %q, want SPKI sha256 %q", gotB64, wantSPKIB64)
 	}
 	if gotB64 == wantCertB64 {
-		t.Errorf("b64Pin unexpectedly equals full cert DER sha256 instead of SPKI sha256")
+		t.Errorf(
+			"b64Pin unexpectedly equals full cert DER sha256 instead of SPKI sha256",
+		)
 	}
 }
 
@@ -68,7 +71,9 @@ func TestCertPinSHA256InvalidInputs(t *testing.T) {
 	}
 
 	badDER := filepath.Join(dir, "bad_der.pem")
-	pemBytes := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: []byte("not-der")})
+	pemBytes := pem.EncodeToMemory(
+		&pem.Block{Type: "CERTIFICATE", Bytes: []byte("not-der")},
+	)
 	if err := os.WriteFile(badDER, pemBytes, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +103,9 @@ func TestEnsureSelfSignedCertRegeneratesOnCNChange(t *testing.T) {
 		t.Fatalf("read reused cert: %v", err)
 	}
 	if string(secondPEM) != string(firstPEM) {
-		t.Fatal("expected existing certificate to be reused when CN is unchanged")
+		t.Fatal(
+			"expected existing certificate to be reused when CN is unchanged",
+		)
 	}
 
 	// Empty CN should also preserve the existing valid certificate.
@@ -110,7 +117,9 @@ func TestEnsureSelfSignedCertRegeneratesOnCNChange(t *testing.T) {
 		t.Fatalf("read preserved cert: %v", err)
 	}
 	if string(thirdPEM) != string(firstPEM) {
-		t.Fatal("expected existing certificate to be preserved when CN is omitted")
+		t.Fatal(
+			"expected existing certificate to be preserved when CN is omitted",
+		)
 	}
 
 	// Changing CN should regenerate cert.crt with the new domain.
@@ -133,11 +142,19 @@ func TestEnsureSelfSignedCertRegeneratesOnCNChange(t *testing.T) {
 		t.Fatalf("parse updated cert: %v", err)
 	}
 	if cert.Subject.CommonName != "updated.example.org" {
-		t.Fatalf("CommonName = %q, want updated.example.org", cert.Subject.CommonName)
+		t.Fatalf(
+			"CommonName = %q, want updated.example.org",
+			cert.Subject.CommonName,
+		)
 	}
 }
 
 func TestStopAllProcessMatchingExcludesSelfAndTunx(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip(
+			"process discovery reads a synthetic /proc tree and Unix-style paths",
+		)
+	}
 	procRoot := t.TempDir()
 	baseDir := "/home/user/.tunx"
 
@@ -153,12 +170,18 @@ func TestStopAllProcessMatchingExcludesSelfAndTunx(t *testing.T) {
 	}
 
 	writeProc("101", baseDir+"/xray\x00run\x00-c\x00"+baseDir+"/xr.json\x00")
-	writeProc("102", baseDir+"/sing-box\x00run\x00-c\x00"+baseDir+"/sb.json\x00")
+	writeProc(
+		"102",
+		baseDir+"/sing-box\x00run\x00-c\x00"+baseDir+"/sb.json\x00",
+	)
 	writeProc("103", baseDir+"/cloudflared\x00tunnel\x00run\x00")
 	writeProc("104", baseDir+"/tunx\x00serve-sub\x00")
 	writeProc("105", baseDir+"/tunx\x00ui\x00--listen\x00127.0.0.1:18081\x00")
 	writeProc("106", baseDir+"/tunx\x00down\x00")
-	writeProc("107", baseDir+"/xray\x00run\x00-c\x00"+baseDir+"/xr.json\x00") // selfPID
+	writeProc(
+		"107",
+		baseDir+"/xray\x00run\x00-c\x00"+baseDir+"/xr.json\x00",
+	) // selfPID
 
 	var matched []int
 	for _, pat := range stopProcessPatterns(baseDir) {
@@ -214,7 +237,10 @@ func TestRenderSystemdUnit(t *testing.T) {
 		t.Errorf("expected default HOME=/root:\n%s", noArgsUnit)
 	}
 	if !strings.Contains(noArgsUnit, "ExecStart=/usr/local/bin/tunx\n") {
-		t.Errorf("expected clean ExecStart without trailing space:\n%s", noArgsUnit)
+		t.Errorf(
+			"expected clean ExecStart without trailing space:\n%s",
+			noArgsUnit,
+		)
 	}
 }
 
@@ -303,7 +329,11 @@ func TestRenderServiceValidation(t *testing.T) {
 		{Name: "xr", BinPath: ""},
 		{Name: "xr", BinPath: "/usr/bin/xray\nExecStart=/bin/sh"},
 		{Name: "xr", BinPath: "/usr/bin/xray", HomeDir: "/root\nUser=nobody"},
-		{Name: "xr", BinPath: "/usr/bin/xray", Args: []string{"run", "bad\x00arg"}},
+		{
+			Name:    "xr",
+			BinPath: "/usr/bin/xray",
+			Args:    []string{"run", "bad\x00arg"},
+		},
 	}
 	for _, spec := range badSpecs {
 		if _, err := renderSystemdUnit(spec); err == nil {

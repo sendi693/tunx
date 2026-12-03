@@ -2,10 +2,11 @@ package core
 
 import (
 	"fmt"
-	"os"
 	"os/exec"
 	"strconv"
 	"strings"
+
+	"tunx/internal/platform"
 )
 
 const hy2HopComment = "tunx-hy2-hop"
@@ -29,11 +30,20 @@ add rule inet %[1]s input tcp dport %[2]d tcp flags & (fin | syn | rst | ack) ==
 	case "remove":
 		cmd = exec.Command("nft", "delete", "table", "inet", table)
 	default:
-		return fmt.Errorf("unknown firewall action %q (use add, status, or remove)", action)
+		return fmt.Errorf(
+			"unknown firewall action %q (use add, status, or remove)",
+			action,
+		)
 	}
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("nftables %s %s: %w: %s", action, table, err, strings.TrimSpace(string(out)))
+		return fmt.Errorf(
+			"nftables %s %s: %w: %s",
+			action,
+			table,
+			err,
+			strings.TrimSpace(string(out)),
+		)
 	}
 	if len(out) > 0 {
 		fmt.Print(string(out))
@@ -62,7 +72,8 @@ func ParsePortHoppingSpecs(raw string) ([]string, error) {
 			}
 			start, err1 := strconv.Atoi(parts[0])
 			end, err2 := strconv.Atoi(parts[1])
-			if err1 != nil || err2 != nil || start < 1 || end > 65535 || start > end {
+			if err1 != nil || err2 != nil || start < 1 || end > 65535 ||
+				start > end {
 				return nil, fmt.Errorf("invalid port range %q", f)
 			}
 			specs = append(specs, fmt.Sprintf("%d:%d", start, end))
@@ -83,8 +94,10 @@ func ApplyHY2PortHopping(hy2Port int, rawSpecs string) error {
 	if err != nil || len(specs) == 0 || hy2Port <= 0 {
 		return err
 	}
-	if os.Geteuid() != 0 {
-		return fmt.Errorf("root privileges required to configure iptables port hopping")
+	if !platform.IsRoot() {
+		return fmt.Errorf(
+			"root privileges required to configure iptables port hopping",
+		)
 	}
 	if _, err := exec.LookPath("iptables"); err != nil {
 		return fmt.Errorf("iptables not found in PATH")
@@ -102,8 +115,16 @@ func ApplyHY2PortHopping(hy2Port int, rawSpecs string) error {
 				"-p", "udp", "--dport", spec,
 				"-m", "comment", "--comment", hy2HopComment,
 				"-j", "REDIRECT", "--to-ports", toPort)
-			if out, err := cmd.CombinedOutput(); err != nil && bin == "iptables" {
-				return fmt.Errorf("%s failed for %s -> %s: %w (%s)", bin, spec, toPort, err, strings.TrimSpace(string(out)))
+			if out, err := cmd.CombinedOutput(); err != nil &&
+				bin == "iptables" {
+				return fmt.Errorf(
+					"%s failed for %s -> %s: %w (%s)",
+					bin,
+					spec,
+					toPort,
+					err,
+					strings.TrimSpace(string(out)),
+				)
 			}
 		}
 	}
@@ -112,7 +133,7 @@ func ApplyHY2PortHopping(hy2Port int, rawSpecs string) error {
 
 // ClearHY2PortHopping removes any existing tunx-managed Hysteria2 port-hopping NAT rules.
 func ClearHY2PortHopping() {
-	if os.Geteuid() != 0 {
+	if !platform.IsRoot() {
 		return
 	}
 	for _, bin := range []string{"iptables", "ip6tables"} {
@@ -124,10 +145,13 @@ func ClearHY2PortHopping() {
 			continue
 		}
 		for _, line := range strings.Split(string(out), "\n") {
-			if !strings.Contains(line, hy2HopComment) || !strings.HasPrefix(line, "-A PREROUTING ") {
+			if !strings.Contains(line, hy2HopComment) ||
+				!strings.HasPrefix(line, "-A PREROUTING ") {
 				continue
 			}
-			delArgs := append([]string{"-t", "nat", "-D"}, strings.Fields(strings.TrimPrefix(line, "-A "))...)
+			delArgs := append(
+				[]string{"-t", "nat", "-D"},
+				strings.Fields(strings.TrimPrefix(line, "-A "))...)
 			_ = exec.Command(bin, delArgs...).Run()
 		}
 	}

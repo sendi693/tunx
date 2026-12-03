@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -20,6 +21,11 @@ func sha256Hex(b []byte) string {
 }
 
 func TestSelfUpdateAndRollback(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip(
+			"self-update smoke-tests shell-script binaries; exercised on Unix runners",
+		)
+	}
 	baseDir := t.TempDir()
 	targetBin := filepath.Join(baseDir, "tunx")
 
@@ -35,20 +41,22 @@ func TestSelfUpdateAndRollback(t *testing.T) {
 	var currentSHA string
 	var serveSHA bool
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/tunx-linux":
-			_, _ = w.Write(currentPayload)
-		case "/tunx-linux.sha256":
-			if !serveSHA {
+	srv := httptest.NewServer(
+		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/tunx-linux":
+				_, _ = w.Write(currentPayload)
+			case "/tunx-linux.sha256":
+				if !serveSHA {
+					http.NotFound(w, r)
+					return
+				}
+				_, _ = w.Write([]byte(currentSHA + "  tunx-linux\n"))
+			default:
 				http.NotFound(w, r)
-				return
 			}
-			_, _ = w.Write([]byte(currentSHA + "  tunx-linux\n"))
-		default:
-			http.NotFound(w, r)
-		}
-	}))
+		}),
+	)
 	defer srv.Close()
 
 	// 1. Missing TUNX_REPO and TUNX_BIN_URL must fail clearly.
@@ -67,7 +75,11 @@ func TestSelfUpdateAndRollback(t *testing.T) {
 	currentSHA = strings.Repeat("0", 64)
 	serveSHA = true
 	if updated, err := SelfUpdate(baseDir, targetBin); err == nil || updated {
-		t.Fatalf("expected checksum mismatch error, got updated=%v err=%v", updated, err)
+		t.Fatalf(
+			"expected checksum mismatch error, got updated=%v err=%v",
+			updated,
+			err,
+		)
 	}
 	if got, _ := os.ReadFile(targetBin); string(got) != string(oldBin) {
 		t.Fatalf("targetBin modified on checksum mismatch")
@@ -77,7 +89,11 @@ func TestSelfUpdateAndRollback(t *testing.T) {
 	currentPayload = badBin
 	currentSHA = sha256Hex(badBin)
 	if updated, err := SelfUpdate(baseDir, targetBin); err == nil || updated {
-		t.Fatalf("expected smoke check error for bad binary, got updated=%v err=%v", updated, err)
+		t.Fatalf(
+			"expected smoke check error for bad binary, got updated=%v err=%v",
+			updated,
+			err,
+		)
 	}
 	if got, _ := os.ReadFile(targetBin); string(got) != string(oldBin) {
 		t.Fatalf("targetBin modified on smoke check failure")
@@ -96,7 +112,11 @@ func TestSelfUpdateAndRollback(t *testing.T) {
 	if got, _ := os.ReadFile(targetBin); string(got) != string(newBin) {
 		t.Fatalf("targetBin = %q, want %q", got, newBin)
 	}
-	if got, _ := os.ReadFile(targetBin + ".previous"); string(got) != string(oldBin) {
+	if got, _ := os.ReadFile(targetBin + ".previous"); string(
+		got,
+	) != string(
+		oldBin,
+	) {
 		t.Fatalf("targetBin.previous = %q, want %q", got, oldBin)
 	}
 
@@ -108,7 +128,11 @@ func TestSelfUpdateAndRollback(t *testing.T) {
 	if updated {
 		t.Fatal("expected updated=false when already up to date")
 	}
-	if got, _ := os.ReadFile(targetBin + ".previous"); string(got) != string(oldBin) {
+	if got, _ := os.ReadFile(targetBin + ".previous"); string(
+		got,
+	) != string(
+		oldBin,
+	) {
 		t.Fatalf("targetBin.previous overwritten on no-op update")
 	}
 
@@ -181,7 +205,9 @@ func TestBackupDeployment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Mode().Perm() != 0o600 {
+	// Windows does not model POSIX permission bits; the mode is only
+	// meaningful on the Unix hosts tunx deploys to.
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
 		t.Fatalf("archive mode = %o, want 0600", info.Mode().Perm())
 	}
 
@@ -225,8 +251,10 @@ func TestBackupDeployment(t *testing.T) {
 		t.Fatalf("missing or wrong sub/nodes.txt in archive: %#v", entries)
 	}
 	for name := range entries {
-		if strings.HasSuffix(name, ".pid") || strings.HasSuffix(name, ".lock") ||
-			strings.Contains(name, ".update.") || strings.Contains(name, "-upgrade-") {
+		if strings.HasSuffix(name, ".pid") ||
+			strings.HasSuffix(name, ".lock") ||
+			strings.Contains(name, ".update.") ||
+			strings.Contains(name, "-upgrade-") {
 			t.Fatalf("unexpected excluded entry found in archive: %s", name)
 		}
 	}

@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"tunx/internal/platform"
 )
 
 // ProtoKey identifies a supported protocol environment variable.
@@ -160,7 +162,10 @@ func NormalizeArgoProto(raw string) (string, error) {
 	case "vxpt", "vless-xhttp", "vless_xhttp":
 		return string(ProtoVXPT), nil
 	default:
-		return "", fmt.Errorf("unsupported argo target %q (use vless-ws, vmess-ws, vless-xhttp, or off)", raw)
+		return "", fmt.Errorf(
+			"unsupported argo target %q (use vless-ws, vmess-ws, vless-xhttp, or off)",
+			raw,
+		)
 	}
 }
 
@@ -168,7 +173,7 @@ func NormalizeArgoProto(raw string) (string, error) {
 func BaseDir() (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil || home == "" {
-		if os.Geteuid() == 0 {
+		if platform.IsRoot() {
 			home = "/root"
 		} else {
 			return "", fmt.Errorf("resolve home dir: %w", err)
@@ -192,10 +197,17 @@ func InitializeFromEnv() (*Config, error) {
 	}
 
 	cfg := &Config{
-		BaseDir:    baseDir,
-		SubDir:     subDir,
-		RealitySNI: firstNonEmpty(os.Getenv("reym"), readFileTrim(filepath.Join(baseDir, "ym_vl_re")), "apple.com"),
-		CDNDomain:  firstNonEmpty(os.Getenv("cdnym"), readFileTrim(filepath.Join(baseDir, "cdnym"))),
+		BaseDir: baseDir,
+		SubDir:  subDir,
+		RealitySNI: firstNonEmpty(
+			os.Getenv("reym"),
+			readFileTrim(filepath.Join(baseDir, "ym_vl_re")),
+			"apple.com",
+		),
+		CDNDomain: firstNonEmpty(
+			os.Getenv("cdnym"),
+			readFileTrim(filepath.Join(baseDir, "cdnym")),
+		),
 		ALNS:       os.Getenv("alns") == "y",
 		HYJumpPort: os.Getenv("hyjpt"),
 		HY2Obfs:    strings.TrimSpace(os.Getenv("hy2_obfs")),
@@ -209,11 +221,17 @@ func InitializeFromEnv() (*Config, error) {
 		ArgoDomain: os.Getenv("agn"),
 		ArgoToken:  os.Getenv("agk"),
 		WarpRaw:    strings.TrimSpace(os.Getenv("warp")),
-		WarpPriv:   firstNonEmpty(strings.TrimSpace(os.Getenv("warp_priv")), readFileTrim(filepath.Join(baseDir, "warp_priv"))),
-		WarpV6:     firstNonEmpty(strings.TrimSpace(os.Getenv("warp_v6")), readFileTrim(filepath.Join(baseDir, "warp_v6"))),
-		Ports:      make(map[ProtoKey]int),
-		Passwords:  make(map[ProtoKey]string),
-		Usernames:  make(map[ProtoKey]string),
+		WarpPriv: firstNonEmpty(
+			strings.TrimSpace(os.Getenv("warp_priv")),
+			readFileTrim(filepath.Join(baseDir, "warp_priv")),
+		),
+		WarpV6: firstNonEmpty(
+			strings.TrimSpace(os.Getenv("warp_v6")),
+			readFileTrim(filepath.Join(baseDir, "warp_v6")),
+		),
+		Ports:     make(map[ProtoKey]int),
+		Passwords: make(map[ProtoKey]string),
+		Usernames: make(map[ProtoKey]string),
 	}
 
 	if cfip := strings.TrimSpace(os.Getenv("cfip")); cfip != "" {
@@ -252,25 +270,40 @@ func InitializeFromEnv() (*Config, error) {
 	}
 
 	cfg.WarpPolicy = ParseWarpPolicy(cfg.WarpRaw)
-	if cfg.WarpRaw != "" && !cfg.WarpPolicy.SingboxEnabled && !cfg.WarpPolicy.XrayEnabled {
+	if cfg.WarpRaw != "" && !cfg.WarpPolicy.SingboxEnabled &&
+		!cfg.WarpPolicy.XrayEnabled {
 		return nil, fmt.Errorf("unsupported warp mode %q", cfg.WarpRaw)
 	}
-	if (cfg.WarpPolicy.SingboxEnabled || cfg.WarpPolicy.XrayEnabled) && cfg.WarpPriv != "" {
+	if (cfg.WarpPolicy.SingboxEnabled || cfg.WarpPolicy.XrayEnabled) &&
+		cfg.WarpPriv != "" {
 		warp_v6 := net.ParseIP(cfg.WarpV6)
 		if warp_v6 == nil || warp_v6.To4() != nil {
-			return nil, fmt.Errorf("warp_v6 must be an IPv6 address without a prefix")
+			return nil, fmt.Errorf(
+				"warp_v6 must be an IPv6 address without a prefix",
+			)
 		}
-		rawRes := firstNonEmpty(os.Getenv("warp_res"), readFileTrim(filepath.Join(baseDir, "warp_res")))
+		rawRes := firstNonEmpty(
+			os.Getenv("warp_res"),
+			readFileTrim(filepath.Join(baseDir, "warp_res")),
+		)
 		cfg.WarpRes, err = parse_warp_reserved(rawRes)
 		if err != nil {
 			return nil, err
 		}
 	}
 	if cfg.RealitySNI != "" {
-		_ = os.WriteFile(filepath.Join(baseDir, "ym_vl_re"), []byte(cfg.RealitySNI+"\n"), 0o644)
+		_ = os.WriteFile(
+			filepath.Join(baseDir, "ym_vl_re"),
+			[]byte(cfg.RealitySNI+"\n"),
+			0o644,
+		)
 	}
 	if cfg.CDNDomain != "" {
-		_ = os.WriteFile(filepath.Join(baseDir, "cdnym"), []byte(cfg.CDNDomain+"\n"), 0o644)
+		_ = os.WriteFile(
+			filepath.Join(baseDir, "cdnym"),
+			[]byte(cfg.CDNDomain+"\n"),
+			0o644,
+		)
 	}
 
 	return cfg, nil
@@ -357,14 +390,18 @@ func parse_warp_reserved(raw string) ([]int, error) {
 	raw = strings.TrimSuffix(raw, "]")
 	parts := strings.Split(raw, ",")
 	if len(parts) != 3 {
-		return nil, fmt.Errorf("warp_res must contain three comma-separated bytes")
+		return nil, fmt.Errorf(
+			"warp_res must contain three comma-separated bytes",
+		)
 	}
 
 	reserved := make([]int, len(parts))
 	for index, part := range parts {
 		value, err := strconv.Atoi(strings.TrimSpace(part))
 		if err != nil || value < 0 || value > 255 {
-			return nil, fmt.Errorf("warp_res values must be integers from 0 to 255")
+			return nil, fmt.Errorf(
+				"warp_res values must be integers from 0 to 255",
+			)
 		}
 		reserved[index] = value
 	}
@@ -383,7 +420,11 @@ func SaveWarpCredentials(baseDir, priv, v6 string, res []int) error {
 	for i, v := range res {
 		parts[i] = strconv.Itoa(v)
 	}
-	return os.WriteFile(filepath.Join(baseDir, "warp_res"), []byte(strings.Join(parts, ",")+"\n"), 0o600)
+	return os.WriteFile(
+		filepath.Join(baseDir, "warp_res"),
+		[]byte(strings.Join(parts, ",")+"\n"),
+		0o600,
+	)
 }
 
 func ensureUUID(baseDir, raw string) (string, error) {
@@ -420,7 +461,8 @@ func ensurePort(baseDir, fileName, raw string) (int, error) {
 		return p, nil
 	}
 	if existing := readFileTrim(portFile); existing != "" {
-		if p, err := strconv.Atoi(existing); err == nil && p >= 1 && p <= 65535 {
+		if p, err := strconv.Atoi(existing); err == nil && p >= 1 &&
+			p <= 65535 {
 			return p, nil
 		}
 	}
@@ -435,7 +477,10 @@ func ensurePort(baseDir, fileName, raw string) (int, error) {
 	return p, nil
 }
 
-func ensureSecret(baseDir, fileName, envKey string, byteLen int) (string, error) {
+func ensureSecret(
+	baseDir, fileName, envKey string,
+	byteLen int,
+) (string, error) {
 	secretFile := filepath.Join(baseDir, fileName)
 	if raw := strings.TrimSpace(os.Getenv(envKey)); raw != "" {
 		if err := os.WriteFile(secretFile, []byte(raw+"\n"), 0o600); err != nil {
@@ -466,7 +511,14 @@ func GenerateUUIDv4() (string, error) {
 	b[6] = (b[6] & 0x0f) | 0x40
 	b[8] = (b[8] & 0x3f) | 0x80
 	h := hex.EncodeToString(b[:])
-	return fmt.Sprintf("%s-%s-%s-%s-%s", h[0:8], h[8:12], h[12:16], h[16:20], h[20:32]), nil
+	return fmt.Sprintf(
+		"%s-%s-%s-%s-%s",
+		h[0:8],
+		h[8:12],
+		h[12:16],
+		h[16:20],
+		h[20:32],
+	), nil
 }
 
 func readFileTrim(path string) string {
