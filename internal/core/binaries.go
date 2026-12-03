@@ -143,6 +143,11 @@ func EnsureSingbox(baseDir string, force bool) (string, error) {
 
 const defaultSnellVersion = "v6.0.0"
 
+var pinnedSnellSHA256 = map[string]string{
+	"snell-server-v6.0.0-linux-amd64.zip":   "8a9c4463ca87cfa5eaa37c6af0d37ab93ea275aa12391985bb2a375ca3abd7f2",
+	"snell-server-v6.0.0-linux-aarch64.zip": "a0b2915cbc77dc3baf8fa069e741c20808d8a10c3a8a93e709a0a580645c3bd7",
+}
+
 // EnsureSnell downloads the official Snell v6 server binary if missing or force=true.
 func EnsureSnell(baseDir string, force bool) (string, error) {
 	binPath := filepath.Join(baseDir, "snell-server")
@@ -166,6 +171,8 @@ func EnsureSnell(baseDir string, force bool) (string, error) {
 	if mirror := strings.TrimSpace(os.Getenv("TUNX_SNELL_URL")); mirror != "" {
 		url = mirror
 		assetName = filepath.Base(url)
+	} else if expectedSHA == "" {
+		expectedSHA = pinnedSnellSHA256[assetName]
 	}
 	data, err := httpGetBytes(url)
 	if err != nil {

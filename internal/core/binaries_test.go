@@ -197,3 +197,14 @@ func TestEnsureSnellAndRollback(t *testing.T) {
 		t.Fatalf("after rollback got %q (err=%v), want snell-v6-bin-1", string(got), err)
 	}
 }
+
+func TestPinnedSnellChecksumsValid(t *testing.T) {
+	for _, asset := range []string{
+		"snell-server-v6.0.0-linux-amd64.zip",
+		"snell-server-v6.0.0-linux-aarch64.zip",
+	} {
+		if sha := normalizeSHA256(pinnedSnellSHA256[asset]); sha == "" {
+			t.Fatalf("missing or invalid pinned SHA-256 for %s", asset)
+		}
+	}
+}
