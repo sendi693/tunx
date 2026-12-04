@@ -362,7 +362,8 @@ func TestBuildClashYAMLDomesticDirectSuffixes(t *testing.T) {
 		rules[r] = true
 	}
 
-	directSuffixes := directDomainSuffixes()
+	directSuffixes := append([]string{}, douyinDirectDomainSuffixes...)
+	directSuffixes = append(directSuffixes, deepseekDirectDomainSuffixes...)
 	if len(directSuffixes) == 0 {
 		t.Fatal("no direct domain suffixes configured")
 	}
@@ -372,6 +373,26 @@ func TestBuildClashYAMLDomesticDirectSuffixes(t *testing.T) {
 		}
 		if want := "DOMAIN-SUFFIX," + d + ",🎯 DIRECT"; !rules[want] {
 			t.Fatalf("missing direct rule %q", want)
+		}
+	}
+
+	for _, d := range appleDirectDomainSuffixes {
+		if policies["+."+d] || rules["DOMAIN-SUFFIX,"+d+",🎯 DIRECT"] {
+			t.Fatalf("legacy Apple suffix %q still overrides the remote rule sets", d)
+		}
+	}
+	for name, url := range map[string]string{
+		"loyalsoldier-apple":      "https://raw.githubusercontent.com/Loyalsoldier/clash-rules/release/apple.txt",
+		"loyalsoldier-apple-cdn":  "https://cdn.jsdelivr.net/gh/Loyalsoldier/clash-rules@release/apple.txt",
+		"loyalsoldier-icloud":     "https://raw.githubusercontent.com/Loyalsoldier/clash-rules/release/icloud.txt",
+		"loyalsoldier-icloud-cdn": "https://cdn.jsdelivr.net/gh/Loyalsoldier/clash-rules@release/icloud.txt",
+	} {
+		provider, ok := parsed.RuleProviders[name]
+		if !ok || provider.URL != url || provider.Type != "http" || provider.Behavior != "domain" || provider.Interval != 86400 {
+			t.Fatalf("invalid Apple provider %q: %+v", name, provider)
+		}
+		if !policies["rule-set:"+name] || !rules["RULE-SET,"+name+",🎯 DIRECT"] {
+			t.Fatalf("Apple provider %q missing DNS or direct routing", name)
 		}
 	}
 

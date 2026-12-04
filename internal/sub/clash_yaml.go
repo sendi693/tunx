@@ -8,16 +8,25 @@ import (
 )
 
 type clashConfig struct {
-	MixedPort    int               `yaml:"mixed-port"`
-	AllowLAN     bool              `yaml:"allow-lan"`
-	Mode         string            `yaml:"mode"`
-	LogLevel     string            `yaml:"log-level"`
-	IPv6         bool              `yaml:"ipv6"`
-	UnifiedDelay bool              `yaml:"unified-delay"`
-	DNS          clashDNS          `yaml:"dns"`
-	Proxies      []clashProxy      `yaml:"proxies"`
-	ProxyGroups  []clashProxyGroup `yaml:"proxy-groups"`
-	Rules        []string          `yaml:"rules"`
+	MixedPort     int                          `yaml:"mixed-port"`
+	AllowLAN      bool                         `yaml:"allow-lan"`
+	Mode          string                       `yaml:"mode"`
+	LogLevel      string                       `yaml:"log-level"`
+	IPv6          bool                         `yaml:"ipv6"`
+	UnifiedDelay  bool                         `yaml:"unified-delay"`
+	DNS           clashDNS                     `yaml:"dns"`
+	Proxies       []clashProxy                 `yaml:"proxies"`
+	ProxyGroups   []clashProxyGroup            `yaml:"proxy-groups"`
+	RuleProviders map[string]clashRuleProvider `yaml:"rule-providers"`
+	Rules         []string                     `yaml:"rules"`
+}
+
+type clashRuleProvider struct {
+	Type     string `yaml:"type"`
+	Behavior string `yaml:"behavior"`
+	URL      string `yaml:"url"`
+	Path     string `yaml:"path"`
+	Interval int    `yaml:"interval"`
 }
 
 type clashDNS struct {
@@ -175,7 +184,9 @@ func buildClashYAML(proxies []clashProxy, names []string) ([]byte, error) {
 		"https://doh.pub/dns-query",
 	}
 
-	directSuffixes := directDomainSuffixes()
+	// Apple routing and DNS follow the remote rule sets instead of broad suffixes.
+	directSuffixes := append([]string{}, douyinDirectDomainSuffixes...)
+	directSuffixes = append(directSuffixes, deepseekDirectDomainSuffixes...)
 
 	policyKeys := []string{
 		"+.cn",
@@ -187,6 +198,10 @@ func buildClashYAML(proxies []clashProxy, names []string) ([]byte, error) {
 		"+.163.com",
 		"+.waveshare.net",
 		"docs.waveshare.net",
+		"rule-set:loyalsoldier-apple",
+		"rule-set:loyalsoldier-apple-cdn",
+		"rule-set:loyalsoldier-icloud",
+		"rule-set:loyalsoldier-icloud-cdn",
 	}
 	for _, d := range directSuffixes {
 		policyKeys = append(policyKeys, "+."+d)
@@ -226,6 +241,12 @@ func buildClashYAML(proxies []clashProxy, names []string) ([]byte, error) {
 		"DOMAIN-SUFFIX,cn,🎯 DIRECT",
 		"DOMAIN-SUFFIX,waveshare.net,🎯 DIRECT",
 		"DOMAIN,docs.waveshare.net,🎯 DIRECT",
+		"RULE-SET,loyalsoldier-direct,🎯 DIRECT",
+		"RULE-SET,loyalsoldier-apple,🎯 DIRECT",
+		"RULE-SET,loyalsoldier-apple-cdn,🎯 DIRECT",
+		"RULE-SET,loyalsoldier-icloud,🎯 DIRECT",
+		"RULE-SET,loyalsoldier-icloud-cdn,🎯 DIRECT",
+		"RULE-SET,loyalsoldier-direct-cdn,🎯 DIRECT",
 		"GEOIP,CN,🎯 DIRECT",
 		"MATCH,🚀 PROXY",
 	)
@@ -288,6 +309,38 @@ func buildClashYAML(proxies []clashProxy, names []string) ([]byte, error) {
 				Name:    "🎯 DIRECT",
 				Type:    "select",
 				Proxies: []string{"DIRECT"},
+			},
+		},
+		RuleProviders: map[string]clashRuleProvider{
+			"loyalsoldier-icloud": {
+				Type: "http", Behavior: "domain",
+				URL:  "https://raw.githubusercontent.com/Loyalsoldier/clash-rules/release/icloud.txt",
+				Path: "./ruleset/loyalsoldier-icloud.yaml", Interval: 86400,
+			},
+			"loyalsoldier-icloud-cdn": {
+				Type: "http", Behavior: "domain",
+				URL:  "https://cdn.jsdelivr.net/gh/Loyalsoldier/clash-rules@release/icloud.txt",
+				Path: "./ruleset/loyalsoldier-icloud-cdn.yaml", Interval: 86400,
+			},
+			"loyalsoldier-apple": {
+				Type: "http", Behavior: "domain",
+				URL:  "https://raw.githubusercontent.com/Loyalsoldier/clash-rules/release/apple.txt",
+				Path: "./ruleset/loyalsoldier-apple.yaml", Interval: 86400,
+			},
+			"loyalsoldier-apple-cdn": {
+				Type: "http", Behavior: "domain",
+				URL:  "https://cdn.jsdelivr.net/gh/Loyalsoldier/clash-rules@release/apple.txt",
+				Path: "./ruleset/loyalsoldier-apple-cdn.yaml", Interval: 86400,
+			},
+			"loyalsoldier-direct": {
+				Type: "http", Behavior: "domain",
+				URL:  "https://raw.githubusercontent.com/Loyalsoldier/clash-rules/release/direct.txt",
+				Path: "./ruleset/loyalsoldier-direct.yaml", Interval: 86400,
+			},
+			"loyalsoldier-direct-cdn": {
+				Type: "http", Behavior: "domain",
+				URL:  "https://cdn.jsdelivr.net/gh/Loyalsoldier/clash-rules@release/direct.txt",
+				Path: "./ruleset/loyalsoldier-direct-cdn.yaml", Interval: 86400,
 			},
 		},
 		Rules: rules,

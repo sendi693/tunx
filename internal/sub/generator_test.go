@@ -261,7 +261,10 @@ func TestGenerateAllFormats(t *testing.T) {
 		}
 		return false
 	}
-	if !hasPolicy("+.cn") || !hasPolicy("+.apple.com") ||
+	if !hasPolicy("+.cn") || !hasPolicy("rule-set:loyalsoldier-apple") ||
+		!hasPolicy("rule-set:loyalsoldier-apple-cdn") ||
+		!hasPolicy("rule-set:loyalsoldier-icloud") ||
+		!hasPolicy("rule-set:loyalsoldier-icloud-cdn") ||
 		!hasPolicy("+.douyin.com") ||
 		!hasPolicy("+.deepseek.com") ||
 		!hasPolicy("docs.waveshare.net") {
@@ -287,8 +290,10 @@ func TestGenerateAllFormats(t *testing.T) {
 		"DOMAIN,docs.waveshare.net,🎯 DIRECT",
 		"DOMAIN-SUFFIX,chatgpt.com,🚀 PROXY",
 		"DOMAIN-SUFFIX,claude.ai,🚀 PROXY",
-		"DOMAIN-SUFFIX,apple.com,🎯 DIRECT",
-		"DOMAIN-SUFFIX,icloud.com,🎯 DIRECT",
+		"RULE-SET,loyalsoldier-apple,🎯 DIRECT",
+		"RULE-SET,loyalsoldier-apple-cdn,🎯 DIRECT",
+		"RULE-SET,loyalsoldier-icloud,🎯 DIRECT",
+		"RULE-SET,loyalsoldier-icloud-cdn,🎯 DIRECT",
 		"DOMAIN-SUFFIX,douyin.com,🎯 DIRECT",
 		"DOMAIN-SUFFIX,douyinvod.com,🎯 DIRECT",
 		"DOMAIN-SUFFIX,deepseek.com,🎯 DIRECT",
