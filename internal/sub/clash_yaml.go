@@ -258,10 +258,10 @@ func buildClashYAML(proxies []clashProxy, names []string) ([]byte, error) {
 	)
 
 	cfg := clashConfig{
-		MixedPort:    7890,
-		AllowLAN:     true,
-		Mode:         "rule",
-		LogLevel:     "info",
+		MixedPort:     7890,
+		AllowLAN:      true,
+		Mode:          "rule",
+		LogLevel:      "info",
 		IPv6:          false,
 		UnifiedDelay:  true,
 		TCPConcurrent: true,
