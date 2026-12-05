@@ -114,12 +114,32 @@ func TestBuildClashYAMLRoundTrip(t *testing.T) {
 	}
 
 	if parsed.MixedPort != 7890 || !parsed.AllowLAN || parsed.Mode != "rule" ||
-		!parsed.UnifiedDelay {
+		!parsed.UnifiedDelay || !parsed.TCPConcurrent {
 		t.Fatalf("unexpected top-level config: %+v", parsed)
 	}
 	if !parsed.DNS.Enable || parsed.DNS.EnhancedMode != "fake-ip" ||
 		!parsed.DNS.RespectRules {
 		t.Fatalf("unexpected DNS config: %+v", parsed.DNS)
+	}
+	wantNameserver := []string{
+		"https://8.8.8.8/dns-query",
+		"https://1.1.1.1/dns-query",
+	}
+	if !reflect.DeepEqual(parsed.DNS.Nameserver, wantNameserver) {
+		t.Fatalf("DNS.Nameserver = %v, want %v", parsed.DNS.Nameserver, wantNameserver)
+	}
+	wantDirectDoH := []string{
+		"https://223.5.5.5/dns-query",
+		"https://1.12.12.12/dns-query",
+	}
+	if !reflect.DeepEqual(parsed.DNS.DirectNameserver, wantDirectDoH) ||
+		!reflect.DeepEqual(parsed.DNS.ProxyServerNameserver, wantDirectDoH) {
+		t.Fatalf(
+			"DNS direct/proxy nameservers = (%v, %v), want %v",
+			parsed.DNS.DirectNameserver,
+			parsed.DNS.ProxyServerNameserver,
+			wantDirectDoH,
+		)
 	}
 	if len(parsed.Proxies) != len(proxies) {
 		t.Fatalf("got %d proxies, want %d", len(parsed.Proxies), len(proxies))
@@ -147,6 +167,14 @@ func TestBuildClashYAMLRoundTrip(t *testing.T) {
 			"AUTO group = %v, want %v",
 			parsed.ProxyGroups[1].Proxies,
 			names,
+		)
+	}
+	if parsed.ProxyGroups[1].Interval != 600 ||
+		parsed.ProxyGroups[1].Tolerance != 80 ||
+		!parsed.ProxyGroups[1].Lazy {
+		t.Fatalf(
+			"AUTO group url-test settings = %+v, want interval=600 tolerance=80 lazy=true",
+			parsed.ProxyGroups[1],
 		)
 	}
 
@@ -386,6 +414,8 @@ func TestBuildClashYAMLDomesticDirectSuffixes(t *testing.T) {
 		"loyalsoldier-apple-cdn":  "https://cdn.jsdelivr.net/gh/Loyalsoldier/clash-rules@release/apple.txt",
 		"loyalsoldier-icloud":     "https://raw.githubusercontent.com/Loyalsoldier/clash-rules/release/icloud.txt",
 		"loyalsoldier-icloud-cdn": "https://cdn.jsdelivr.net/gh/Loyalsoldier/clash-rules@release/icloud.txt",
+		"loyalsoldier-direct":     "https://raw.githubusercontent.com/Loyalsoldier/clash-rules/release/direct.txt",
+		"loyalsoldier-direct-cdn": "https://cdn.jsdelivr.net/gh/Loyalsoldier/clash-rules@release/direct.txt",
 	} {
 		provider, ok := parsed.RuleProviders[name]
 		if !ok || provider.URL != url || provider.Type != "http" || provider.Behavior != "domain" || provider.Interval != 86400 {

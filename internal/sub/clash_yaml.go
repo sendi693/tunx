@@ -14,6 +14,7 @@ type clashConfig struct {
 	LogLevel      string                       `yaml:"log-level"`
 	IPv6          bool                         `yaml:"ipv6"`
 	UnifiedDelay  bool                         `yaml:"unified-delay"`
+	TCPConcurrent bool                         `yaml:"tcp-concurrent"`
 	DNS           clashDNS                     `yaml:"dns"`
 	Proxies       []clashProxy                 `yaml:"proxies"`
 	ProxyGroups   []clashProxyGroup            `yaml:"proxy-groups"`
@@ -164,11 +165,13 @@ type clashShadowTLSOpts struct {
 }
 
 type clashProxyGroup struct {
-	Name     string   `yaml:"name"`
-	Type     string   `yaml:"type"`
-	URL      string   `yaml:"url,omitempty"`
-	Interval int      `yaml:"interval,omitempty"`
-	Proxies  []string `yaml:"proxies"`
+	Name      string   `yaml:"name"`
+	Type      string   `yaml:"type"`
+	URL       string   `yaml:"url,omitempty"`
+	Interval  int      `yaml:"interval,omitempty"`
+	Tolerance int      `yaml:"tolerance,omitempty"`
+	Lazy      bool     `yaml:"lazy,omitempty"`
+	Proxies   []string `yaml:"proxies"`
 }
 
 func buildClashYAML(proxies []clashProxy, names []string) ([]byte, error) {
@@ -181,7 +184,7 @@ func buildClashYAML(proxies []clashProxy, names []string) ([]byte, error) {
 
 	directDoH := []string{
 		"https://223.5.5.5/dns-query",
-		"https://doh.pub/dns-query",
+		"https://1.12.12.12/dns-query",
 	}
 
 	// Apple routing and DNS follow the remote rule sets instead of broad suffixes.
@@ -198,6 +201,8 @@ func buildClashYAML(proxies []clashProxy, names []string) ([]byte, error) {
 		"+.163.com",
 		"+.waveshare.net",
 		"docs.waveshare.net",
+		"rule-set:loyalsoldier-direct",
+		"rule-set:loyalsoldier-direct-cdn",
 		"rule-set:loyalsoldier-apple",
 		"rule-set:loyalsoldier-apple-cdn",
 		"rule-set:loyalsoldier-icloud",
@@ -221,6 +226,7 @@ func buildClashYAML(proxies []clashProxy, names []string) ([]byte, error) {
 		"IP-CIDR,192.168.0.0/16,🎯 DIRECT,no-resolve",
 		"IP-CIDR,223.5.5.5/32,🎯 DIRECT,no-resolve",
 		"IP-CIDR,119.29.29.29/32,🎯 DIRECT,no-resolve",
+		"IP-CIDR,1.12.12.12/32,🎯 DIRECT,no-resolve",
 		"DOMAIN,dns.alidns.com,🎯 DIRECT",
 		"DOMAIN,doh.pub,🎯 DIRECT",
 		"DOMAIN,dns.google,🚀 PROXY",
@@ -256,8 +262,9 @@ func buildClashYAML(proxies []clashProxy, names []string) ([]byte, error) {
 		AllowLAN:     true,
 		Mode:         "rule",
 		LogLevel:     "info",
-		IPv6:         false,
-		UnifiedDelay: true,
+		IPv6:          false,
+		UnifiedDelay:  true,
+		TCPConcurrent: true,
 		DNS: clashDNS{
 			Enable:         true,
 			Listen:         "0.0.0.0:1053",
@@ -280,13 +287,16 @@ func buildClashYAML(proxies []clashProxy, names []string) ([]byte, error) {
 				"time.*.com",
 				"time.*.gov",
 				"pool.ntp.org",
+				"+.ntp.*",
+				"+.stun.*.*",
+				"+.stun.*.*.*",
 				"localhost.work.weixin.qq.com",
 			},
 			DefaultNameserver:     []string{"223.5.5.5", "119.29.29.29"},
 			ProxyServerNameserver: directDoH,
 			DirectNameserver:      directDoH,
 			Nameserver: []string{
-				"https://dns.google/dns-query",
+				"https://8.8.8.8/dns-query",
 				"https://1.1.1.1/dns-query",
 			},
 			NameserverPolicy: policies,
@@ -299,11 +309,13 @@ func buildClashYAML(proxies []clashProxy, names []string) ([]byte, error) {
 				Proxies: append([]string{"⚡ AUTO"}, names...),
 			},
 			{
-				Name:     "⚡ AUTO",
-				Type:     "url-test",
-				URL:      "http://www.gstatic.com/generate_204",
-				Interval: 300,
-				Proxies:  names,
+				Name:      "⚡ AUTO",
+				Type:      "url-test",
+				URL:       "http://www.gstatic.com/generate_204",
+				Interval:  600,
+				Tolerance: 80,
+				Lazy:      true,
+				Proxies:   names,
 			},
 			{
 				Name:    "🎯 DIRECT",

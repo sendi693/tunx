@@ -32,10 +32,11 @@ type sbHTTPClient struct {
 }
 
 type sbDNS struct {
-	Servers  []sbDNSServer `json:"servers"`
-	Rules    []sbDNSRule   `json:"rules,omitempty"`
-	Strategy string        `json:"strategy,omitempty"`
-	Final    string        `json:"final,omitempty"`
+	Servers          []sbDNSServer `json:"servers"`
+	Rules            []sbDNSRule   `json:"rules,omitempty"`
+	Strategy         string        `json:"strategy,omitempty"`
+	Final            string        `json:"final,omitempty"`
+	IndependentCache bool          `json:"independent_cache,omitempty"`
 }
 
 type sbDNSServer struct {

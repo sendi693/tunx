@@ -384,8 +384,11 @@ func TestGenerateAllFormats(t *testing.T) {
 			string(sbJSON),
 		)
 	}
-	if !strings.Contains(string(sbJSON), `"dns-direct"`) ||
+	if !strings.Contains(string(sbJSON), `"dns-local"`) ||
+		!strings.Contains(string(sbJSON), `"dns-direct"`) ||
 		!strings.Contains(string(sbJSON), `"dns-remote"`) ||
+		!strings.Contains(string(sbJSON), `"independent_cache": true`) ||
+		!strings.Contains(string(sbJSON), `"default_domain_resolver": "dns-local"`) ||
 		!strings.Contains(string(sbJSON), `"hijack-dns"`) {
 		t.Fatalf("singbox.json missing split DNS config:\n%s", string(sbJSON))
 	}

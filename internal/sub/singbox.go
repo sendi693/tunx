@@ -146,7 +146,7 @@ func buildSingboxClientJSON(
 			Outbounds:   tags,
 			URL:         "https://www.gstatic.com/generate_204",
 			Interval:    "10m",
-			Tolerance:   30,
+			Tolerance:   80,
 			IdleTimeout: "30m",
 		})
 	}
@@ -183,6 +183,11 @@ func buildSingboxClientJSON(
 		DNS: sbDNS{
 			Servers: []sbDNSServer{
 				{
+					Tag:    "dns-local",
+					Type:   "udp",
+					Server: "223.5.5.5",
+				},
+				{
 					Tag:    "dns-direct",
 					Type:   "https",
 					Server: "223.5.5.5",
@@ -200,8 +205,9 @@ func buildSingboxClientJSON(
 					Server:  "dns-direct",
 				},
 			},
-			Strategy: "ipv4_only",
-			Final:    "dns-remote",
+			Strategy:         "ipv4_only",
+			Final:            "dns-remote",
+			IndependentCache: true,
 		},
 		Inbounds: []sbInbound{
 			{
@@ -255,7 +261,7 @@ func buildSingboxClientJSON(
 					Outbound: "direct",
 				},
 			},
-			DefaultDomainResolver: "dns-direct",
+			DefaultDomainResolver: "dns-local",
 			Final:                 finalTag,
 			AutoDetectInterface:   true,
 		},
