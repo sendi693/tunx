@@ -93,6 +93,10 @@ func main() {
 		runScanSNI(args)
 	case "ui":
 		runUI(args)
+	case "completion":
+		runCompletion(args)
+	case "__complete":
+		runDynamicComplete(args, os.Stdout)
 	default:
 		fmt.Fprintf(os.Stderr, "Unknown command: %s\n\n", cmd)
 		printHelp()
@@ -120,6 +124,7 @@ Usage:
   tunx uninstall [--yes]        Stop services and remove ~/.tunx
   tunx scan-sni                 Scan local /24 subnet for Reality SNI candidates
   tunx ui [--listen addr]       Start embedded Web Console (default 127.0.0.1:18081)
+  tunx completion <shell|install> Generate or install shell completion (bash, zsh, fish)
   tunx version                  Print version
 
 Examples:
@@ -242,6 +247,111 @@ func runInit() {
 	}
 }
 
+type upFlags struct {
+	protoFlags      map[config.ProtoKey]*int
+	snellMode       *string
+	snellDNSPref    *string
+	subPort         *int
+	subOff          *bool
+	sni             *string
+	warp            *string
+	name            *string
+	hyPorts         *string
+	hyObfs          *string
+	ipExp           *string
+	vlessEnc        *bool
+	noVlessEnc      *bool
+	hy2BlockPrivate *bool
+	argo            *string
+	argoDomain      *string
+	argoToken       *string
+	argoUDP         *bool
+	cfip            *string
+	showQR          *bool
+}
+
+func newUpFlagSet(cfg *config.Config) (*flag.FlagSet, *upFlags) {
+	fs := flag.NewFlagSet("up", flag.ExitOnError)
+	f := &upFlags{
+		protoFlags: make(map[config.ProtoKey]*int, len(config.AllProtocolSpecs)),
+	}
+	for _, spec := range config.AllProtocolSpecs {
+		f.protoFlags[spec.Key] = fs.Int(spec.CLIFlag, 0, spec.Description)
+	}
+	f.snellMode = fs.String(
+		"snell-mode",
+		"",
+		"Snell v6 transport mode (default, unshaped, unsafe-raw)",
+	)
+	f.snellDNSPref = fs.String(
+		"snell-dns-ip-pref",
+		"",
+		"Snell v6 DNS IP preference (default, prefer-ipv4, prefer-ipv6, ipv4-only, ipv6-only)",
+	)
+	f.subPort = fs.Int("sub", 0, "Enable HTTP subscription server on port")
+	f.subOff = fs.Bool("sub-off", false, "Disable HTTP subscription server")
+	f.sni = fs.String("sni", "", "Reality SNI domain")
+	f.warp = fs.String("warp", "", "WARP routing mode (e.g. s, x, sx, s4x6)")
+	f.name = fs.String("name", "", "Node name prefix")
+	f.hyPorts = fs.String(
+		"hy2-ports",
+		"",
+		"Hysteria2 port hopping range (default '20000:30000', 'off' to disable)",
+	)
+	f.hyObfs = fs.String(
+		"hy2-obfs",
+		"",
+		"Hysteria2 salamander obfs password (or 'auto')",
+	)
+	f.ipExp = fs.String("ip", "", "Export IP stack (4 or 6)")
+	f.vlessEnc = fs.Bool(
+		"vless-enc",
+		false,
+		"Enable Xray VLESS Encryption (disabled by default for client compatibility)",
+	)
+	f.noVlessEnc = fs.Bool(
+		"no-vless-enc",
+		false,
+		"Disable Xray VLESS Encryption",
+	)
+	f.hy2BlockPrivate = fs.Bool(
+		"hy2-block-private",
+		cfg.HY2BlockPrivate,
+		"Reject private Hysteria2 destinations",
+	)
+	f.argo = fs.String(
+		"argo",
+		"",
+		"Cloudflare Argo target (vless-ws, vmess-ws, vless-xhttp, or off)",
+	)
+	f.argoDomain = fs.String(
+		"argo-domain",
+		"",
+		"Cloudflare Argo fixed tunnel domain",
+	)
+	f.argoToken = fs.String(
+		"argo-token",
+		"",
+		"Cloudflare Argo fixed tunnel token",
+	)
+	f.argoUDP = fs.Bool(
+		"argo-udp",
+		cfg.ArgoUDP,
+		"Use QUIC transport for cloudflared tunnel",
+	)
+	f.cfip = fs.String(
+		"cfip",
+		"",
+		"Cloudflare preferred IPs/hosts for Argo export (comma/space separated, or 'off')",
+	)
+	f.showQR = fs.Bool(
+		"qr",
+		false,
+		"Print terminal QR codes for generated node links",
+	)
+	return fs, f
+}
+
 func runUp(args []string) {
 	cfg, err := config.InitializeFromEnv()
 	fatalIf(err)
@@ -254,82 +364,27 @@ func runUp(args []string) {
 		fatalIf(fmt.Errorf("parse %s: %w", config.ConfigFilePath(cfg.BaseDir), err))
 	}
 
-	fs := flag.NewFlagSet("up", flag.ExitOnError)
-	protoFlags := make(map[config.ProtoKey]*int, len(config.AllProtocolSpecs))
-	for _, spec := range config.AllProtocolSpecs {
-		protoFlags[spec.Key] = fs.Int(spec.CLIFlag, 0, spec.Description)
-	}
-	snellMode := fs.String(
-		"snell-mode",
-		"",
-		"Snell v6 transport mode (default, unshaped, unsafe-raw)",
-	)
-	snellDNSPref := fs.String(
-		"snell-dns-ip-pref",
-		"",
-		"Snell v6 DNS IP preference (default, prefer-ipv4, prefer-ipv6, ipv4-only, ipv6-only)",
-	)
-	subPort := fs.Int("sub", 0, "Enable HTTP subscription server on port")
-	subOff := fs.Bool("sub-off", false, "Disable HTTP subscription server")
-	sni := fs.String("sni", "", "Reality SNI domain")
-	warp := fs.String("warp", "", "WARP routing mode (e.g. s, x, sx, s4x6)")
-	name := fs.String("name", "", "Node name prefix")
-	hyPorts := fs.String(
-		"hy2-ports",
-		"",
-		"Hysteria2 port hopping range (default '20000:30000', 'off' to disable)",
-	)
-	hyObfs := fs.String(
-		"hy2-obfs",
-		"",
-		"Hysteria2 salamander obfs password (or 'auto')",
-	)
-	ipExp := fs.String("ip", "", "Export IP stack (4 or 6)")
-	vlessEnc := fs.Bool(
-		"vless-enc",
-		false,
-		"Enable Xray VLESS Encryption (disabled by default for client compatibility)",
-	)
-	noVlessEnc := fs.Bool(
-		"no-vless-enc",
-		false,
-		"Disable Xray VLESS Encryption",
-	)
-	hy2BlockPrivate := fs.Bool(
-		"hy2-block-private",
-		cfg.HY2BlockPrivate,
-		"Reject private Hysteria2 destinations",
-	)
-	argo := fs.String(
-		"argo",
-		"",
-		"Cloudflare Argo target (vless-ws, vmess-ws, vless-xhttp, or off)",
-	)
-	argoDomain := fs.String(
-		"argo-domain",
-		"",
-		"Cloudflare Argo fixed tunnel domain",
-	)
-	argoToken := fs.String(
-		"argo-token",
-		"",
-		"Cloudflare Argo fixed tunnel token",
-	)
-	argoUDP := fs.Bool(
-		"argo-udp",
-		cfg.ArgoUDP,
-		"Use QUIC transport for cloudflared tunnel",
-	)
-	cfip := fs.String(
-		"cfip",
-		"",
-		"Cloudflare preferred IPs/hosts for Argo export (comma/space separated, or 'off')",
-	)
-	showQR := fs.Bool(
-		"qr",
-		false,
-		"Print terminal QR codes for generated node links",
-	)
+	fs, fl := newUpFlagSet(cfg)
+	protoFlags := fl.protoFlags
+	snellMode := fl.snellMode
+	snellDNSPref := fl.snellDNSPref
+	subPort := fl.subPort
+	subOff := fl.subOff
+	sni := fl.sni
+	warp := fl.warp
+	name := fl.name
+	hyPorts := fl.hyPorts
+	hyObfs := fl.hyObfs
+	ipExp := fl.ipExp
+	vlessEnc := fl.vlessEnc
+	noVlessEnc := fl.noVlessEnc
+	hy2BlockPrivate := fl.hy2BlockPrivate
+	argo := fl.argo
+	argoDomain := fl.argoDomain
+	argoToken := fl.argoToken
+	argoUDP := fl.argoUDP
+	cfip := fl.cfip
+	showQR := fl.showQR
 
 	if len(args) > 0 {
 		_ = fs.Parse(args)

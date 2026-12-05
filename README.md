@@ -51,6 +51,7 @@ TUNX_REPO="sendi693/tunx" vlpt=443 hypt=8443 sub=y bash tunx.sh
 | `tunx ui [--listen addr]` | Start built-in Web Console (default `127.0.0.1:18081`; use via `ssh -L 18081:127.0.0.1:18081`) |
 | `tunx upgrade [core]` | Upgrade `xray`, `sing-box`, `snell`, or `cloudflared` (installed cores if omitted) |
 | `tunx uninstall [--yes]` | Stop services and remove `~/.tunx` |
+| `tunx completion <bash\|zsh\|fish\|install>` | Generate or install shell Tab completion |
 | `tunx version` | Print CLI version |
 
 ---
@@ -135,3 +136,23 @@ Apple and iCloud routing and domestic DNS in the Clash / Mihomo profile use Loya
 | **Windows** | `v2rayN` / `Clash Verge Rev` / `Mihomo Party` / `sing-box` |
 | **Android** | `v2rayNG` / `sing-box` / `Clash Meta` |
 | **iOS** | `Shadowrocket` / `sing-box` |
+
+---
+
+## 7. Shell Completion
+
+Enable Tab completion for subcommands, protocol flags, and enum values (`bash`, `zsh`, `fish`):
+
+```bash
+# Permanent installation for Bash (writes ~/.tunx/completion.bash and hooks ~/.bashrc)
+tunx completion install bash
+source ~/.bashrc
+```
+
+Or enable it temporarily in the current Bash session:
+
+```bash
+source <(tunx completion bash)
+```
+
+For `zsh` or `fish`, replace `bash` with `zsh` or `fish` (or run `tunx completion install` to auto-detect `$SHELL`).
