@@ -205,9 +205,8 @@ func buildSingboxClientJSON(
 					Server:  "dns-direct",
 				},
 			},
-			Strategy:         "ipv4_only",
-			Final:            "dns-remote",
-			IndependentCache: true,
+			Strategy: "ipv4_only",
+			Final:    "dns-remote",
 		},
 		Inbounds: []sbInbound{
 			{
