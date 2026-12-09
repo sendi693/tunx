@@ -16,3 +16,8 @@ coverage.*
 .DS_Store
 .idea/
 .vscode/
+
+# Desktop Electron app
+desktop/node_modules/
+desktop/out/
+desktop/dist/
