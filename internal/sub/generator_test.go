@@ -261,10 +261,10 @@ func TestGenerateAllFormats(t *testing.T) {
 		}
 		return false
 	}
-	if !hasPolicy("+.cn") || !hasPolicy("rule-set:loyalsoldier-apple") ||
-		!hasPolicy("rule-set:loyalsoldier-apple-cdn") ||
-		!hasPolicy("rule-set:loyalsoldier-icloud") ||
-		!hasPolicy("rule-set:loyalsoldier-icloud-cdn") ||
+	if !hasPolicy("+.cn") || !hasPolicy("rule-set:geosite-apple-cn") ||
+		!hasPolicy("rule-set:geosite-apple-cn-cdn") ||
+		!hasPolicy("rule-set:geosite-icloud") ||
+		!hasPolicy("rule-set:geosite-icloud-cdn") ||
 		!hasPolicy("+.douyin.com") ||
 		!hasPolicy("+.deepseek.com") ||
 		!hasPolicy("docs.waveshare.net") {
@@ -282,21 +282,21 @@ func TestGenerateAllFormats(t *testing.T) {
 		return false
 	}
 	for _, wantRule := range []string{
-		"GEOIP,CN,🎯 DIRECT",
-		"DOMAIN,dns.google,🚀 PROXY",
-		"DOMAIN,dns.alidns.com,🎯 DIRECT",
-		"DOMAIN-SUFFIX,cn,🎯 DIRECT",
-		"DOMAIN-SUFFIX,waveshare.net,🎯 DIRECT",
-		"DOMAIN,docs.waveshare.net,🎯 DIRECT",
-		"DOMAIN-SUFFIX,chatgpt.com,🚀 PROXY",
-		"DOMAIN-SUFFIX,claude.ai,🚀 PROXY",
-		"RULE-SET,loyalsoldier-apple,🎯 DIRECT",
-		"RULE-SET,loyalsoldier-apple-cdn,🎯 DIRECT",
-		"RULE-SET,loyalsoldier-icloud,🎯 DIRECT",
-		"RULE-SET,loyalsoldier-icloud-cdn,🎯 DIRECT",
-		"DOMAIN-SUFFIX,douyin.com,🎯 DIRECT",
-		"DOMAIN-SUFFIX,douyinvod.com,🎯 DIRECT",
-		"DOMAIN-SUFFIX,deepseek.com,🎯 DIRECT",
+		"GEOIP,CN,DIRECT",
+		"DOMAIN,dns.google,PROXY",
+		"DOMAIN,dns.alidns.com,DIRECT",
+		"DOMAIN-SUFFIX,cn,DIRECT",
+		"DOMAIN-SUFFIX,waveshare.net,DIRECT",
+		"DOMAIN,docs.waveshare.net,DIRECT",
+		"DOMAIN-SUFFIX,chatgpt.com,PROXY",
+		"DOMAIN-SUFFIX,claude.ai,PROXY",
+		"RULE-SET,geosite-apple-cn,DIRECT",
+		"RULE-SET,geosite-apple-cn-cdn,DIRECT",
+		"RULE-SET,geosite-icloud,DIRECT",
+		"RULE-SET,geosite-icloud-cdn,DIRECT",
+		"DOMAIN-SUFFIX,douyin.com,DIRECT",
+		"DOMAIN-SUFFIX,douyinvod.com,DIRECT",
+		"DOMAIN-SUFFIX,deepseek.com,DIRECT",
 	} {
 		if !hasRule(wantRule) {
 			t.Fatalf("clash.yaml missing rule %q", wantRule)

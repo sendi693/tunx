@@ -151,10 +151,10 @@ func TestBuildClashYAMLRoundTrip(t *testing.T) {
 			proxies,
 		)
 	}
-	if len(parsed.ProxyGroups) != 3 {
-		t.Fatalf("got %d proxy-groups, want 3", len(parsed.ProxyGroups))
+	if len(parsed.ProxyGroups) != 2 {
+		t.Fatalf("got %d proxy-groups, want 2", len(parsed.ProxyGroups))
 	}
-	wantProxyGroup := append([]string{"⚡ AUTO"}, names...)
+	wantProxyGroup := append([]string{"AUTO"}, names...)
 	if !reflect.DeepEqual(parsed.ProxyGroups[0].Proxies, wantProxyGroup) {
 		t.Fatalf(
 			"PROXY group = %v, want %v",
@@ -316,7 +316,7 @@ func TestBuildClashYAMLAdversarialInputs(t *testing.T) {
 			}
 
 			// Verify proxy-groups preserve exact names.
-			wantGroup := []string{"⚡ AUTO", name, exactName}
+			wantGroup := []string{"AUTO", name, exactName}
 			if !reflect.DeepEqual(parsed.ProxyGroups[0].Proxies, wantGroup) {
 				t.Fatalf(
 					"PROXY group = %#v, want %#v",
@@ -351,10 +351,10 @@ func TestBuildClashYAMLEmptyProxies(t *testing.T) {
 			}
 			if !reflect.DeepEqual(
 				parsed.ProxyGroups[0].Proxies,
-				[]string{"⚡ AUTO"},
+				[]string{"AUTO"},
 			) {
 				t.Fatalf(
-					"PROXY group = %v, want [⚡ AUTO]",
+					"PROXY group = %v, want [AUTO]",
 					parsed.ProxyGroups[0].Proxies,
 				)
 			}
@@ -399,44 +399,44 @@ func TestBuildClashYAMLDomesticDirectSuffixes(t *testing.T) {
 		if !policies["+."+d] {
 			t.Fatalf("missing domestic nameserver-policy entry for %q", d)
 		}
-		if want := "DOMAIN-SUFFIX," + d + ",🎯 DIRECT"; !rules[want] {
+		if want := "DOMAIN-SUFFIX," + d + ",DIRECT"; !rules[want] {
 			t.Fatalf("missing direct rule %q", want)
 		}
 	}
 
 	for _, d := range appleDirectDomainSuffixes {
-		if policies["+."+d] || rules["DOMAIN-SUFFIX,"+d+",🎯 DIRECT"] {
+		if policies["+."+d] || rules["DOMAIN-SUFFIX,"+d+",DIRECT"] {
 			t.Fatalf("legacy Apple suffix %q still overrides the remote rule sets", d)
 		}
 	}
 	for name, url := range map[string]string{
-		"loyalsoldier-apple":      "https://raw.githubusercontent.com/Loyalsoldier/clash-rules/release/apple.txt",
-		"loyalsoldier-apple-cdn":  "https://cdn.jsdelivr.net/gh/Loyalsoldier/clash-rules@release/apple.txt",
-		"loyalsoldier-icloud":     "https://raw.githubusercontent.com/Loyalsoldier/clash-rules/release/icloud.txt",
-		"loyalsoldier-icloud-cdn": "https://cdn.jsdelivr.net/gh/Loyalsoldier/clash-rules@release/icloud.txt",
-		"loyalsoldier-direct":     "https://raw.githubusercontent.com/Loyalsoldier/clash-rules/release/direct.txt",
-		"loyalsoldier-direct-cdn": "https://cdn.jsdelivr.net/gh/Loyalsoldier/clash-rules@release/direct.txt",
+		"geosite-apple-cn":     "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/apple-cn.mrs",
+		"geosite-apple-cn-cdn": "https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/apple-cn.mrs",
+		"geosite-icloud":       "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/icloud.mrs",
+		"geosite-icloud-cdn":   "https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/icloud.mrs",
+		"geosite-cn":           "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/cn.mrs",
+		"geosite-cn-cdn":       "https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/cn.mrs",
 	} {
 		provider, ok := parsed.RuleProviders[name]
-		if !ok || provider.URL != url || provider.Type != "http" || provider.Behavior != "domain" || provider.Interval != 86400 {
-			t.Fatalf("invalid Apple provider %q: %+v", name, provider)
+		if !ok || provider.URL != url || provider.Type != "http" || provider.Behavior != "domain" || provider.Format != "mrs" || provider.Interval != 86400 {
+			t.Fatalf("invalid rule provider %q: %+v", name, provider)
 		}
-		if !policies["rule-set:"+name] || !rules["RULE-SET,"+name+",🎯 DIRECT"] {
-			t.Fatalf("Apple provider %q missing DNS or direct routing", name)
+		if !policies["rule-set:"+name] || !rules["RULE-SET,"+name+",DIRECT"] {
+			t.Fatalf("rule provider %q missing DNS or direct routing", name)
 		}
 	}
 
 	// Douyin must stay on the domestic split, not the proxy.
-	if !rules["DOMAIN-SUFFIX,douyin.com,🎯 DIRECT"] ||
-		!rules["DOMAIN-SUFFIX,douyinvod.com,🎯 DIRECT"] {
+	if !rules["DOMAIN-SUFFIX,douyin.com,DIRECT"] ||
+		!rules["DOMAIN-SUFFIX,douyinvod.com,DIRECT"] {
 		t.Fatalf("douyin domains are not routed direct: %v", parsed.Rules)
 	}
 	// DeepSeek is domestic; only its official .com suffix is pinned direct.
-	if !rules["DOMAIN-SUFFIX,deepseek.com,🎯 DIRECT"] ||
+	if !rules["DOMAIN-SUFFIX,deepseek.com,DIRECT"] ||
 		!policies["+.deepseek.com"] {
 		t.Fatalf("deepseek.com is not routed direct: %v", parsed.Rules)
 	}
-	if rules["DOMAIN-SUFFIX,deepseek.ai,🎯 DIRECT"] {
+	if rules["DOMAIN-SUFFIX,deepseek.ai,DIRECT"] {
 		t.Fatal("deepseek.ai is third-party and must not be pinned direct")
 	}
 }

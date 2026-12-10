@@ -25,6 +25,7 @@ type clashConfig struct {
 type clashRuleProvider struct {
 	Type     string `yaml:"type"`
 	Behavior string `yaml:"behavior"`
+	Format   string `yaml:"format,omitempty"`
 	URL      string `yaml:"url"`
 	Path     string `yaml:"path"`
 	Interval int    `yaml:"interval"`
@@ -193,20 +194,14 @@ func buildClashYAML(proxies []clashProxy, names []string) ([]byte, error) {
 
 	policyKeys := []string{
 		"+.cn",
-		"+.qq.com",
-		"+.taobao.com",
-		"+.jd.com",
-		"+.bilibili.com",
-		"+.baidu.com",
-		"+.163.com",
 		"+.waveshare.net",
 		"docs.waveshare.net",
-		"rule-set:loyalsoldier-direct",
-		"rule-set:loyalsoldier-direct-cdn",
-		"rule-set:loyalsoldier-apple",
-		"rule-set:loyalsoldier-apple-cdn",
-		"rule-set:loyalsoldier-icloud",
-		"rule-set:loyalsoldier-icloud-cdn",
+		"rule-set:geosite-cn",
+		"rule-set:geosite-cn-cdn",
+		"rule-set:geosite-apple-cn",
+		"rule-set:geosite-apple-cn-cdn",
+		"rule-set:geosite-icloud",
+		"rule-set:geosite-icloud-cdn",
 	}
 	for _, d := range directSuffixes {
 		policyKeys = append(policyKeys, "+."+d)
@@ -220,41 +215,41 @@ func buildClashYAML(proxies []clashProxy, names []string) ([]byte, error) {
 	}
 
 	rules := []string{
-		"IP-CIDR,127.0.0.0/8,🎯 DIRECT,no-resolve",
-		"IP-CIDR,10.0.0.0/8,🎯 DIRECT,no-resolve",
-		"IP-CIDR,172.16.0.0/12,🎯 DIRECT,no-resolve",
-		"IP-CIDR,192.168.0.0/16,🎯 DIRECT,no-resolve",
-		"IP-CIDR,223.5.5.5/32,🎯 DIRECT,no-resolve",
-		"IP-CIDR,119.29.29.29/32,🎯 DIRECT,no-resolve",
-		"IP-CIDR,1.12.12.12/32,🎯 DIRECT,no-resolve",
-		"DOMAIN,dns.alidns.com,🎯 DIRECT",
-		"DOMAIN,doh.pub,🎯 DIRECT",
-		"DOMAIN,dns.google,🚀 PROXY",
-		"IP-CIDR,1.1.1.1/32,🚀 PROXY,no-resolve",
-		"IP-CIDR,8.8.8.8/32,🚀 PROXY,no-resolve",
-		"IP-CIDR,8.8.4.4/32,🚀 PROXY,no-resolve",
+		"IP-CIDR,127.0.0.0/8,DIRECT,no-resolve",
+		"IP-CIDR,10.0.0.0/8,DIRECT,no-resolve",
+		"IP-CIDR,172.16.0.0/12,DIRECT,no-resolve",
+		"IP-CIDR,192.168.0.0/16,DIRECT,no-resolve",
+		"IP-CIDR,223.5.5.5/32,DIRECT,no-resolve",
+		"IP-CIDR,119.29.29.29/32,DIRECT,no-resolve",
+		"IP-CIDR,1.12.12.12/32,DIRECT,no-resolve",
+		"DOMAIN,dns.alidns.com,DIRECT",
+		"DOMAIN,doh.pub,DIRECT",
+		"DOMAIN,dns.google,PROXY",
+		"IP-CIDR,1.1.1.1/32,PROXY,no-resolve",
+		"IP-CIDR,8.8.8.8/32,PROXY,no-resolve",
+		"IP-CIDR,8.8.4.4/32,PROXY,no-resolve",
 	}
 	for _, d := range aiProxyDomainSuffixes {
-		rules = append(rules, "DOMAIN-SUFFIX,"+d+",🚀 PROXY")
+		rules = append(rules, "DOMAIN-SUFFIX,"+d+",PROXY")
 	}
 	for _, d := range aiProxyExactDomains {
-		rules = append(rules, "DOMAIN,"+d+",🚀 PROXY")
+		rules = append(rules, "DOMAIN,"+d+",PROXY")
 	}
 	for _, d := range directSuffixes {
-		rules = append(rules, "DOMAIN-SUFFIX,"+d+",🎯 DIRECT")
+		rules = append(rules, "DOMAIN-SUFFIX,"+d+",DIRECT")
 	}
 	rules = append(rules,
-		"DOMAIN-SUFFIX,cn,🎯 DIRECT",
-		"DOMAIN-SUFFIX,waveshare.net,🎯 DIRECT",
-		"DOMAIN,docs.waveshare.net,🎯 DIRECT",
-		"RULE-SET,loyalsoldier-direct,🎯 DIRECT",
-		"RULE-SET,loyalsoldier-apple,🎯 DIRECT",
-		"RULE-SET,loyalsoldier-apple-cdn,🎯 DIRECT",
-		"RULE-SET,loyalsoldier-icloud,🎯 DIRECT",
-		"RULE-SET,loyalsoldier-icloud-cdn,🎯 DIRECT",
-		"RULE-SET,loyalsoldier-direct-cdn,🎯 DIRECT",
-		"GEOIP,CN,🎯 DIRECT",
-		"MATCH,🚀 PROXY",
+		"DOMAIN-SUFFIX,cn,DIRECT",
+		"DOMAIN-SUFFIX,waveshare.net,DIRECT",
+		"DOMAIN,docs.waveshare.net,DIRECT",
+		"RULE-SET,geosite-cn,DIRECT",
+		"RULE-SET,geosite-apple-cn,DIRECT",
+		"RULE-SET,geosite-apple-cn-cdn,DIRECT",
+		"RULE-SET,geosite-icloud,DIRECT",
+		"RULE-SET,geosite-icloud-cdn,DIRECT",
+		"RULE-SET,geosite-cn-cdn,DIRECT",
+		"GEOIP,CN,DIRECT",
+		"MATCH,PROXY",
 	)
 
 	cfg := clashConfig{
@@ -304,55 +299,50 @@ func buildClashYAML(proxies []clashProxy, names []string) ([]byte, error) {
 		Proxies: proxies,
 		ProxyGroups: []clashProxyGroup{
 			{
-				Name:    "🚀 PROXY",
+				Name:    "PROXY",
 				Type:    "select",
-				Proxies: append([]string{"⚡ AUTO"}, names...),
+				Proxies: append([]string{"AUTO"}, names...),
 			},
 			{
-				Name:      "⚡ AUTO",
+				Name:      "AUTO",
 				Type:      "url-test",
-				URL:       "http://www.gstatic.com/generate_204",
+				URL:       "https://www.gstatic.com/generate_204",
 				Interval:  600,
 				Tolerance: 80,
 				Lazy:      true,
 				Proxies:   names,
 			},
-			{
-				Name:    "🎯 DIRECT",
-				Type:    "select",
-				Proxies: []string{"DIRECT"},
-			},
 		},
 		RuleProviders: map[string]clashRuleProvider{
-			"loyalsoldier-icloud": {
-				Type: "http", Behavior: "domain",
-				URL:  "https://raw.githubusercontent.com/Loyalsoldier/clash-rules/release/icloud.txt",
-				Path: "./ruleset/loyalsoldier-icloud.yaml", Interval: 86400,
+			"geosite-icloud": {
+				Type: "http", Behavior: "domain", Format: "mrs",
+				URL:  "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/icloud.mrs",
+				Path: "./ruleset/geosite-icloud.mrs", Interval: 86400,
 			},
-			"loyalsoldier-icloud-cdn": {
-				Type: "http", Behavior: "domain",
-				URL:  "https://cdn.jsdelivr.net/gh/Loyalsoldier/clash-rules@release/icloud.txt",
-				Path: "./ruleset/loyalsoldier-icloud-cdn.yaml", Interval: 86400,
+			"geosite-icloud-cdn": {
+				Type: "http", Behavior: "domain", Format: "mrs",
+				URL:  "https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/icloud.mrs",
+				Path: "./ruleset/geosite-icloud-cdn.mrs", Interval: 86400,
 			},
-			"loyalsoldier-apple": {
-				Type: "http", Behavior: "domain",
-				URL:  "https://raw.githubusercontent.com/Loyalsoldier/clash-rules/release/apple.txt",
-				Path: "./ruleset/loyalsoldier-apple.yaml", Interval: 86400,
+			"geosite-apple-cn": {
+				Type: "http", Behavior: "domain", Format: "mrs",
+				URL:  "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/apple-cn.mrs",
+				Path: "./ruleset/geosite-apple-cn.mrs", Interval: 86400,
 			},
-			"loyalsoldier-apple-cdn": {
-				Type: "http", Behavior: "domain",
-				URL:  "https://cdn.jsdelivr.net/gh/Loyalsoldier/clash-rules@release/apple.txt",
-				Path: "./ruleset/loyalsoldier-apple-cdn.yaml", Interval: 86400,
+			"geosite-apple-cn-cdn": {
+				Type: "http", Behavior: "domain", Format: "mrs",
+				URL:  "https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/apple-cn.mrs",
+				Path: "./ruleset/geosite-apple-cn-cdn.mrs", Interval: 86400,
 			},
-			"loyalsoldier-direct": {
-				Type: "http", Behavior: "domain",
-				URL:  "https://raw.githubusercontent.com/Loyalsoldier/clash-rules/release/direct.txt",
-				Path: "./ruleset/loyalsoldier-direct.yaml", Interval: 86400,
+			"geosite-cn": {
+				Type: "http", Behavior: "domain", Format: "mrs",
+				URL:  "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/cn.mrs",
+				Path: "./ruleset/geosite-cn.mrs", Interval: 86400,
 			},
-			"loyalsoldier-direct-cdn": {
-				Type: "http", Behavior: "domain",
-				URL:  "https://cdn.jsdelivr.net/gh/Loyalsoldier/clash-rules@release/direct.txt",
-				Path: "./ruleset/loyalsoldier-direct-cdn.yaml", Interval: 86400,
+			"geosite-cn-cdn": {
+				Type: "http", Behavior: "domain", Format: "mrs",
+				URL:  "https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/cn.mrs",
+				Path: "./ruleset/geosite-cn-cdn.mrs", Interval: 86400,
 			},
 		},
 		Rules: rules,
