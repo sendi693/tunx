@@ -3,6 +3,7 @@ package sub
 import (
 	"bytes"
 	"reflect"
+	"strings"
 	"testing"
 
 	"gopkg.in/yaml.v3"
@@ -368,9 +369,8 @@ func TestBuildClashYAMLEmptyProxies(t *testing.T) {
 	}
 }
 
-// TestBuildClashYAMLDomesticDirectSuffixes guards the domestic split for
-// every domain that must never fall through to GEOIP,CN or MATCH: each one
-// needs both a domestic nameserver-policy entry and a DIRECT rule.
+// TestBuildClashYAMLDomesticDirectSuffixes guards the compact Mihomo DNS
+// policy and direct rule-set configuration.
 func TestBuildClashYAMLDomesticDirectSuffixes(t *testing.T) {
 	raw, err := buildClashYAML(nil, nil)
 	if err != nil {
@@ -383,25 +383,13 @@ func TestBuildClashYAMLDomesticDirectSuffixes(t *testing.T) {
 
 	policies := make(map[string]bool, len(parsed.DNS.NameserverPolicy))
 	for _, entry := range parsed.DNS.NameserverPolicy {
-		policies[entry.Key] = true
+		for _, item := range strings.Split(entry.Key, ",") {
+			policies[item] = true
+		}
 	}
 	rules := make(map[string]bool, len(parsed.Rules))
 	for _, r := range parsed.Rules {
 		rules[r] = true
-	}
-
-	directSuffixes := append([]string{}, douyinDirectDomainSuffixes...)
-	directSuffixes = append(directSuffixes, deepseekDirectDomainSuffixes...)
-	if len(directSuffixes) == 0 {
-		t.Fatal("no direct domain suffixes configured")
-	}
-	for _, d := range directSuffixes {
-		if !policies["+."+d] {
-			t.Fatalf("missing domestic nameserver-policy entry for %q", d)
-		}
-		if want := "DOMAIN-SUFFIX," + d + ",DIRECT"; !rules[want] {
-			t.Fatalf("missing direct rule %q", want)
-		}
 	}
 
 	for _, d := range appleDirectDomainSuffixes {
@@ -409,13 +397,13 @@ func TestBuildClashYAMLDomesticDirectSuffixes(t *testing.T) {
 			t.Fatalf("legacy Apple suffix %q still overrides the remote rule sets", d)
 		}
 	}
+	if len(parsed.RuleProviders) != 3 {
+		t.Fatalf("got %d rule-providers, want 3", len(parsed.RuleProviders))
+	}
 	for name, url := range map[string]string{
-		"geosite-apple-cn":     "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/apple-cn.mrs",
-		"geosite-apple-cn-cdn": "https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/apple-cn.mrs",
-		"geosite-icloud":       "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/icloud.mrs",
-		"geosite-icloud-cdn":   "https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/icloud.mrs",
-		"geosite-cn":           "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/cn.mrs",
-		"geosite-cn-cdn":       "https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/cn.mrs",
+		"geosite-apple-cn": "https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/apple-cn.mrs",
+		"geosite-icloud":   "https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/icloud.mrs",
+		"geosite-cn":       "https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/cn.mrs",
 	} {
 		provider, ok := parsed.RuleProviders[name]
 		if !ok || provider.URL != url || provider.Type != "http" || provider.Behavior != "domain" || provider.Format != "mrs" || provider.Interval != 86400 {
@@ -425,19 +413,11 @@ func TestBuildClashYAMLDomesticDirectSuffixes(t *testing.T) {
 			t.Fatalf("rule provider %q missing DNS or direct routing", name)
 		}
 	}
-
-	// Douyin must stay on the domestic split, not the proxy.
-	if !rules["DOMAIN-SUFFIX,douyin.com,DIRECT"] ||
-		!rules["DOMAIN-SUFFIX,douyinvod.com,DIRECT"] {
-		t.Fatalf("douyin domains are not routed direct: %v", parsed.Rules)
+	if !policies["+.cn"] || !policies["+.waveshare.net"] {
+		t.Fatalf("missing domestic nameserver-policy entries: %+v", parsed.DNS.NameserverPolicy)
 	}
-	// DeepSeek is domestic; only its official .com suffix is pinned direct.
-	if !rules["DOMAIN-SUFFIX,deepseek.com,DIRECT"] ||
-		!policies["+.deepseek.com"] {
-		t.Fatalf("deepseek.com is not routed direct: %v", parsed.Rules)
-	}
-	if rules["DOMAIN-SUFFIX,deepseek.ai,DIRECT"] {
-		t.Fatal("deepseek.ai is third-party and must not be pinned direct")
+	if !rules["DOMAIN-SUFFIX,cn,DIRECT"] || !rules["DOMAIN-SUFFIX,waveshare.net,DIRECT"] {
+		t.Fatalf("missing cn or waveshare.net direct rules: %v", parsed.Rules)
 	}
 }
 
@@ -458,12 +438,12 @@ func TestBuildClashYAMLDeterministicOrder(t *testing.T) {
 	if err := yaml.Unmarshal(raw1, &parsed); err != nil {
 		t.Fatalf("yaml.Unmarshal failed: %v", err)
 	}
-	if len(parsed.DNS.NameserverPolicy) == 0 {
-		t.Fatal("empty nameserver-policy")
+	if len(parsed.DNS.NameserverPolicy) != 2 {
+		t.Fatalf("got %d nameserver-policy entries, want 2", len(parsed.DNS.NameserverPolicy))
 	}
-	if parsed.DNS.NameserverPolicy[0].Key != "+.cn" {
+	if parsed.DNS.NameserverPolicy[0].Key != "+.cn,+.waveshare.net" {
 		t.Fatalf(
-			"first nameserver-policy key = %q, want +.cn",
+			"first nameserver-policy key = %q, want +.cn,+.waveshare.net",
 			parsed.DNS.NameserverPolicy[0].Key,
 		)
 	}

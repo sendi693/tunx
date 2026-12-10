@@ -96,29 +96,23 @@ func renderSummary(
 	var summary strings.Builder
 	summary.WriteString("=== Single Node Links ===\n")
 	for _, link := range links {
-		summary.WriteString(link + "\n")
+		summary.WriteString(link)
+		summary.WriteByte('\n')
 	}
 	if len(surgeLines) > 0 {
 		summary.WriteString("\n=== Surge Proxy ===\n")
 		for _, line := range surgeLines {
-			summary.WriteString(line + "\n")
+			summary.WriteString(line)
+			summary.WriteByte('\n')
 		}
 	}
 	if cfg.SubEnabled {
 		baseURL := fmt.Sprintf("http://%s:%d/%s", host, cfg.SubPort, cfg.SubID)
 		summary.WriteString("\n=== Subscription URLs ===\n")
-		summary.WriteString(
-			"Base64 (v2rayN/Shadowrocket): " + baseURL + "/sub\n",
-		)
-		summary.WriteString(
-			"Shadowrocket (Filtered):      " + baseURL + "/sr\n",
-		)
-		summary.WriteString(
-			"Clash / Mihomo (YAML):        " + baseURL + "/clash.yaml\n",
-		)
-		summary.WriteString(
-			"Sing-box (JSON):              " + baseURL + "/singbox.json\n",
-		)
+		fmt.Fprintf(&summary, "Base64 (v2rayN/Shadowrocket): %s/sub\n", baseURL)
+		fmt.Fprintf(&summary, "Shadowrocket (Filtered):      %s/sr\n", baseURL)
+		fmt.Fprintf(&summary, "Clash / Mihomo (YAML):        %s/clash.yaml\n", baseURL)
+		fmt.Fprintf(&summary, "Sing-box (JSON):              %s/singbox.json\n", baseURL)
 	}
 	return summary.String()
 }

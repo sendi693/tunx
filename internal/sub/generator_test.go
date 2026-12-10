@@ -255,19 +255,18 @@ func TestGenerateAllFormats(t *testing.T) {
 	}
 	hasPolicy := func(key string) bool {
 		for _, entry := range parsedClash.DNS.NameserverPolicy {
-			if entry.Key == key {
-				return true
+			for _, item := range strings.Split(entry.Key, ",") {
+				if item == key {
+					return true
+				}
 			}
 		}
 		return false
 	}
-	if !hasPolicy("+.cn") || !hasPolicy("rule-set:geosite-apple-cn") ||
-		!hasPolicy("rule-set:geosite-apple-cn-cdn") ||
-		!hasPolicy("rule-set:geosite-icloud") ||
-		!hasPolicy("rule-set:geosite-icloud-cdn") ||
-		!hasPolicy("+.douyin.com") ||
-		!hasPolicy("+.deepseek.com") ||
-		!hasPolicy("docs.waveshare.net") {
+	if !hasPolicy("+.cn") || !hasPolicy("+.waveshare.net") ||
+		!hasPolicy("rule-set:geosite-cn") ||
+		!hasPolicy("rule-set:geosite-apple-cn") ||
+		!hasPolicy("rule-set:geosite-icloud") {
 		t.Fatalf(
 			"clash.yaml missing leak-free nameserver-policy entries: %+v",
 			parsedClash.DNS.NameserverPolicy,
@@ -283,20 +282,12 @@ func TestGenerateAllFormats(t *testing.T) {
 	}
 	for _, wantRule := range []string{
 		"GEOIP,CN,DIRECT",
-		"DOMAIN,dns.google,PROXY",
-		"DOMAIN,dns.alidns.com,DIRECT",
 		"DOMAIN-SUFFIX,cn,DIRECT",
 		"DOMAIN-SUFFIX,waveshare.net,DIRECT",
-		"DOMAIN,docs.waveshare.net,DIRECT",
-		"DOMAIN-SUFFIX,chatgpt.com,PROXY",
-		"DOMAIN-SUFFIX,claude.ai,PROXY",
+		"RULE-SET,geosite-cn,DIRECT",
 		"RULE-SET,geosite-apple-cn,DIRECT",
-		"RULE-SET,geosite-apple-cn-cdn,DIRECT",
 		"RULE-SET,geosite-icloud,DIRECT",
-		"RULE-SET,geosite-icloud-cdn,DIRECT",
-		"DOMAIN-SUFFIX,douyin.com,DIRECT",
-		"DOMAIN-SUFFIX,douyinvod.com,DIRECT",
-		"DOMAIN-SUFFIX,deepseek.com,DIRECT",
+		"MATCH,PROXY",
 	} {
 		if !hasRule(wantRule) {
 			t.Fatalf("clash.yaml missing rule %q", wantRule)

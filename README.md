@@ -123,9 +123,7 @@ When `--sub <port>` is enabled, `tunx status` prints four subscription URLs:
 - `/<sub-id>/clash.yaml` — Clash / Mihomo YAML profile
 - `/<sub-id>/singbox.json` — Sing-box JSON profile
 
-The Clash / Mihomo profile includes `MetaCubeX/meta-rules-dat` binary `.mrs` direct domain rules (`cn.mrs`) from GitHub Raw and jsDelivr as two HTTP rule providers, refreshed every 24 hours. Both route matches to `DIRECT`, after the explicit AI proxy rules and before the GEOIP/default rules.
-
-Apple and iCloud routing and domestic DNS in the Clash / Mihomo profile use `MetaCubeX/meta-rules-dat` binary `.mrs` rule sets (`apple-cn.mrs` and `icloud.mrs`) from both sources, also refreshed every 24 hours, replacing the built-in Apple suffix list. The Sing-box profile retains its existing Apple rules.
+The Clash / Mihomo profile uses `MetaCubeX/meta-rules-dat` binary `.mrs` rule sets (`cn.mrs`, `apple-cn.mrs`, and `icloud.mrs`) via jsDelivr, refreshed every 24 hours, for domestic DNS and `DIRECT` routing before the `GEOIP,CN` and `MATCH,PROXY` fallbacks. The Sing-box profile retains its built-in suffix rules.
 
 ---
 

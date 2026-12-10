@@ -188,30 +188,15 @@ func buildClashYAML(proxies []clashProxy, names []string) ([]byte, error) {
 		"https://1.12.12.12/dns-query",
 	}
 
-	// Apple routing and DNS follow the remote rule sets instead of broad suffixes.
-	directSuffixes := append([]string{}, douyinDirectDomainSuffixes...)
-	directSuffixes = append(directSuffixes, deepseekDirectDomainSuffixes...)
-
-	policyKeys := []string{
-		"+.cn",
-		"+.waveshare.net",
-		"docs.waveshare.net",
-		"rule-set:geosite-cn",
-		"rule-set:geosite-cn-cdn",
-		"rule-set:geosite-apple-cn",
-		"rule-set:geosite-apple-cn-cdn",
-		"rule-set:geosite-icloud",
-		"rule-set:geosite-icloud-cdn",
-	}
-	for _, d := range directSuffixes {
-		policyKeys = append(policyKeys, "+."+d)
-	}
-	policies := make(clashNameserverPolicy, 0, len(policyKeys))
-	for _, k := range policyKeys {
-		policies = append(
-			policies,
-			clashNameserverPolicyEntry{Key: k, Values: directDoH},
-		)
+	policies := clashNameserverPolicy{
+		{
+			Key:    "+.cn,+.waveshare.net",
+			Values: directDoH,
+		},
+		{
+			Key:    "rule-set:geosite-cn,rule-set:geosite-apple-cn,rule-set:geosite-icloud",
+			Values: directDoH,
+		},
 	}
 
 	rules := []string{
@@ -222,35 +207,17 @@ func buildClashYAML(proxies []clashProxy, names []string) ([]byte, error) {
 		"IP-CIDR,223.5.5.5/32,DIRECT,no-resolve",
 		"IP-CIDR,119.29.29.29/32,DIRECT,no-resolve",
 		"IP-CIDR,1.12.12.12/32,DIRECT,no-resolve",
-		"DOMAIN,dns.alidns.com,DIRECT",
-		"DOMAIN,doh.pub,DIRECT",
-		"DOMAIN,dns.google,PROXY",
 		"IP-CIDR,1.1.1.1/32,PROXY,no-resolve",
 		"IP-CIDR,8.8.8.8/32,PROXY,no-resolve",
 		"IP-CIDR,8.8.4.4/32,PROXY,no-resolve",
-	}
-	for _, d := range aiProxyDomainSuffixes {
-		rules = append(rules, "DOMAIN-SUFFIX,"+d+",PROXY")
-	}
-	for _, d := range aiProxyExactDomains {
-		rules = append(rules, "DOMAIN,"+d+",PROXY")
-	}
-	for _, d := range directSuffixes {
-		rules = append(rules, "DOMAIN-SUFFIX,"+d+",DIRECT")
-	}
-	rules = append(rules,
 		"DOMAIN-SUFFIX,cn,DIRECT",
 		"DOMAIN-SUFFIX,waveshare.net,DIRECT",
-		"DOMAIN,docs.waveshare.net,DIRECT",
 		"RULE-SET,geosite-cn,DIRECT",
 		"RULE-SET,geosite-apple-cn,DIRECT",
-		"RULE-SET,geosite-apple-cn-cdn,DIRECT",
 		"RULE-SET,geosite-icloud,DIRECT",
-		"RULE-SET,geosite-icloud-cdn,DIRECT",
-		"RULE-SET,geosite-cn-cdn,DIRECT",
 		"GEOIP,CN,DIRECT",
 		"MATCH,PROXY",
-	)
+	}
 
 	cfg := clashConfig{
 		MixedPort:     7890,
@@ -316,33 +283,18 @@ func buildClashYAML(proxies []clashProxy, names []string) ([]byte, error) {
 		RuleProviders: map[string]clashRuleProvider{
 			"geosite-icloud": {
 				Type: "http", Behavior: "domain", Format: "mrs",
-				URL:  "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/icloud.mrs",
-				Path: "./ruleset/geosite-icloud.mrs", Interval: 86400,
-			},
-			"geosite-icloud-cdn": {
-				Type: "http", Behavior: "domain", Format: "mrs",
 				URL:  "https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/icloud.mrs",
-				Path: "./ruleset/geosite-icloud-cdn.mrs", Interval: 86400,
+				Path: "./ruleset/geosite-icloud.mrs", Interval: 86400,
 			},
 			"geosite-apple-cn": {
 				Type: "http", Behavior: "domain", Format: "mrs",
-				URL:  "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/apple-cn.mrs",
-				Path: "./ruleset/geosite-apple-cn.mrs", Interval: 86400,
-			},
-			"geosite-apple-cn-cdn": {
-				Type: "http", Behavior: "domain", Format: "mrs",
 				URL:  "https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/apple-cn.mrs",
-				Path: "./ruleset/geosite-apple-cn-cdn.mrs", Interval: 86400,
+				Path: "./ruleset/geosite-apple-cn.mrs", Interval: 86400,
 			},
 			"geosite-cn": {
 				Type: "http", Behavior: "domain", Format: "mrs",
-				URL:  "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/cn.mrs",
-				Path: "./ruleset/geosite-cn.mrs", Interval: 86400,
-			},
-			"geosite-cn-cdn": {
-				Type: "http", Behavior: "domain", Format: "mrs",
 				URL:  "https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/cn.mrs",
-				Path: "./ruleset/geosite-cn-cdn.mrs", Interval: 86400,
+				Path: "./ruleset/geosite-cn.mrs", Interval: 86400,
 			},
 		},
 		Rules: rules,
