@@ -200,10 +200,7 @@ func buildClashYAML(proxies []clashProxy, names []string) ([]byte, error) {
 	}
 
 	rules := []string{
-		"IP-CIDR,127.0.0.0/8,DIRECT,no-resolve",
-		"IP-CIDR,10.0.0.0/8,DIRECT,no-resolve",
-		"IP-CIDR,172.16.0.0/12,DIRECT,no-resolve",
-		"IP-CIDR,192.168.0.0/16,DIRECT,no-resolve",
+		"RULE-SET,geoip-private,DIRECT,no-resolve",
 		"IP-CIDR,223.5.5.5/32,DIRECT,no-resolve",
 		"IP-CIDR,119.29.29.29/32,DIRECT,no-resolve",
 		"IP-CIDR,1.12.12.12/32,DIRECT,no-resolve",
@@ -215,7 +212,7 @@ func buildClashYAML(proxies []clashProxy, names []string) ([]byte, error) {
 		"RULE-SET,geosite-cn,DIRECT",
 		"RULE-SET,geosite-apple-cn,DIRECT",
 		"RULE-SET,geosite-icloud,DIRECT",
-		"GEOIP,CN,DIRECT",
+		"RULE-SET,geoip-cn,DIRECT",
 		"MATCH,PROXY",
 	}
 
@@ -295,6 +292,16 @@ func buildClashYAML(proxies []clashProxy, names []string) ([]byte, error) {
 				Type: "http", Behavior: "domain", Format: "mrs",
 				URL:  "https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/cn.mrs",
 				Path: "./ruleset/geosite-cn.mrs", Interval: 86400,
+			},
+			"geoip-private": {
+				Type: "http", Behavior: "ipcidr", Format: "mrs",
+				URL:  "https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geoip/private.mrs",
+				Path: "./ruleset/geoip-private.mrs", Interval: 86400,
+			},
+			"geoip-cn": {
+				Type: "http", Behavior: "ipcidr", Format: "mrs",
+				URL:  "https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geoip/cn.mrs",
+				Path: "./ruleset/geoip-cn.mrs", Interval: 86400,
 			},
 		},
 		Rules: rules,

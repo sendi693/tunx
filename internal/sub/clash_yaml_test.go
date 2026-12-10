@@ -397,8 +397,8 @@ func TestBuildClashYAMLDomesticDirectSuffixes(t *testing.T) {
 			t.Fatalf("legacy Apple suffix %q still overrides the remote rule sets", d)
 		}
 	}
-	if len(parsed.RuleProviders) != 3 {
-		t.Fatalf("got %d rule-providers, want 3", len(parsed.RuleProviders))
+	if len(parsed.RuleProviders) != 5 {
+		t.Fatalf("got %d rule-providers, want 5", len(parsed.RuleProviders))
 	}
 	for name, url := range map[string]string{
 		"geosite-apple-cn": "https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geosite/apple-cn.mrs",
@@ -407,10 +407,31 @@ func TestBuildClashYAMLDomesticDirectSuffixes(t *testing.T) {
 	} {
 		provider, ok := parsed.RuleProviders[name]
 		if !ok || provider.URL != url || provider.Type != "http" || provider.Behavior != "domain" || provider.Format != "mrs" || provider.Interval != 86400 {
-			t.Fatalf("invalid rule provider %q: %+v", name, provider)
+			t.Fatalf("invalid domain rule provider %q: %+v", name, provider)
 		}
 		if !policies["rule-set:"+name] || !rules["RULE-SET,"+name+",DIRECT"] {
-			t.Fatalf("rule provider %q missing DNS or direct routing", name)
+			t.Fatalf("domain rule provider %q missing DNS or direct routing", name)
+		}
+	}
+	for name, tc := range map[string]struct {
+		url  string
+		rule string
+	}{
+		"geoip-private": {
+			url:  "https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geoip/private.mrs",
+			rule: "RULE-SET,geoip-private,DIRECT,no-resolve",
+		},
+		"geoip-cn": {
+			url:  "https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@meta/geo/geoip/cn.mrs",
+			rule: "RULE-SET,geoip-cn,DIRECT",
+		},
+	} {
+		provider, ok := parsed.RuleProviders[name]
+		if !ok || provider.URL != tc.url || provider.Type != "http" || provider.Behavior != "ipcidr" || provider.Format != "mrs" || provider.Interval != 86400 {
+			t.Fatalf("invalid ipcidr rule provider %q: %+v", name, provider)
+		}
+		if !rules[tc.rule] {
+			t.Fatalf("missing ipcidr rule %q", tc.rule)
 		}
 	}
 	if !policies["+.cn"] || !policies["+.waveshare.net"] {

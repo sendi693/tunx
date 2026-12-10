@@ -281,12 +281,13 @@ func TestGenerateAllFormats(t *testing.T) {
 		return false
 	}
 	for _, wantRule := range []string{
-		"GEOIP,CN,DIRECT",
+		"RULE-SET,geoip-private,DIRECT,no-resolve",
 		"DOMAIN-SUFFIX,cn,DIRECT",
 		"DOMAIN-SUFFIX,waveshare.net,DIRECT",
 		"RULE-SET,geosite-cn,DIRECT",
 		"RULE-SET,geosite-apple-cn,DIRECT",
 		"RULE-SET,geosite-icloud,DIRECT",
+		"RULE-SET,geoip-cn,DIRECT",
 		"MATCH,PROXY",
 	} {
 		if !hasRule(wantRule) {
