@@ -194,7 +194,7 @@ func buildClashYAML(proxies []clashProxy, names []string) ([]byte, error) {
 			Values: directDoH,
 		},
 		{
-			Key:    "rule-set:geosite-cn,rule-set:geosite-apple-cn,rule-set:geosite-icloud",
+			Key:    "rule-set:geosite-cn,geosite-apple-cn,geosite-icloud",
 			Values: directDoH,
 		},
 	}

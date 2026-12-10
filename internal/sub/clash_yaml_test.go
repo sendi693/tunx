@@ -383,6 +383,12 @@ func TestBuildClashYAMLDomesticDirectSuffixes(t *testing.T) {
 
 	policies := make(map[string]bool, len(parsed.DNS.NameserverPolicy))
 	for _, entry := range parsed.DNS.NameserverPolicy {
+		if rest, ok := strings.CutPrefix(entry.Key, "rule-set:"); ok {
+			for _, item := range strings.Split(rest, ",") {
+				policies["rule-set:"+item] = true
+			}
+			continue
+		}
 		for _, item := range strings.Split(entry.Key, ",") {
 			policies[item] = true
 		}

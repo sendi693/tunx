@@ -255,6 +255,14 @@ func TestGenerateAllFormats(t *testing.T) {
 	}
 	hasPolicy := func(key string) bool {
 		for _, entry := range parsedClash.DNS.NameserverPolicy {
+			if rest, ok := strings.CutPrefix(entry.Key, "rule-set:"); ok {
+				for _, item := range strings.Split(rest, ",") {
+					if "rule-set:"+item == key {
+						return true
+					}
+				}
+				continue
+			}
 			for _, item := range strings.Split(entry.Key, ",") {
 				if item == key {
 					return true
