@@ -255,7 +255,6 @@ func buildClashYAML(proxies []clashProxy, names []string) ([]byte, error) {
 			ProxyServerNameserver: directDoH,
 			DirectNameserver:      directDoH,
 			Nameserver: []string{
-				"https://8.8.8.8/dns-query",
 				"https://1.1.1.1/dns-query",
 			},
 			NameserverPolicy: policies,

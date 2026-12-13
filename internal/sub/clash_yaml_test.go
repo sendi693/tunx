@@ -123,7 +123,6 @@ func TestBuildClashYAMLRoundTrip(t *testing.T) {
 		t.Fatalf("unexpected DNS config: %+v", parsed.DNS)
 	}
 	wantNameserver := []string{
-		"https://8.8.8.8/dns-query",
 		"https://1.1.1.1/dns-query",
 	}
 	if !reflect.DeepEqual(parsed.DNS.Nameserver, wantNameserver) {
