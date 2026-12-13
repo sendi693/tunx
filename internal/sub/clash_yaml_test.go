@@ -130,7 +130,7 @@ func TestBuildClashYAMLRoundTrip(t *testing.T) {
 	}
 	wantDirectDoH := []string{
 		"https://223.5.5.5/dns-query",
-		"https://1.12.12.12/dns-query",
+		"https://119.29.29.29/dns-query",
 	}
 	if !reflect.DeepEqual(parsed.DNS.DirectNameserver, wantDirectDoH) ||
 		!reflect.DeepEqual(parsed.DNS.ProxyServerNameserver, wantDirectDoH) {
@@ -439,11 +439,11 @@ func TestBuildClashYAMLDomesticDirectSuffixes(t *testing.T) {
 			t.Fatalf("missing ipcidr rule %q", tc.rule)
 		}
 	}
-	if !policies["+.cn"] || !policies["+.waveshare.net"] {
+	if !policies["+.cn"] {
 		t.Fatalf("missing domestic nameserver-policy entries: %+v", parsed.DNS.NameserverPolicy)
 	}
-	if !rules["DOMAIN-SUFFIX,cn,DIRECT"] || !rules["DOMAIN-SUFFIX,waveshare.net,DIRECT"] {
-		t.Fatalf("missing cn or waveshare.net direct rules: %v", parsed.Rules)
+	if !rules["DOMAIN-SUFFIX,cn,DIRECT"] {
+		t.Fatalf("missing cn direct rule: %v", parsed.Rules)
 	}
 }
 
@@ -467,9 +467,9 @@ func TestBuildClashYAMLDeterministicOrder(t *testing.T) {
 	if len(parsed.DNS.NameserverPolicy) != 2 {
 		t.Fatalf("got %d nameserver-policy entries, want 2", len(parsed.DNS.NameserverPolicy))
 	}
-	if parsed.DNS.NameserverPolicy[0].Key != "+.cn,+.waveshare.net" {
+	if parsed.DNS.NameserverPolicy[0].Key != "+.cn" {
 		t.Fatalf(
-			"first nameserver-policy key = %q, want +.cn,+.waveshare.net",
+			"first nameserver-policy key = %q, want +.cn",
 			parsed.DNS.NameserverPolicy[0].Key,
 		)
 	}

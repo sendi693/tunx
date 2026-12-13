@@ -185,12 +185,12 @@ func buildClashYAML(proxies []clashProxy, names []string) ([]byte, error) {
 
 	directDoH := []string{
 		"https://223.5.5.5/dns-query",
-		"https://1.12.12.12/dns-query",
+		"https://119.29.29.29/dns-query",
 	}
 
 	policies := clashNameserverPolicy{
 		{
-			Key:    "+.cn,+.waveshare.net",
+			Key:    "+.cn",
 			Values: directDoH,
 		},
 		{
@@ -203,12 +203,10 @@ func buildClashYAML(proxies []clashProxy, names []string) ([]byte, error) {
 		"RULE-SET,geoip-private,DIRECT,no-resolve",
 		"IP-CIDR,223.5.5.5/32,DIRECT,no-resolve",
 		"IP-CIDR,119.29.29.29/32,DIRECT,no-resolve",
-		"IP-CIDR,1.12.12.12/32,DIRECT,no-resolve",
 		"IP-CIDR,1.1.1.1/32,PROXY,no-resolve",
 		"IP-CIDR,8.8.8.8/32,PROXY,no-resolve",
 		"IP-CIDR,8.8.4.4/32,PROXY,no-resolve",
 		"DOMAIN-SUFFIX,cn,DIRECT",
-		"DOMAIN-SUFFIX,waveshare.net,DIRECT",
 		"RULE-SET,geosite-cn,DIRECT",
 		"RULE-SET,geosite-apple-cn,DIRECT",
 		"RULE-SET,geosite-icloud,DIRECT",

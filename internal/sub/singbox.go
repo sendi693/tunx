@@ -197,8 +197,6 @@ func buildSingboxClientJSON(
 			Rules: []sbDNSRule{
 				{DomainSuffix: aiProxyDomainSuffixes, Server: "dns-remote"},
 				{Domain: aiProxyExactDomains, Server: "dns-remote"},
-				{Domain: []string{"docs.waveshare.net"}, Server: "dns-direct"},
-				{DomainSuffix: []string{"waveshare.net"}, Server: "dns-direct"},
 				{DomainSuffix: directSuffixes, Server: "dns-direct"},
 				{
 					RuleSet: []string{"geosite-cn", "geosite-apple"},
@@ -248,8 +246,6 @@ func buildSingboxClientJSON(
 				{IPIsPrivate: true, Outbound: "direct"},
 				{DomainSuffix: aiProxyDomainSuffixes, Outbound: finalTag},
 				{Domain: aiProxyExactDomains, Outbound: finalTag},
-				{Domain: []string{"docs.waveshare.net"}, Outbound: "direct"},
-				{DomainSuffix: []string{"waveshare.net"}, Outbound: "direct"},
 				{DomainSuffix: directSuffixes, Outbound: "direct"},
 				{
 					RuleSet: []string{

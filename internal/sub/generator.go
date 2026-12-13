@@ -178,7 +178,14 @@ func intPtr(v int) *int { return &v }
 
 func applyClashTLS(p *clashProxy, hexPin string) {
 	if hexPin != "" {
-		p.Fingerprint = hexPin
+		var fingerprint strings.Builder
+		for i := 0; i < len(hexPin); i++ {
+			if i > 0 && i%2 == 0 {
+				fingerprint.WriteByte(':')
+			}
+			fingerprint.WriteByte(hexPin[i])
+		}
+		p.Fingerprint = fingerprint.String()
 	} else {
 		p.SkipCertVerify = true
 	}

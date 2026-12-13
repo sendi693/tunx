@@ -16,6 +16,19 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+func TestTLSFingerprintFormats(t *testing.T) {
+	var proxy clashProxy
+	applyClashTLS(&proxy, strings.Repeat("01abcdef", 8))
+	want := strings.Repeat("01:ab:cd:ef:", 7) + "01:ab:cd:ef"
+	if proxy.Fingerprint != want || proxy.SkipCertVerify {
+		t.Fatalf("unexpected Clash TLS settings: %+v", proxy)
+	}
+	pin := base64.StdEncoding.EncodeToString(make([]byte, 32))
+	if got := sbTLS("example.org", pin, nil).CertificatePublicKeySHA256; len(got) != 1 || got[0] != pin {
+		t.Fatalf("unexpected Sing-box pins: %v", got)
+	}
+}
+
 func TestGenerateAllFormats(t *testing.T) {
 	tmp := t.TempDir()
 	if _, _, err := core.EnsureSelfSignedCert(tmp, "custom.example.org"); err != nil {
@@ -271,7 +284,7 @@ func TestGenerateAllFormats(t *testing.T) {
 		}
 		return false
 	}
-	if !hasPolicy("+.cn") || !hasPolicy("+.waveshare.net") ||
+	if !hasPolicy("+.cn") ||
 		!hasPolicy("rule-set:geosite-cn") ||
 		!hasPolicy("rule-set:geosite-apple-cn") ||
 		!hasPolicy("rule-set:geosite-icloud") {
@@ -291,7 +304,6 @@ func TestGenerateAllFormats(t *testing.T) {
 	for _, wantRule := range []string{
 		"RULE-SET,geoip-private,DIRECT,no-resolve",
 		"DOMAIN-SUFFIX,cn,DIRECT",
-		"DOMAIN-SUFFIX,waveshare.net,DIRECT",
 		"RULE-SET,geosite-cn,DIRECT",
 		"RULE-SET,geosite-apple-cn,DIRECT",
 		"RULE-SET,geosite-icloud,DIRECT",
@@ -391,11 +403,9 @@ func TestGenerateAllFormats(t *testing.T) {
 		!strings.Contains(string(sbJSON), `"hijack-dns"`) {
 		t.Fatalf("singbox.json missing split DNS config:\n%s", string(sbJSON))
 	}
-	if !strings.Contains(string(sbJSON), `"type": "https"`) ||
-		!strings.Contains(string(sbJSON), `"waveshare.net"`) ||
-		!strings.Contains(string(sbJSON), `"docs.waveshare.net"`) {
+	if !strings.Contains(string(sbJSON), `"type": "https"`) {
 		t.Fatalf(
-			"singbox.json dns-direct should use https DoH and include waveshare.net/docs.waveshare.net direct rules:\n%s",
+			"singbox.json dns-direct should use https DoH:\n%s",
 			string(sbJSON),
 		)
 	}
