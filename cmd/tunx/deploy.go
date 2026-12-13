@@ -12,6 +12,7 @@ import (
 
 	"tunx/internal/config"
 	"tunx/internal/core"
+	"tunx/internal/platform"
 	"tunx/internal/singbox"
 	"tunx/internal/snell"
 	"tunx/internal/sub"
@@ -223,7 +224,11 @@ func deployConfig(ctx context.Context, cfg *config.Config) error {
 		core.StopService("tunx-sub", "serve-sub")
 	}
 	fmt.Println()
-	fmt.Print(summary)
+	if platform.InteractiveOutput(os.Stdout) {
+		fmt.Print(summary)
+	} else {
+		fmt.Println("Node links hidden. Run tunx status in a terminal to view them.")
+	}
 	return nil
 }
 
@@ -247,6 +252,21 @@ func startArgoService(ctx context.Context, cfg *config.Config, cfBin string) err
 		return fmt.Errorf("argo target protocol %q is not enabled", cfg.ArgoProto)
 	}
 	argoLog := filepath.Join(cfg.BaseDir, "argo.log")
+	if cfg.ArgoToken == "" {
+		if err := config.WriteFileAtomic(argoLog, nil, 0600); err != nil {
+			return err
+		}
+	} else {
+		logFile, err := os.OpenFile(argoLog, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+		if err != nil {
+			return err
+		}
+		err = logFile.Chmod(0600)
+		_ = logFile.Close()
+		if err != nil {
+			return err
+		}
+	}
 	if cfg.ArgoToken != "" {
 		argoArgs := []string{"tunnel", "--no-autoupdate", "--logfile", argoLog}
 		if cfg.ArgoUDP {
@@ -263,7 +283,7 @@ func startArgoService(ctx context.Context, cfg *config.Config, cfBin string) err
 		}
 		return nil
 	}
-	_ = os.Remove(argoLog)
+
 	argoArgs := []string{"tunnel", "--url", fmt.Sprintf("http://127.0.0.1:%d", localPort), "--no-autoupdate", "--logfile", argoLog}
 	if cfg.ArgoUDP {
 		argoArgs = append(argoArgs, "--protocol", "quic")

@@ -183,6 +183,7 @@ func TestBackupDeployment(t *testing.T) {
 	mustWrite("sub/nodes.txt", "vless://example")
 
 	// Transient files and directories that must be excluded.
+	mustWrite("ui-login-123.txt", "temporary token")
 	mustWrite("xr.pid", "12345")
 	mustWrite(".tunx.lock", "")
 	mustWrite("other.lock", "")
@@ -251,7 +252,7 @@ func TestBackupDeployment(t *testing.T) {
 		t.Fatalf("missing or wrong sub/nodes.txt in archive: %#v", entries)
 	}
 	for name := range entries {
-		if strings.HasSuffix(name, ".pid") ||
+		if name == "ui-login-123.txt" || strings.HasSuffix(name, ".pid") ||
 			strings.HasSuffix(name, ".lock") ||
 			strings.Contains(name, ".update.") ||
 			strings.Contains(name, "-upgrade-") {

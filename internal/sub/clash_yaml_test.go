@@ -114,7 +114,7 @@ func TestBuildClashYAMLRoundTrip(t *testing.T) {
 		)
 	}
 
-	if parsed.MixedPort != 7890 || !parsed.AllowLAN || parsed.Mode != "rule" ||
+	if parsed.MixedPort != 7890 || parsed.AllowLAN || parsed.BindAddress != "127.0.0.1" || parsed.Mode != "rule" ||
 		!parsed.UnifiedDelay || !parsed.TCPConcurrent {
 		t.Fatalf("unexpected top-level config: %+v", parsed)
 	}

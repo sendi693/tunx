@@ -45,6 +45,9 @@ func renderAndSave(
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return "", err
 		}
+		if err := os.Chmod(dir, 0700); err != nil {
+			return "", err
+		}
 		for _, file := range files {
 			if err := writePrivateFile(filepath.Join(dir, file.name), file.data); err != nil {
 				return "", err

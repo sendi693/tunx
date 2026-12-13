@@ -137,32 +137,8 @@ func TestGenerateAllFormats(t *testing.T) {
 				)
 			}
 		}
-		if strings.HasPrefix(line, "tuic://") {
-			if strings.Contains(line, "pcs=") ||
-				!strings.Contains(line, "allow_insecure=1") {
-				t.Fatalf(
-					"tuic link should use allow_insecure=1 without pcs=: %s",
-					line,
-				)
-			}
-		}
-		if strings.HasPrefix(line, "anytls://") {
-			if strings.Contains(line, "pcs=") ||
-				!strings.Contains(line, "insecure=1") {
-				t.Fatalf(
-					"anytls link should use insecure=1 without pcs=: %s",
-					line,
-				)
-			}
-		}
-		if strings.HasPrefix(line, "trojan://") {
-			if strings.Contains(line, "pcs=") ||
-				!strings.Contains(line, "allowInsecure=1") {
-				t.Fatalf(
-					"trojan link should use allowInsecure=1 without pcs=: %s",
-					line,
-				)
-			}
+		if strings.Contains(strings.ToLower(line), "insecure=1") {
+			t.Fatal("link disables certificate verification")
 		}
 		if strings.HasPrefix(line, "vmess://") {
 			rawJSON, err := base64.StdEncoding.DecodeString(
@@ -178,9 +154,9 @@ func TestGenerateAllFormats(t *testing.T) {
 			if vm["sni"] != "custom.example.org" {
 				t.Fatalf("vmess sni = %v, want custom.example.org", vm["sni"])
 			}
-			if vm["allowInsecure"] != float64(1) {
+			if vm["allowInsecure"] != nil {
 				t.Fatalf(
-					"vmess allowInsecure = %v, want 1",
+					"vmess allowInsecure = %v, want omitted",
 					vm["allowInsecure"],
 				)
 			}
@@ -228,12 +204,8 @@ func TestGenerateAllFormats(t *testing.T) {
 			string(srDecoded),
 		)
 	}
-	if !strings.Contains(string(srDecoded), "allowInsecure=1") ||
-		!strings.Contains(string(srDecoded), "insecure=1") {
-		t.Fatalf(
-			"sr subscription missing standard insecure flags:\n%s",
-			string(srDecoded),
-		)
+	if strings.Contains(strings.ToLower(string(srDecoded)), "insecure=1") {
+		t.Fatal("sr disables certificate verification")
 	}
 
 	clashYAML, err := os.ReadFile(
@@ -251,6 +223,11 @@ func TestGenerateAllFormats(t *testing.T) {
 			"clash.yaml should not hardcode www.bing.com:\n%s",
 			string(clashYAML),
 		)
+	}
+	for _, proxy := range parsedClash.Proxies {
+		if proxy.SkipCertVerify {
+			t.Fatalf("certificate verification disabled for %s", proxy.Name)
+		}
 	}
 	if !parsedClash.DNS.Enable || parsedClash.DNS.EnhancedMode != "fake-ip" ||
 		!parsedClash.DNS.RespectRules {
@@ -508,6 +485,9 @@ func TestCertSNIFallback(t *testing.T) {
 
 func TestGenerateHY2PortHoppingOptOut(t *testing.T) {
 	tmp := t.TempDir()
+	if _, _, err := core.EnsureSelfSignedCert(tmp, "example.org"); err != nil {
+		t.Fatal(err)
+	}
 	u, err := config.GenerateUUIDv4()
 	if err != nil {
 		t.Fatalf("generate uuid: %v", err)
@@ -639,6 +619,9 @@ func TestGenerateArgoNodes(t *testing.T) {
 
 func TestGenerateProtocolAliasesNoHostname(t *testing.T) {
 	tmp := t.TempDir()
+	if _, _, err := core.EnsureSelfSignedCert(tmp, "example.org"); err != nil {
+		t.Fatal(err)
+	}
 	u, err := config.GenerateUUIDv4()
 	if err != nil {
 		t.Fatalf("generate uuid: %v", err)
@@ -698,6 +681,24 @@ func TestGenerateProtocolAliasesNoHostname(t *testing.T) {
 	for _, want := range expectedFragments {
 		if !strings.Contains(summary, want) {
 			t.Fatalf("expected fragment %q in summary:\n%s", want, summary)
+		}
+	}
+}
+
+func TestTLSRequiresCertificate(t *testing.T) {
+	dir := t.TempDir()
+	cfg := &config.Config{BaseDir: dir, Ports: map[config.ProtoKey]int{config.ProtoHYPT: 443}}
+	for _, bad := range []string{"", "not a certificate"} {
+		if bad != "" {
+			if err := os.WriteFile(filepath.Join(dir, "cert.crt"), []byte(bad), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := Generate(cfg, nil, nil, "192.0.2.1"); err == nil || !strings.Contains(err.Error(), "generate TLS subscription") {
+			t.Fatalf("expected certificate error, got %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "jh.txt")); !os.IsNotExist(err) {
+			t.Fatal("unexpected subscription file")
 		}
 	}
 }

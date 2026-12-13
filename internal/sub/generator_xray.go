@@ -187,10 +187,7 @@ func (out *nodeOutputs) addXrayTLS(
 	if p := cfg.Ports[config.ProtoXUPT]; p > 0 {
 		name := prefix + "vless-xhttp-h3"
 		path := "/" + cfg.UUID + "-xu"
-		tlsQuery := "allowInsecure=1"
-		if hexPin != "" {
-			tlsQuery = "pcs=" + hexPin + "&vcn=" + url.QueryEscape(tlsSNI)
-		}
+		tlsQuery := "pcs=" + hexPin + "&vcn=" + url.QueryEscape(tlsSNI)
 		link := fmt.Sprintf(
 			"vless://%s@%s:%d?encryption=none&security=tls&sni=%s&%s&alpn=h3&type=xhttp&path=%s&mode=auto#%s",
 			cfg.UUID,
@@ -207,10 +204,7 @@ func (out *nodeOutputs) addXrayTLS(
 	if p := cfg.Ports[config.ProtoXCPT]; p > 0 {
 		name := prefix + "vless-xhttp-h2"
 		path := "/" + cfg.UUID + "-xc"
-		tlsQuery := "allowInsecure=1"
-		if hexPin != "" {
-			tlsQuery = "pcs=" + hexPin + "&vcn=" + url.QueryEscape(tlsSNI)
-		}
+		tlsQuery := "pcs=" + hexPin + "&vcn=" + url.QueryEscape(tlsSNI)
 		link := fmt.Sprintf(
 			"vless://%s@%s:%d?encryption=none&security=tls&sni=%s&%s&alpn=h2,http/1.1&type=xhttp&path=%s&mode=auto#%s",
 			cfg.UUID,
@@ -227,10 +221,7 @@ func (out *nodeOutputs) addXrayTLS(
 	if p := cfg.Ports[config.ProtoVWST]; p > 0 {
 		name := prefix + "vless-ws-tls"
 		path := "/" + cfg.UUID + "-vws"
-		tlsQuery := "allowInsecure=1"
-		if hexPin != "" {
-			tlsQuery = "pcs=" + hexPin + "&vcn=" + url.QueryEscape(tlsSNI)
-		}
+		tlsQuery := "pcs=" + hexPin + "&vcn=" + url.QueryEscape(tlsSNI)
 		link := fmt.Sprintf(
 			"vless://%s@%s:%d?encryption=%s&security=tls&sni=%s&%s&alpn=http/1.1&type=ws&path=%s#%s",
 			cfg.UUID,
@@ -243,7 +234,7 @@ func (out *nodeOutputs) addXrayTLS(
 			url.PathEscape(name),
 		)
 		srLink := fmt.Sprintf(
-			"vless://%s@%s:%d?encryption=%s&security=tls&sni=%s&allowInsecure=1&alpn=http/1.1&type=ws&path=%s#%s",
+			"vless://%s@%s:%d?encryption=%s&security=tls&sni=%s&alpn=http/1.1&type=ws&path=%s#%s",
 			cfg.UUID,
 			host,
 			p,

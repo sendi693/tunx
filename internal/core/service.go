@@ -6,6 +6,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/base64"
@@ -21,6 +22,7 @@ import (
 	"text/template"
 	"time"
 
+	"tunx/internal/config"
 	"tunx/internal/platform"
 )
 
@@ -39,6 +41,19 @@ func EnsureSelfSignedCert(
 	if _, e1 := os.Stat(certPath); e1 == nil {
 		if _, e2 := os.Stat(keyPath); e2 == nil {
 			if certValidForCN(certPath, wantCN, time.Now()) {
+				info, err := os.Lstat(keyPath)
+				if err != nil {
+					return "", "", err
+				}
+				if !info.Mode().IsRegular() {
+					return "", "", fmt.Errorf("private key must be a regular file")
+				}
+				if err := os.Chmod(keyPath, 0600); err != nil {
+					return "", "", err
+				}
+				if _, err := tls.LoadX509KeyPair(certPath, keyPath); err != nil {
+					return "", "", fmt.Errorf("validate TLS key pair: %w", err)
+				}
 				return certPath, keyPath, nil
 			}
 		}
@@ -82,10 +97,10 @@ func EnsureSelfSignedCert(
 		&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyBytes},
 	)
 
-	if err := os.WriteFile(certPath, certOut, 0o644); err != nil {
+	if err := config.WriteFileAtomic(certPath, certOut, 0o644); err != nil {
 		return "", "", err
 	}
-	if err := os.WriteFile(keyPath, keyOut, 0o600); err != nil {
+	if err := config.WriteFileAtomic(keyPath, keyOut, 0o600); err != nil {
 		return "", "", err
 	}
 	return certPath, keyPath, nil
@@ -134,6 +149,10 @@ func CertPinSHA256(certPath string) (hexPin, b64Pin string, err error) {
 	if err != nil {
 		return "", "", fmt.Errorf("parse certificate %s: %w", certPath, err)
 	}
+	now := time.Now()
+	if now.Before(cert.NotBefore) || !now.Before(cert.NotAfter) {
+		return "", "", fmt.Errorf("certificate outside its validity period")
+	}
 	certSum := sha256.Sum256(block.Bytes)
 	spkiSum := sha256.Sum256(cert.RawSubjectPublicKeyInfo)
 	return hex.EncodeToString(
@@ -154,14 +173,9 @@ func ValidateConfig(binPath, cfgPath, kind string) error {
 	default:
 		return fmt.Errorf("unknown core kind: %s", kind)
 	}
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		return fmt.Errorf(
-			"%s config check failed: %w\n%s",
-			kind,
-			err,
-			string(out),
-		)
+	// Core diagnostics can echo credentials from the generated configuration.
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("%s config check failed: %w", kind, err)
 	}
 	return nil
 }
@@ -417,7 +431,7 @@ func StartServiceWithEnv(name, binPath string, args, extraEnv []string) error {
 			return err
 		}
 		unitPath := fmt.Sprintf("/etc/systemd/system/%s.service", name)
-		if err := os.WriteFile(unitPath, []byte(unit), 0o600); err != nil {
+		if err := config.WriteFileAtomic(unitPath, []byte(unit), 0o600); err != nil {
 			return err
 		}
 		_ = exec.Command("systemctl", "daemon-reload").Run()
@@ -431,7 +445,7 @@ func StartServiceWithEnv(name, binPath string, args, extraEnv []string) error {
 			return err
 		}
 		rcPath := fmt.Sprintf("/etc/init.d/%s", name)
-		if err := os.WriteFile(rcPath, []byte(rc), 0o700); err != nil {
+		if err := config.WriteFileAtomic(rcPath, []byte(rc), 0o700); err != nil {
 			return err
 		}
 		_ = exec.Command("rc-update", "add", name, "default").Run()

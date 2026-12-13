@@ -22,6 +22,7 @@ import (
 
 	"tunx/internal/config"
 	"tunx/internal/core"
+	"tunx/internal/platform"
 	"tunx/internal/qr"
 	"tunx/internal/reality"
 )
@@ -99,11 +100,28 @@ func ServeContext(ctx context.Context, listenAddr, baseDir string, hooks Hooks) 
 		}
 	}
 	handler := NewHandlerWithToken(baseDir, hooks, token, allowedHosts...)
-	fmt.Printf(
-		"tunx Web UI listening on http://%s/?token=%s\n",
-		listenAddr,
-		token,
-	)
+	loginURL := fmt.Sprintf("http://%s/?token=%s", listenAddr, token)
+	if platform.InteractiveOutput(os.Stdout) {
+		fmt.Println("tunx Web UI listening on", loginURL)
+	} else {
+		if err := os.MkdirAll(baseDir, 0o700); err != nil {
+			return err
+		}
+		f, err := os.CreateTemp(baseDir, "ui-login-*.txt")
+		if err != nil {
+			return err
+		}
+		defer os.Remove(f.Name())
+		_, err = fmt.Fprintln(f, loginURL)
+		closeErr := f.Close()
+		if err != nil {
+			return err
+		}
+		if closeErr != nil {
+			return closeErr
+		}
+		fmt.Println("tunx Web UI login URL saved in", f.Name())
+	}
 	srv := &http.Server{
 		Addr:              listenAddr,
 		Handler:           handler,

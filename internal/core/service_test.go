@@ -348,3 +348,30 @@ func TestRenderServiceValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestReusedPrivateKey(t *testing.T) {
+	dir := t.TempDir()
+	_, key, err := EnsureSelfSignedCert(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(key, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := EnsureSelfSignedCert(dir); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0600 {
+		t.Fatalf("key permissions %v", info.Mode())
+	}
+	if err := os.WriteFile(key, []byte("invalid"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := EnsureSelfSignedCert(dir); err == nil {
+		t.Fatal("accepted invalid private key")
+	}
+}

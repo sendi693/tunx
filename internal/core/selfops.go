@@ -322,5 +322,5 @@ func isExcludedBackupDir(name string) bool {
 }
 
 func isExcludedBackupFile(name string) bool {
-	return strings.HasSuffix(name, ".pid") || strings.HasSuffix(name, ".lock")
+	return (strings.HasPrefix(name, "ui-login-") && strings.HasSuffix(name, ".txt")) || strings.HasSuffix(name, ".pid") || strings.HasSuffix(name, ".lock")
 }

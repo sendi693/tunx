@@ -10,6 +10,7 @@ import (
 type clashConfig struct {
 	MixedPort     int                          `yaml:"mixed-port"`
 	AllowLAN      bool                         `yaml:"allow-lan"`
+	BindAddress   string                       `yaml:"bind-address"`
 	Mode          string                       `yaml:"mode"`
 	LogLevel      string                       `yaml:"log-level"`
 	IPv6          bool                         `yaml:"ipv6"`
@@ -216,7 +217,8 @@ func buildClashYAML(proxies []clashProxy, names []string) ([]byte, error) {
 
 	cfg := clashConfig{
 		MixedPort:     7890,
-		AllowLAN:      true,
+		AllowLAN:      false,
+		BindAddress:   "127.0.0.1",
 		Mode:          "rule",
 		LogLevel:      "info",
 		IPv6:          false,

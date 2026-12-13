@@ -66,7 +66,7 @@ func (out *nodeOutputs) addSingbox(p buildParams) {
 	)
 	out.addSingboxShadowTLS(p.cfg, p.sbKeys, p.serverIP, p.host, p.prefix)
 	out.addSingboxMixed(p.cfg, p.host, p.prefix)
-	out.addSingboxHTTP(p.cfg, p.serverIP, p.host, p.prefix)
+	out.addSingboxHTTP(p.cfg, p.serverIP, p.host, p.prefix, p.hexPin, p.tlsSNI)
 }
 
 // addSingboxVMessWS covers VMess-WS (the Argo tunnel target), skipped when the
@@ -144,10 +144,7 @@ func (out *nodeOutputs) addSingboxHysteria2(
 		)
 		mport = "&mport=" + url.QueryEscape(normalizedPorts)
 	}
-	tlsParam := "insecure=1"
-	if hexPin != "" {
-		tlsParam = "pinSHA256=" + hexPin
-	}
+	tlsParam := "pinSHA256=" + hexPin
 	obfsQuery := ""
 	if cfg.HY2Obfs != "" {
 		obfsQuery = "&obfs=salamander&obfs-password=" + url.QueryEscape(
@@ -166,19 +163,8 @@ func (out *nodeOutputs) addSingboxHysteria2(
 		obfsQuery,
 		url.PathEscape(name),
 	)
-	srLink := fmt.Sprintf(
-		"hysteria2://%s@%s:%d?insecure=1&sni=%s%s%s#%s",
-		url.User(pass).
-			String(),
-		host,
-		p,
-		url.QueryEscape(tlsSNI),
-		mport,
-		obfsQuery,
-		url.PathEscape(name),
-	)
 	out.allLinks = append(out.allLinks, link)
-	out.srLinks = append(out.srLinks, srLink)
+	out.srLinks = append(out.srLinks, link)
 	hy2Proxy := clashProxy{
 		Name:     name,
 		Type:     "hysteria2",
@@ -233,7 +219,7 @@ func (out *nodeOutputs) addSingboxTUIC(
 	name := prefix + "tuic"
 	pass := cred(cfg.Passwords, config.ProtoTUPT, cfg.UUID)
 	link := fmt.Sprintf(
-		"tuic://%s@%s:%d?congestion_control=bbr&alpn=h3&sni=%s&allow_insecure=1#%s",
+		"tuic://%s@%s:%d?congestion_control=bbr&alpn=h3&sni=%s#%s",
 		url.UserPassword(cfg.UUID, pass).
 			String(),
 		host,
@@ -280,7 +266,7 @@ func (out *nodeOutputs) addSingboxAnyTLS(
 		name := prefix + "anytls"
 		pass := cred(cfg.Passwords, config.ProtoANPT, cfg.UUID)
 		link := fmt.Sprintf(
-			"anytls://%s@%s:%d?insecure=1&sni=%s#%s",
+			"anytls://%s@%s:%d?sni=%s#%s",
 			url.User(pass).
 				String(),
 			host,
@@ -461,19 +447,18 @@ func (out *nodeOutputs) addSingboxVMessWSTLS(
 	name := prefix + "vmess-ws-tls"
 	path := "/" + cfg.UUID + "-vms"
 	vmObj := vmessLink{
-		V:             "2",
-		PS:            name,
-		Add:           serverIP,
-		Port:          fmt.Sprintf("%d", p),
-		ID:            cfg.UUID,
-		Aid:           "0",
-		Scy:           "auto",
-		Net:           "ws",
-		Type:          "none",
-		Path:          path,
-		TLS:           "tls",
-		SNI:           tlsSNI,
-		AllowInsecure: 1,
+		V:    "2",
+		PS:   name,
+		Add:  serverIP,
+		Port: fmt.Sprintf("%d", p),
+		ID:   cfg.UUID,
+		Aid:  "0",
+		Scy:  "auto",
+		Net:  "ws",
+		Type: "none",
+		Path: path,
+		TLS:  "tls",
+		SNI:  tlsSNI,
 	}
 	vmJSON, _ := json.Marshal(vmObj)
 	link := "vmess://" + base64.StdEncoding.EncodeToString(vmJSON)
@@ -521,7 +506,7 @@ func (out *nodeOutputs) addSingboxTrojan(
 	name := prefix + "trojan-tls"
 	pass := cred(cfg.Passwords, config.ProtoTRPT, cfg.UUID)
 	link := fmt.Sprintf(
-		"trojan://%s@%s:%d?security=tls&sni=%s&allowInsecure=1#%s",
+		"trojan://%s@%s:%d?security=tls&sni=%s#%s",
 		url.User(pass).
 			String(),
 		host,
@@ -645,7 +630,7 @@ func (out *nodeOutputs) addSingboxMixed(
 // addSingboxHTTP covers the HTTP(S) proxy node.
 func (out *nodeOutputs) addSingboxHTTP(
 	cfg *config.Config,
-	serverIP, host, prefix string,
+	serverIP, host, prefix, hexPin, tlsSNI string,
 ) {
 	p := cfg.Ports[config.ProtoHTPT]
 	if p <= 0 {
@@ -662,15 +647,17 @@ func (out *nodeOutputs) addSingboxHTTP(
 		url.PathEscape(name),
 	)
 	out.allLinks = append(out.allLinks, link)
-	out.clashProxies = append(out.clashProxies, clashProxy{
-		Name:           name,
-		Type:           "http",
-		Server:         serverIP,
-		Port:           p,
-		Username:       user,
-		Password:       pass,
-		TLS:            boolPtr(true),
-		SkipCertVerify: true,
-	})
+	proxy := clashProxy{
+		Name:     name,
+		Type:     "http",
+		Server:   serverIP,
+		Port:     p,
+		Username: user,
+		Password: pass,
+		TLS:      boolPtr(true),
+		SNI:      tlsSNI,
+	}
+	applyClashTLS(&proxy, hexPin)
+	out.clashProxies = append(out.clashProxies, proxy)
 	out.clashNames = append(out.clashNames, name)
 }

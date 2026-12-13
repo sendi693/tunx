@@ -17,6 +17,7 @@ import (
 
 	"tunx/internal/config"
 	"tunx/internal/core"
+	"tunx/internal/platform"
 	"tunx/internal/qr"
 	"tunx/internal/reality"
 	"tunx/internal/sub"
@@ -546,7 +547,7 @@ func runUp(args []string) {
 		}
 		fatalIf(err)
 	}
-	if *showQR {
+	if *showQR && platform.InteractiveOutput(os.Stdout) {
 		if b, err := os.ReadFile(filepath.Join(cfg.BaseDir, "jh.txt")); err == nil {
 			printSummaryQRContent(string(b))
 		}
@@ -587,6 +588,10 @@ func runStatus(args []string) {
 		fmt.Println(
 			"No node summary found yet. Run 'tunx init' or 'tunx up' first.",
 		)
+		return
+	}
+	if !platform.InteractiveOutput(os.Stdout) {
+		fmt.Println("Node links hidden. Run tunx status in a terminal to view them.")
 		return
 	}
 	content := string(b)

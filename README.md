@@ -154,3 +154,10 @@ source <(tunx completion bash)
 ```
 
 For `zsh` or `fish`, replace `bash` with `zsh` or `fish` (or run `tunx completion install` to auto-detect `$SHELL`).
+
+## Security defaults
+
+- Clash/Mihomo listens on loopback by default. Refresh your profile after upgrading.
+- TLS subscriptions require a valid local certificate for certificate-based nodes. Share links no longer request disabled certificate verification. For self-signed deployments, use a profile with a certificate pin or configure trust explicitly in your client. Some link formats cannot carry pins.
+- Redirected CLI output omits node links and QR codes. View them in a terminal with `tunx status --qr` or read the private summary in ~/.tunx/jh.txt. Protect terminal recordings and backups as credentials.
+- When Web UI output is redirected, the log gives the path to a private login file. The file is removed on normal shutdown and excluded from backups.

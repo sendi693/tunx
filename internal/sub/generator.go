@@ -3,6 +3,7 @@ package sub
 import (
 	"crypto/x509"
 	"encoding/pem"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,21 +15,20 @@ import (
 )
 
 type vmessLink struct {
-	V             string `json:"v"`
-	PS            string `json:"ps"`
-	Add           string `json:"add"`
-	Port          string `json:"port"`
-	ID            string `json:"id"`
-	Aid           string `json:"aid"`
-	Scy           string `json:"scy"`
-	Net           string `json:"net"`
-	Type          string `json:"type"`
-	Host          string `json:"host,omitempty"`
-	Path          string `json:"path,omitempty"`
-	TLS           string `json:"tls"`
-	SNI           string `json:"sni,omitempty"`
-	FP            string `json:"fp,omitempty"`
-	AllowInsecure int    `json:"allowInsecure,omitempty"`
+	V    string `json:"v"`
+	PS   string `json:"ps"`
+	Add  string `json:"add"`
+	Port string `json:"port"`
+	ID   string `json:"id"`
+	Aid  string `json:"aid"`
+	Scy  string `json:"scy"`
+	Net  string `json:"net"`
+	Type string `json:"type"`
+	Host string `json:"host,omitempty"`
+	Path string `json:"path,omitempty"`
+	TLS  string `json:"tls"`
+	SNI  string `json:"sni,omitempty"`
+	FP   string `json:"fp,omitempty"`
 }
 
 type shadowTLSPluginOpts struct {
@@ -55,7 +55,22 @@ func Generate(
 		encVal = xrKeys.Encryption
 	}
 	certPath := filepath.Join(cfg.BaseDir, "cert.crt")
-	hexPin, b64Pin, _ := core.CertPinSHA256(certPath)
+	var hexPin, b64Pin string
+	for _, proto := range []config.ProtoKey{
+		config.ProtoHYPT, config.ProtoTUPT, config.ProtoANPT, config.ProtoNVPT,
+		config.ProtoVMST, config.ProtoTRPT, config.ProtoHTPT,
+		config.ProtoXUPT, config.ProtoXCPT, config.ProtoVWST,
+	} {
+		if cfg.Ports[proto] <= 0 {
+			continue
+		}
+		var err error
+		hexPin, b64Pin, err = core.CertPinSHA256(certPath)
+		if err != nil {
+			return "", fmt.Errorf("generate TLS subscription for %s: %w", proto, err)
+		}
+		break
+	}
 	tlsSNI := certSNI(certPath, cfg.RealitySNI)
 	argoProto, _ := config.NormalizeArgoProto(cfg.ArgoProto)
 
@@ -127,8 +142,6 @@ func sbTLS(sni, b64Pin string, alpn []string) *sbTLSConfig {
 	}
 	if b64Pin != "" {
 		t.CertificatePublicKeySHA256 = []string{b64Pin}
-	} else {
-		t.Insecure = true
 	}
 	return t
 }
@@ -186,8 +199,6 @@ func applyClashTLS(p *clashProxy, hexPin string) {
 			fingerprint.WriteByte(hexPin[i])
 		}
 		p.Fingerprint = fingerprint.String()
-	} else {
-		p.SkipCertVerify = true
 	}
 }
 

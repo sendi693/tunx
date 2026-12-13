@@ -571,18 +571,21 @@ func extractTarGzBinaryFile(tgzPath, targetBase, dstPath string) error {
 }
 
 func writeExecutable(r io.Reader, dstPath string) error {
-	tmp := dstPath + ".tmp"
-	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
+	f, err := os.CreateTemp(filepath.Dir(dstPath), ".tunx-bin-*")
 	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	defer os.Remove(tmp)
+	if err := f.Chmod(0700); err != nil {
+		_ = f.Close()
 		return err
 	}
 	if _, err := io.Copy(f, r); err != nil {
 		_ = f.Close()
-		_ = os.Remove(tmp)
 		return err
 	}
 	if err := f.Close(); err != nil {
-		_ = os.Remove(tmp)
 		return err
 	}
 	return os.Rename(tmp, dstPath)
