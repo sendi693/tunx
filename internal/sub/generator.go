@@ -4,7 +4,6 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -55,7 +54,8 @@ func Generate(
 		encVal = xrKeys.Encryption
 	}
 	certPath := filepath.Join(cfg.BaseDir, "cert.crt")
-	var hexPin, b64Pin string
+	var hexPin, b64Pin, naiveCert string
+	var cert *x509.Certificate
 	for _, proto := range []config.ProtoKey{
 		config.ProtoHYPT, config.ProtoTUPT, config.ProtoANPT, config.ProtoNVPT,
 		config.ProtoVMST, config.ProtoTRPT, config.ProtoHTPT,
@@ -65,13 +65,21 @@ func Generate(
 			continue
 		}
 		var err error
-		hexPin, b64Pin, err = core.CertPinSHA256(certPath)
+		cert, err = core.LoadCertificate(certPath)
 		if err != nil {
 			return "", fmt.Errorf("generate TLS subscription for %s: %w", proto, err)
 		}
+		hexPin, b64Pin = core.CertificatePins(cert)
 		break
 	}
-	tlsSNI := certSNI(certPath, cfg.RealitySNI)
+	tlsSNI := certSNI(cert, cfg.RealitySNI)
+	if cfg.Ports[config.ProtoNVPT] > 0 {
+		if err := cert.VerifyHostname(tlsSNI); err != nil {
+			return "", fmt.Errorf("Naive TLS server name: %w", err)
+		}
+		// Never embed the source file: it may also contain a private key.
+		naiveCert = string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Raw}))
+	}
 	argoProto, _ := config.NormalizeArgoProto(cfg.ArgoProto)
 
 	p := buildParams{
@@ -85,6 +93,7 @@ func Generate(
 		hexPin:    hexPin,
 		b64Pin:    b64Pin,
 		tlsSNI:    tlsSNI,
+		naiveCert: naiveCert,
 		argoProto: argoProto,
 	}
 
@@ -121,6 +130,7 @@ type buildParams struct {
 	hexPin    string
 	b64Pin    string
 	tlsSNI    string
+	naiveCert string
 	argoProto string
 }
 
@@ -146,19 +156,15 @@ func sbTLS(sni, b64Pin string, alpn []string) *sbTLSConfig {
 	return t
 }
 
-func certSNI(certPath, fallback string) string {
-	if raw, err := os.ReadFile(certPath); err == nil {
-		if block, _ := pem.Decode(raw); block != nil {
-			if cert, err := x509.ParseCertificate(block.Bytes); err == nil {
-				for _, d := range cert.DNSNames {
-					if d = strings.TrimSpace(d); d != "" {
-						return d
-					}
-				}
-				if cn := strings.TrimSpace(cert.Subject.CommonName); cn != "" {
-					return cn
-				}
+func certSNI(cert *x509.Certificate, fallback string) string {
+	if cert != nil {
+		for _, d := range cert.DNSNames {
+			if d = strings.TrimSpace(d); d != "" {
+				return d
 			}
+		}
+		if cn := strings.TrimSpace(cert.Subject.CommonName); cn != "" {
+			return cn
 		}
 	}
 	if sni := strings.TrimSpace(fallback); sni != "" {

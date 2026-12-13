@@ -155,6 +155,12 @@ source <(tunx completion bash)
 
 For `zsh` or `fish`, replace `bash` with `zsh` or `fish` (or run `tunx completion install` to auto-detect `$SHELL`).
 
+## NaiveProxy
+
+Enable Naive with `tunx up --naive 11444`. The `singbox.json` profile includes the TLS server name, the public leaf certificate and UDP over TCP. Use a [Naive-capable sing-box build](https://sing-box.sagernet.org/configuration/outbound/naive/) with Cronet. Refresh the subscription after certificate renewal. Import profiles only from a trusted source.
+
+The Base64 subscription (`sub`) uses `naive+https://` for v2rayN. The Shadowrocket subscription (`sr`) uses `http2://` with `peer` and `uot=1`. These links do not embed a trust anchor. For self-signed deployments, verify and trust the public certificate separately if supported, or use a publicly trusted certificate matching the server name. Clash/Mihomo profiles omit Naive.
+
 ## Standalone Hysteria 2
 
 Run `tunx up` once after updating to migrate existing Hysteria2 listeners from sing-box. A restart alone reuses the previous configuration. Check `tunx status` after migration. The `--hy2` flag, credentials, certificate paths, port hopping settings and subscription formats are unchanged.

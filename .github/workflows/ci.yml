@@ -109,9 +109,9 @@ jobs:
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ~/.cache/tunx-ci-cores
-          key: tunx-ci-cores-v1-linux-amd64-${{ steps.versions.outputs.singbox }}-${{ steps.versions.outputs.xray }}-${{ steps.versions.outputs.mihomo }}
+          key: tunx-ci-cores-v2-linux-amd64-${{ steps.versions.outputs.singbox }}-${{ steps.versions.outputs.xray }}-${{ steps.versions.outputs.mihomo }}
           restore-keys: |
-            tunx-ci-cores-v1-linux-amd64-
+            tunx-ci-cores-v2-linux-amd64-
 
       - name: Download missing or outdated core binaries
         env:
@@ -130,7 +130,7 @@ jobs:
           TMP_DIR="$(mktemp -d)"
           trap 'rm -rf "${TMP_DIR}"' EXIT
 
-          if [ ! -x "${CACHE_DIR}/sing-box" ] || [ "$(cat "${CACHE_DIR}/sing-box.version" 2>/dev/null || true)" != "${SINGBOX_TAG}" ]; then
+          if [ ! -x "${CACHE_DIR}/sing-box" ] || [ ! -f "${CACHE_DIR}/libcronet.so" ] || [ "$(cat "${CACHE_DIR}/sing-box.version" 2>/dev/null || true)" != "${SINGBOX_TAG}" ]; then
             echo "Downloading sing-box ${SINGBOX_TAG}..."
             curl -fsSL --retry 3 --retry-delay 2 "${SINGBOX_URL}" -o "${TMP_DIR}/sing-box.tar.gz"
             mkdir -p "${TMP_DIR}/sing-box"
@@ -141,6 +141,10 @@ jobs:
               exit 1
             fi
             install -m 0755 "${SINGBOX_BIN}" "${CACHE_DIR}/sing-box"
+            CRONET_LIB="$(find "${TMP_DIR}/sing-box" -type f -name libcronet.so | head -n 1)"
+            if [ -n "${CRONET_LIB}" ]; then
+              install -m 0755 "${CRONET_LIB}" "${CACHE_DIR}/libcronet.so"
+            fi
             printf '%s\n' "${SINGBOX_TAG}" > "${CACHE_DIR}/sing-box.version"
           else
             echo "Using cached sing-box ${SINGBOX_TAG}"
@@ -188,6 +192,7 @@ jobs:
           CACHE_DIR="${HOME}/.cache/tunx-ci-cores"
           TUNX_REQUIRE_CORES=1 \
           TUNX_SINGBOX_BIN="${CACHE_DIR}/sing-box" \
+          TUNX_NAIVE_BIN="${CACHE_DIR}/sing-box" \
           TUNX_XRAY_BIN="${CACHE_DIR}/xray/xray" \
           TUNX_MIHOMO_BIN="${CACHE_DIR}/mihomo" \
           TUNX_MIHOMO_MMDB="${CACHE_DIR}/Country.mmdb" \

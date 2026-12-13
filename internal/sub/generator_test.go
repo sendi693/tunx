@@ -474,11 +474,11 @@ func TestGenerateAllFormats(t *testing.T) {
 }
 
 func TestCertSNIFallback(t *testing.T) {
-	missing := filepath.Join(t.TempDir(), "missing.crt")
-	if got := certSNI(missing, "fallback.example.net"); got != "fallback.example.net" {
+
+	if got := certSNI(nil, "fallback.example.net"); got != "fallback.example.net" {
 		t.Fatalf("got %q, want fallback.example.net", got)
 	}
-	if got := certSNI(missing, ""); got != "www.bing.com" {
+	if got := certSNI(nil, ""); got != "www.bing.com" {
 		t.Fatalf("got %q, want www.bing.com", got)
 	}
 }

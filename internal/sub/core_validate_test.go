@@ -189,11 +189,13 @@ func buildCoreValidationFixture(t *testing.T) coreValidationFixture {
 			config.ProtoSOPT: 14462,
 			config.ProtoMXPT: 14463,
 			config.ProtoHTPT: 14464,
+			config.ProtoNVPT: 14465,
 		},
 		Usernames: map[config.ProtoKey]string{
 			config.ProtoSOPT: "socksuser",
 			config.ProtoMXPT: "mixeduser",
 			config.ProtoHTPT: "httpsuser",
+			config.ProtoNVPT: "naiveuser",
 		},
 		Passwords: map[config.ProtoKey]string{
 			config.ProtoTRRP: "tr-reality-pass",
@@ -206,6 +208,7 @@ func buildCoreValidationFixture(t *testing.T) coreValidationFixture {
 			config.ProtoSOPT: "sockspass",
 			config.ProtoMXPT: "mixedpass",
 			config.ProtoHTPT: "httpspass",
+			config.ProtoNVPT: "naivepass",
 		},
 	}
 
@@ -277,6 +280,16 @@ func TestCoreValidationFixtureGeneration(t *testing.T) {
 	if !ok || len(sbInbounds) == 0 {
 		t.Fatalf("sb.json missing inbounds")
 	}
+	hasNaiveInbound := false
+	for _, item := range sbInbounds {
+		if inb, ok := item.(map[string]any); ok && inb["type"] == "naive" && inb["tag"] == "naive-sb" {
+			hasNaiveInbound = true
+			break
+		}
+	}
+	if !hasNaiveInbound {
+		t.Fatalf("sb.json missing naive inbound")
+	}
 
 	// Verify xr.json
 	xrRaw, err := os.ReadFile(f.xrServerCfg)
@@ -311,6 +324,25 @@ func TestCoreValidationFixtureGeneration(t *testing.T) {
 			"singbox.json missing expected Argo or Hysteria2 obfs outbound",
 		)
 	}
+	if strings.Contains(string(sbClientRaw), "PRIVATE KEY") {
+		t.Fatalf("singbox.json must not embed private key")
+	}
+	hasNaiveOutbound := false
+	for _, item := range sbOuts {
+		ob, ok := item.(map[string]any)
+		if !ok || ob["type"] != "naive" || ob["tag"] != "ci-naive" {
+			continue
+		}
+		tlsCfg, _ := ob["tls"].(map[string]any)
+		if ob["udp_over_tcp"] != true || tlsCfg == nil || strings.TrimSpace(strVal(tlsCfg["certificate"])) == "" {
+			t.Fatalf("singbox.json naive outbound incomplete: %#v", ob)
+		}
+		hasNaiveOutbound = true
+		break
+	}
+	if !hasNaiveOutbound {
+		t.Fatalf("singbox.json missing naive outbound")
+	}
 
 	// Verify clash.yaml
 	clashRaw, err := os.ReadFile(f.clashCfg)
@@ -332,6 +364,16 @@ func TestCoreValidationFixtureGeneration(t *testing.T) {
 			len(parsedClash.Rules),
 		)
 	}
+	for _, p := range parsedClash.Proxies {
+		if p.Name == "ci-naive" || p.Type == "naive" {
+			t.Fatalf("clash.yaml must omit naive proxy, got %+v", p)
+		}
+	}
+}
+
+func strVal(v any) string {
+	s, _ := v.(string)
+	return s
 }
 
 func TestValidateSingboxServerConfig(t *testing.T) {

@@ -44,7 +44,7 @@ func (out *nodeOutputs) addSingbox(p buildParams) {
 		p.b64Pin,
 		p.tlsSNI,
 	)
-	out.addSingboxNaive(p.cfg, p.host, p.prefix)
+	out.addSingboxNaive(p)
 	out.addSingboxSS2022(p.cfg, p.sbKeys, p.serverIP, p.host, p.prefix)
 	out.addSingboxSOCKS5(p.cfg, p.serverIP, p.host, p.prefix)
 	out.addSingboxVMessWSTLS(
@@ -337,21 +337,28 @@ func (out *nodeOutputs) addSingboxAnyTLS(
 	}
 }
 
-// addSingboxNaive covers NaiveProxy.
-func (out *nodeOutputs) addSingboxNaive(
-	cfg *config.Config,
-	host, prefix string,
-) {
-	p := cfg.Ports[config.ProtoNVPT]
-	if p <= 0 {
+// Naive uses a distinct HTTP/2 link format in Shadowrocket.
+func (out *nodeOutputs) addSingboxNaive(p buildParams) {
+	port := p.cfg.Ports[config.ProtoNVPT]
+	if port <= 0 {
 		return
 	}
-	name := prefix + "naive"
-	user := cred(cfg.Usernames, config.ProtoNVPT, cfg.UUID)
-	pass := cred(cfg.Passwords, config.ProtoNVPT, cfg.UUID)
-	link := fmt.Sprintf("naive+https://%s@%s:%d#%s",
-		url.UserPassword(user, pass).String(), host, p, url.PathEscape(name))
-	out.allLinks = append(out.allLinks, link)
+	name := p.prefix + "naive"
+	user := cred(p.cfg.Usernames, config.ProtoNVPT, p.cfg.UUID)
+	pass := cred(p.cfg.Passwords, config.ProtoNVPT, p.cfg.UUID)
+	address := fmt.Sprintf("%s:%d", p.host, port)
+	link := url.URL{Scheme: "naive+https", User: url.UserPassword(user, pass), Host: address,
+		RawQuery: url.Values{"sni": {p.tlsSNI}, "security": {"tls"}}.Encode(), Fragment: name}
+	out.allLinks = append(out.allLinks, link.String())
+	auth := base64.RawStdEncoding.EncodeToString([]byte(user + ":" + pass + "@" + address))
+	out.srLinks = append(out.srLinks, "http2://"+auth+"?peer="+url.QueryEscape(p.tlsSNI)+"&uot=1#"+url.PathEscape(name))
+	// Cronet accepts trusted PEM certificates but not the generic SPKI pin field.
+	out.sbOutbounds = append(out.sbOutbounds, sbOutbound{
+		Type: "naive", Tag: name, Server: p.serverIP, ServerPort: port,
+		Username: user, Password: pass, UDPOverTCP: true,
+		TLS: &sbTLSConfig{Enabled: true, ServerName: p.tlsSNI, Certificate: p.naiveCert},
+	})
+	out.sbTags = append(out.sbTags, name)
 }
 
 // addSingboxSS2022 covers Shadowsocks-2022.

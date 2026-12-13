@@ -60,6 +60,7 @@ type sbInbound struct {
 }
 
 type sbOutbound struct {
+	UDPOverTCP        bool         `json:"udp_over_tcp,omitempty"`
 	Type              string       `json:"type"`
 	Tag               string       `json:"tag"`
 	Server            string       `json:"server,omitempty"`
@@ -87,6 +88,7 @@ type sbOutbound struct {
 }
 
 type sbTLSConfig struct {
+	Certificate                string           `json:"certificate,omitempty"`
 	Enabled                    bool             `json:"enabled"`
 	ServerName                 string           `json:"server_name,omitempty"`
 	Insecure                   bool             `json:"insecure,omitempty"`

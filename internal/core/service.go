@@ -133,33 +133,48 @@ func certValidForCN(certPath, wantCN string, now time.Time) bool {
 	return false
 }
 
+// LoadCertificate reads and validates the public leaf certificate.
+func LoadCertificate(certPath string) (*x509.Certificate, error) {
+	raw, err := os.ReadFile(certPath)
+	if err != nil {
+		return nil, err
+	}
+	block, _ := pem.Decode(raw)
+	if block == nil || block.Type != "CERTIFICATE" {
+		return nil, fmt.Errorf("invalid PEM in %s", certPath)
+	}
+	cert, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		return nil, fmt.Errorf("parse certificate %s: %w", certPath, err)
+	}
+	now := time.Now()
+	if now.Before(cert.NotBefore) || !now.Before(cert.NotAfter) {
+		return nil, fmt.Errorf("certificate outside its validity period")
+	}
+	return cert, nil
+}
+
 // CertPinSHA256 computes the leaf certificate's SHA-256 fingerprint as lowercase hex
 // (for Hysteria2 pinSHA256 / Mihomo fingerprint) and the leaf certificate's SPKI
 // SHA-256 as standard base64 (for sing-box certificate_public_key_sha256).
 func CertPinSHA256(certPath string) (hexPin, b64Pin string, err error) {
-	raw, err := os.ReadFile(certPath)
+	cert, err := LoadCertificate(certPath)
 	if err != nil {
 		return "", "", err
 	}
-	block, _ := pem.Decode(raw)
-	if block == nil {
-		return "", "", fmt.Errorf("invalid PEM in %s", certPath)
-	}
-	cert, err := x509.ParseCertificate(block.Bytes)
-	if err != nil {
-		return "", "", fmt.Errorf("parse certificate %s: %w", certPath, err)
-	}
-	now := time.Now()
-	if now.Before(cert.NotBefore) || !now.Before(cert.NotAfter) {
-		return "", "", fmt.Errorf("certificate outside its validity period")
-	}
-	certSum := sha256.Sum256(block.Bytes)
+	hexPin, b64Pin = CertificatePins(cert)
+	return hexPin, b64Pin, nil
+}
+
+// CertificatePins computes both pins from the same leaf used for subscription TLS.
+func CertificatePins(cert *x509.Certificate) (string, string) {
+	certSum := sha256.Sum256(cert.Raw)
 	spkiSum := sha256.Sum256(cert.RawSubjectPublicKeyInfo)
 	return hex.EncodeToString(
 			certSum[:],
 		), base64.StdEncoding.EncodeToString(
 			spkiSum[:],
-		), nil
+		)
 }
 
 // ValidateConfig checks xray / sing-box configs before launching services.
