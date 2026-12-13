@@ -65,7 +65,7 @@ func main() {
 		fatalIf(runFirewall(args))
 	case "rollback":
 		if len(args) != 1 {
-			fatalIf(fmt.Errorf("usage: tunx rollback <xray|sing-box|snell>"))
+			fatalIf(fmt.Errorf("usage: tunx rollback <xray|sing-box|hysteria2|snell>"))
 		}
 		baseDir, err := config.BaseDir()
 		fatalIf(err)
@@ -107,7 +107,7 @@ func main() {
 
 func printHelp() {
 	fmt.Print(
-		`tunx - Minimalist multi-core proxy manager (Xray-core + Sing-box + Snell + Cloudflared)
+		`tunx - Minimalist multi-core proxy manager (Xray-core + Sing-box + Hysteria2 + Snell + Cloudflared)
 
 Usage:
   tunx                          Interactive setup wizard (if no env vars set)
@@ -116,9 +116,9 @@ Usage:
   tunx status [--qr]            Show running services, node links, and optional QR codes
   tunx restart                  Restart all deployed services
   tunx down                     Stop all running services (keep configs)
-  tunx upgrade [core]           Upgrade xray, sing-box, snell, cloudflared (or installed cores if omitted)
+  tunx upgrade [core]           Upgrade xray, sing-box, hysteria2, snell, cloudflared (or installed cores if omitted)
   tunx firewall <action> <port> Manage a per-IP TCP connection rate limit (add, status, remove)
-  tunx rollback <core>          Restore previous xray, sing-box, or snell binary
+  tunx rollback <core>          Restore previous xray, sing-box, hysteria2, or snell binary
   tunx self-update              Download and atomically update the tunx binary
   tunx self-rollback            Restore previous tunx binary
   tunx backup [out-dir]         Archive ~/.tunx deployment to a .tar.gz snapshot
@@ -232,7 +232,7 @@ func runInit() {
 	fatalIf(config.SaveToFile(cfg))
 	fmt.Println("\nSaved config to:", config.ConfigFilePath(cfg.BaseDir))
 
-	if !cfg.HasXray() && !cfg.HasSingbox() && !cfg.HasSnell() {
+	if !cfg.HasXray() && !cfg.HasSingbox() && !cfg.HasHysteria2() && !cfg.HasSnell() {
 		fmt.Println(
 			"No protocols enabled, exiting. Run 'tunx init' anytime to reconfigure.",
 		)
@@ -263,6 +263,7 @@ type upFlags struct {
 	vlessEnc        *bool
 	noVlessEnc      *bool
 	hy2BlockPrivate *bool
+	hy2Realtime     *bool
 	argo            *string
 	argoDomain      *string
 	argoToken       *string
@@ -315,6 +316,7 @@ func newUpFlagSet(cfg *config.Config) (*flag.FlagSet, *upFlags) {
 		false,
 		"Disable Xray VLESS Encryption",
 	)
+	f.hy2Realtime = fs.Bool("hy2-realtime", cfg.HY2Realtime, "Use real-time RR priority 99 for Hysteria2 (may delay other services)")
 	f.hy2BlockPrivate = fs.Bool(
 		"hy2-block-private",
 		cfg.HY2BlockPrivate,
@@ -482,6 +484,7 @@ func runUp(args []string) {
 		cfg.VLESSEnc = false
 	}
 	cfg.HY2BlockPrivate = *hy2BlockPrivate
+	cfg.HY2Realtime = *fl.hy2Realtime
 	if *argo != "" {
 		norm, err := config.NormalizeArgoProto(*argo)
 		fatalIf(err)
@@ -528,7 +531,7 @@ func runUp(args []string) {
 		}
 	}
 
-	if !cfg.HasXray() && !cfg.HasSingbox() && !cfg.HasSnell() {
+	if !cfg.HasXray() && !cfg.HasSingbox() && !cfg.HasHysteria2() && !cfg.HasSnell() {
 		fmt.Fprintln(
 			os.Stderr,
 			"Error: no protocols enabled. Run 'tunx init' or pass flags like 'tunx up --vless-reality 443 --hy2 8443 --sub 18080'.",
@@ -664,6 +667,14 @@ func restartServices(baseDir string) error {
 			return err
 		}
 	}
+	fc, fcErr := config.LoadFileConfig(baseDir)
+	if _, err := os.Stat(filepath.Join(baseDir, "hy2.yaml")); err == nil {
+		if err := startHysteria2(baseDir, fcErr == nil && fc.HY2Realtime); err != nil {
+			return err
+		}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
 	snellBin := filepath.Join(baseDir, "snell-server")
 	snellCfg := filepath.Join(baseDir, "snell.conf")
 	if _, err := os.Stat(snellCfg); err == nil {
@@ -671,7 +682,6 @@ func restartServices(baseDir string) error {
 			return err
 		}
 	}
-	fc, fcErr := config.LoadFileConfig(baseDir)
 	if fcErr == nil {
 		cfg := &config.Config{
 			BaseDir: baseDir,
@@ -700,12 +710,20 @@ func restartServices(baseDir string) error {
 }
 
 func runUpgrade(args []string) {
-	targets := []string{"xray", "sing-box", "cloudflared"}
-	if len(args) > 0 {
-		targets = args
-	} else if baseDir, err := config.BaseDir(); err == nil {
-		if _, err := os.Stat(filepath.Join(baseDir, "snell-server")); err == nil {
-			targets = append(targets, "snell")
+	targets := args
+	if len(targets) == 0 {
+		baseDir, err := config.BaseDir()
+		fatalIf(err)
+		for _, name := range []string{"xray", "sing-box", "hysteria2", "snell-server", "cloudflared"} {
+			if _, err := os.Stat(filepath.Join(baseDir, name)); err == nil {
+				targets = append(targets, name)
+			} else if !os.IsNotExist(err) {
+				fatalIf(err)
+			}
+		}
+		if len(targets) == 0 {
+			fmt.Println("No installed cores to upgrade.")
+			return
 		}
 	}
 	if len(targets) == 1 {
@@ -842,6 +860,12 @@ func upgradeCore(kind string) error {
 			return err
 		}
 		fmt.Println("[OK] Upgraded cloudflared:", p)
+	case "hysteria2", "hy2":
+		p, err := core.EnsureHysteria2(baseDir, true)
+		if err != nil {
+			return err
+		}
+		fmt.Println("[OK] Hysteria2 binary ready on disk. Restart to activate:", p)
 	case "snell", "snell-server":
 		p, err := core.EnsureSnell(baseDir, true)
 		if err != nil {
@@ -849,7 +873,7 @@ func upgradeCore(kind string) error {
 		}
 		fmt.Println("[OK] Snell binary ready on disk. Restart to activate:", p)
 	default:
-		return fmt.Errorf("unknown core %q (supported: xray, sing-box, snell, cloudflared)", kind)
+		return fmt.Errorf("unknown core %q (supported: xray, sing-box, hysteria2, snell, cloudflared)", kind)
 	}
 	return nil
 }

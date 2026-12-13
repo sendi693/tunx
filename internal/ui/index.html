@@ -64,6 +64,7 @@
     <div class="pills">
       <span class="pill" id="svc-xray">xray</span>
       <span class="pill" id="svc-singbox">sing-box</span>
+      <span class="pill" id="svc-hysteria2">hysteria2</span>
       <span class="pill" id="svc-snell">snell</span>
       <span class="pill" id="svc-cloudflared">cloudflared</span>
       <span class="pill" id="svc-sub">sub-server</span>
@@ -80,6 +81,8 @@
     <div class="grid" id="xray-grid"></div>
     <h2 style="margin-top:16px">Sing-box Protocols</h2>
     <div class="grid" id="sb-grid"></div>
+    <h2 style="margin-top:16px">Hysteria2</h2>
+    <div class="grid" id="hy-grid"></div>
     <h2 style="margin-top:16px">Snell v6</h2>
     <div class="grid" id="snell-grid"></div>
   </div>
@@ -125,6 +128,7 @@
       </div>
       <div class="field">
         <label><input type="checkbox" id="hy2_block_private" style="width:auto" /> Block private Hysteria2 destinations</label>
+        <label><input type="checkbox" id="hy2_realtime" style="width:auto" /> Hysteria2 real-time scheduling (RR 99, may delay other services)</label>
       </div>
       <div class="field">
         <label>Node Name Prefix</label>
@@ -200,8 +204,8 @@ const XRAY_PROTOS = [
   ["vless_ws", "VLESS-WS", 2086],
   ["vless_httpupgrade", "VLESS-HTTPUpgrade", 2087]
 ];
+const HY_PROTOS = [["hysteria2", "Hysteria2", 8443]];
 const SB_PROTOS = [
-  ["hysteria2", "Hysteria2", 8443],
   ["tuic", "TUIC v5", 9443],
   ["anytls", "AnyTLS", 10443],
   ["any_reality", "Any-Reality", 11443],
@@ -250,12 +254,14 @@ function renderState(data) {
   const svcs = data.services || {};
   setPill("svc-xray", "xray", svcs.xray);
   setPill("svc-singbox", "sing-box", svcs.singbox);
+  setPill("svc-hysteria2", "hysteria2", svcs.hysteria2);
   setPill("svc-snell", "snell", svcs.snell);
   setPill("svc-cloudflared", "cloudflared", svcs.cloudflared);
   setPill("svc-sub", "sub-server", svcs.sub);
 
   const cfg = data.config || {};
   renderProtoGrid("xray-grid", XRAY_PROTOS, cfg.protocols || {});
+  renderProtoGrid("hy-grid", HY_PROTOS, cfg.protocols || {});
   renderProtoGrid("sb-grid", SB_PROTOS, cfg.protocols || {});
   renderProtoGrid("snell-grid", SNELL_PROTOS, cfg.protocols || {});
 
@@ -266,6 +272,7 @@ function renderState(data) {
   document.getElementById("hy2_jump_ports").value = cfg.hy2_jump_ports || "";
   document.getElementById("hy2_obfs").value = cfg.hy2_obfs || "";
   document.getElementById("hy2_block_private").checked = !!cfg.hy2_block_private;
+  document.getElementById("hy2_realtime").checked = !!cfg.hy2_realtime;
   document.getElementById("name_prefix").value = cfg.name_prefix || "";
   document.getElementById("ip_export").value = cfg.ip_export || "";
   document.getElementById("vless_enc").checked = !!cfg.vless_enc;
@@ -476,6 +483,7 @@ async function applyConfig() {
       hy2_jump_ports: document.getElementById("hy2_jump_ports").value.trim(),
       hy2_obfs: document.getElementById("hy2_obfs").value.trim(),
       hy2_block_private: document.getElementById("hy2_block_private").checked,
+      hy2_realtime: document.getElementById("hy2_realtime").checked,
       name_prefix: document.getElementById("name_prefix").value.trim(),
       ip_export: document.getElementById("ip_export").value,
       vless_enc: document.getElementById("vless_enc").checked,

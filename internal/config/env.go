@@ -78,6 +78,7 @@ type Config struct {
 	OpenPorts       bool
 	VLESSEnc        bool
 	HY2BlockPrivate bool
+	HY2Realtime     bool
 
 	// Subscription server
 	SubEnabled bool

@@ -31,20 +31,9 @@ func TestBuildConfigSpecCompliance(t *testing.T) {
 	if len(doc.Endpoints) != 0 {
 		t.Fatal("wireguard endpoint must not be emitted when warp is disabled")
 	}
-	if len(doc.Inbounds) != 2 {
-		t.Fatalf("expected 2 inbounds, got %d", len(doc.Inbounds))
+	if len(doc.Inbounds) != 1 || doc.Inbounds[0].Type != "anytls" {
+		t.Fatal("Hysteria2 must not bind a sing-box listener")
 	}
-	hy := doc.Inbounds[0]
-	if len(hy.Users) != 1 || hy.Users[0].Password != "hy2-secret-pass" {
-		t.Fatalf("expected independent hy2 password, got %+v", hy.Users)
-	}
-	if hy.IgnoreClientBandwidth == nil || *hy.IgnoreClientBandwidth != false {
-		t.Fatalf(
-			"expected hy2 ignore_client_bandwidth=false, got %v",
-			hy.IgnoreClientBandwidth,
-		)
-	}
-
 	if doc.Route == nil || len(doc.Route.Rules) != 3 {
 		t.Fatalf(
 			"expected sniff, resolve, and default loopback/metadata reject rules only when hy2_block_private is false, got %+v",
@@ -52,12 +41,8 @@ func TestBuildConfigSpecCompliance(t *testing.T) {
 		)
 	}
 	sniffRule := doc.Route.Rules[0]
-	if sniffRule.Action != "sniff" || !sniffRule.Invert ||
-		len(sniffRule.Inbound) != 1 || sniffRule.Inbound[0] != hy.Tag {
-		t.Fatalf(
-			"expected the sniff rule to exclude only the Hysteria2 inbound, got %+v",
-			sniffRule,
-		)
+	if sniffRule.Action != "sniff" || sniffRule.Invert {
+		t.Fatal("unexpected sniff rule")
 	}
 	loopbackRule := doc.Route.Rules[2]
 	if loopbackRule.Action != "reject" {
@@ -83,36 +68,9 @@ func TestBuildConfigSpecCompliance(t *testing.T) {
 		t.Fatalf("expected log.disabled=false in json, got %+v", logObj)
 	}
 	rawInbounds := obj["inbounds"].([]any)
-	rawHY := rawInbounds[0].(map[string]any)
-	if v, ok := rawHY["ignore_client_bandwidth"].(bool); !ok || v {
-		t.Fatalf(
-			"expected hy2 ignore_client_bandwidth=false in json, got %+v",
-			rawHY,
-		)
-	}
-	rawAN := rawInbounds[1].(map[string]any)
-	if _, hasIgnore := rawAN["ignore_client_bandwidth"]; hasIgnore {
-		t.Fatalf(
-			"expected non-hy2 inbound to omit ignore_client_bandwidth, got %+v",
-			rawAN,
-		)
-	}
-
-	cfg.HY2BlockPrivate = true
-	doc = BuildConfig(cfg, keys, "/tmp/cert.crt", "/tmp/private.key")
-	if len(doc.Route.Rules) != 4 {
-		t.Fatalf(
-			"expected 4 rules when hy2_block_private is true, got %d",
-			len(doc.Route.Rules),
-		)
-	}
-	rejectRule := doc.Route.Rules[3]
-	if doc.Route.Rules[1].Action != "resolve" ||
-		rejectRule.Action != "reject" || len(rejectRule.Inbound) != 1 || rejectRule.Inbound[0] != hy2InboundTag {
-		t.Fatalf(
-			"expected private destination rejection after resolution for Hysteria2, got %+v",
-			doc.Route.Rules,
-		)
+	rawAN := rawInbounds[0].(map[string]any)
+	if _, ok := rawAN["ignore_client_bandwidth"]; ok {
+		t.Fatal("unexpected HY2 options")
 	}
 }
 
@@ -146,13 +104,7 @@ func TestArgoInboundBindsLoopback(t *testing.T) {
 				*ib.Users[0].AlterID != 0 {
 				t.Fatalf("expected vmess user alterId=0, got %+v", ib.Users)
 			}
-		case hy2InboundTag:
-			if ib.Listen != "::" {
-				t.Fatalf(
-					"expected non-Argo hy2-sb to bind ::, got %v",
-					ib.Listen,
-				)
-			}
+
 		}
 	}
 }
@@ -196,8 +148,8 @@ func TestBuildConfigAllProtocolsAndWarp(t *testing.T) {
 	}
 
 	doc := BuildConfig(cfg, keys, "/tmp/cert.crt", "/tmp/private.key")
-	if len(doc.Inbounds) != 13 {
-		t.Fatalf("expected 13 inbounds, got %d", len(doc.Inbounds))
+	if len(doc.Inbounds) != 12 {
+		t.Fatalf("expected 12 inbounds, got %d", len(doc.Inbounds))
 	}
 	if len(doc.Endpoints) != 1 || doc.Endpoints[0].Tag != "warp-out" {
 		t.Fatalf("expected wireguard warp-out endpoint, got %+v", doc.Endpoints)
@@ -222,7 +174,7 @@ func TestBuildConfigAllProtocolsAndWarp(t *testing.T) {
 	if err := json.Unmarshal(raw, &roundTrip); err != nil {
 		t.Fatalf("round-trip unmarshal failed: %v", err)
 	}
-	if len(roundTrip.Inbounds) != 13 || len(roundTrip.Endpoints) != 1 {
+	if len(roundTrip.Inbounds) != 12 || len(roundTrip.Endpoints) != 1 {
 		t.Fatalf(
 			"round-trip mismatch: inbounds=%d endpoints=%d",
 			len(roundTrip.Inbounds),
@@ -240,16 +192,10 @@ func TestBuildConfigAllProtocolsAndWarp(t *testing.T) {
 	if v, ok := vmessUser["alterId"].(float64); !ok || v != 0 {
 		t.Fatalf("expected vmess user alterId=0 in json, got %+v", vmessUser)
 	}
-	hy2Inbound := rawInbounds[1].(map[string]any)
-	if hy2Inbound["masquerade"] != "https://www.apple.com" {
-		t.Fatalf("expected hy2 masquerade, got %v", hy2Inbound["masquerade"])
-	}
-	if hy2Inbound["obfs"].(map[string]any)["password"] != "obfs-secret" {
-		t.Fatalf("expected hy2 obfs password, got %v", hy2Inbound["obfs"])
-	}
-	hy2User := hy2Inbound["users"].([]any)[0].(map[string]any)
-	if _, hasAlterID := hy2User["alterId"]; hasAlterID {
-		t.Fatalf("expected non-vmess user to omit alterId, got %+v", hy2User)
+	for _, ib := range doc.Inbounds {
+		if ib.Type == "hysteria2" {
+			t.Fatal("duplicate HY2 listener")
+		}
 	}
 
 	// Verify ShadowTLS without standalone SSPT emits internal ss-2022-st detour without listen/listen_port.

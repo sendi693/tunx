@@ -208,3 +208,30 @@ func TestPinnedSnellChecksumsValid(t *testing.T) {
 		}
 	}
 }
+
+func TestHysteria2InstallAndRollback(t *testing.T) {
+	dir := t.TempDir()
+	body := "official-binary-fixture"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(body)) }))
+	defer srv.Close()
+	t.Setenv("TUNX_HYSTERIA2_URL", srv.URL+"/hysteria-linux-amd64")
+	t.Setenv("TUNX_HYSTERIA2_SHA256", string(bytes.Repeat([]byte("0"), 64)))
+	if _, err := EnsureHysteria2(dir, false); err == nil {
+		t.Fatal("accepted incorrect digest")
+	}
+	sum := sha256.Sum256([]byte(body))
+	t.Setenv("TUNX_HYSTERIA2_SHA256", hex.EncodeToString(sum[:]))
+	path := filepath.Join(dir, "hysteria2")
+	if err := os.WriteFile(path, []byte("old"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := EnsureHysteria2(dir, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := RestorePreviousCore(dir, "hysteria2"); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(path); err != nil || string(data) != "old" {
+		t.Fatal("rollback failed")
+	}
+}

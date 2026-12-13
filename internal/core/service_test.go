@@ -202,7 +202,7 @@ func TestStopAllProcessMatchingExcludesSelfAndTunx(t *testing.T) {
 		t.Fatalf("matched PIDs = %v, want %v", matched, want)
 	}
 
-	wantServices := []string{"xr", "sb", "snell", "argo", "tunx-sub"}
+	wantServices := []string{"xr", "sb", "tunx-hy2", "snell", "argo", "tunx-sub"}
 	if !reflect.DeepEqual(managedServices, wantServices) {
 		t.Fatalf("managedServices = %v, want %v", managedServices, wantServices)
 	}
@@ -373,5 +373,19 @@ func TestReusedPrivateKey(t *testing.T) {
 	}
 	if _, _, err := EnsureSelfSignedCert(dir); err == nil {
 		t.Fatal("accepted invalid private key")
+	}
+}
+
+func TestHysteriaRealtimeUnit(t *testing.T) {
+	for _, enabled := range []bool{true, false} {
+		unit, err := renderSystemdUnit(serviceSpec{Name: "tunx-hy2", BinPath: "/opt/hysteria2", Realtime: enabled})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, setting := range []string{"CPUSchedulingPolicy=rr", "CPUSchedulingPriority=99"} {
+			if strings.Contains(unit, setting) != enabled {
+				t.Fatalf("unexpected %s in unit %s", setting, unit)
+			}
+		}
 	}
 }

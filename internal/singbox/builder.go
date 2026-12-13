@@ -14,8 +14,6 @@ import (
 	"tunx/internal/config"
 )
 
-const hy2InboundTag = "hy2-sb"
-
 type Keys struct {
 	PrivateKey string
 	PublicKey  string
@@ -105,21 +103,6 @@ func BuildConfig(cfg *config.Config, keys *Keys, certFile, keyFile string) *Conf
 			Users:     []User{{UUID: cfg.UUID, AlterID: intPtr(0)}},
 			Transport: &Transport{Type: "ws", Path: "/" + cfg.UUID + "-vm"},
 		})
-	}
-	if p := cfg.Ports[config.ProtoHYPT]; p > 0 {
-		hy2 := Inbound{
-			Type: "hysteria2", Tag: hy2InboundTag, Listen: "::", ListenPort: p,
-			Users:                 []User{{Password: passOf(config.ProtoHYPT)}},
-			IgnoreClientBandwidth: boolPtr(false),
-			TLS:                   certTLS("h3"),
-		}
-		if cfg.RealitySNI != "" {
-			hy2.Masquerade = "https://" + cfg.RealitySNI
-		}
-		if cfg.HY2Obfs != "" {
-			hy2.Obfs = &Obfs{Type: "salamander", Password: cfg.HY2Obfs}
-		}
-		inbounds = append(inbounds, hy2)
 	}
 	if p := cfg.Ports[config.ProtoTUPT]; p > 0 {
 		inbounds = append(inbounds, Inbound{
@@ -216,21 +199,10 @@ func BuildConfig(cfg *config.Config, keys *Keys, certFile, keyFile string) *Conf
 	}
 
 	rules := []Rule{
-		{Action: "sniff", Inbound: []string{hy2InboundTag}, Invert: true},
+		{Action: "sniff"},
 		{Action: "resolve", Strategy: cfg.WarpPolicy.SingboxStrat},
 		{IPCIDR: []string{"127.0.0.0/8", "::1/128", "169.254.0.0/16", "fe80::/10"}, Action: "reject"},
 	}
-	if cfg.HY2BlockPrivate && cfg.Ports[config.ProtoHYPT] > 0 {
-		rules = append(rules, Rule{
-			Inbound: []string{hy2InboundTag},
-			IPCIDR: []string{
-				"127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16",
-				"169.254.0.0/16", "100.64.0.0/10", "::1/128", "fc00::/7", "fe80::/10",
-			},
-			Action: "reject",
-		})
-	}
-
 	doc := &Config{
 		Log:       &Log{Disabled: false, Level: "info", Timestamp: true},
 		DNS:       &DNS{Servers: []DNSServer{{Type: "local", Tag: "local"}}},
@@ -276,8 +248,7 @@ func credOrFallback(m map[config.ProtoKey]string, k config.ProtoKey, fallback st
 	return fallback
 }
 
-func intPtr(v int) *int    { return &v }
-func boolPtr(v bool) *bool { return &v }
+func intPtr(v int) *int { return &v }
 
 func readTrim(path string) string {
 	b, err := os.ReadFile(path)

@@ -30,24 +30,21 @@ type DNSServer struct {
 
 // Inbound defines a Sing-box server inbound listener across all supported protocols.
 type Inbound struct {
-	Type                  string     `json:"type"`
-	Tag                   string     `json:"tag,omitempty"`
-	Listen                string     `json:"listen,omitempty"`
-	ListenPort            int        `json:"listen_port,omitempty"`
-	Version               int        `json:"version,omitempty"`
-	Users                 []User     `json:"users,omitempty"`
-	Method                string     `json:"method,omitempty"`
-	Password              string     `json:"password,omitempty"`
-	CongestionControl     string     `json:"congestion_control,omitempty"`
-	IgnoreClientBandwidth *bool      `json:"ignore_client_bandwidth,omitempty"`
-	PaddingScheme         []string   `json:"padding_scheme,omitempty"`
-	Masquerade            string     `json:"masquerade,omitempty"`
-	Obfs                  *Obfs      `json:"obfs,omitempty"`
-	Transport             *Transport `json:"transport,omitempty"`
-	Handshake             *Handshake `json:"handshake,omitempty"`
-	StrictMode            bool       `json:"strict_mode,omitempty"`
-	Detour                string     `json:"detour,omitempty"`
-	TLS                   *TLS       `json:"tls,omitempty"`
+	Type              string     `json:"type"`
+	Tag               string     `json:"tag,omitempty"`
+	Listen            string     `json:"listen,omitempty"`
+	ListenPort        int        `json:"listen_port,omitempty"`
+	Version           int        `json:"version,omitempty"`
+	Users             []User     `json:"users,omitempty"`
+	Method            string     `json:"method,omitempty"`
+	Password          string     `json:"password,omitempty"`
+	CongestionControl string     `json:"congestion_control,omitempty"`
+	PaddingScheme     []string   `json:"padding_scheme,omitempty"`
+	Transport         *Transport `json:"transport,omitempty"`
+	Handshake         *Handshake `json:"handshake,omitempty"`
+	StrictMode        bool       `json:"strict_mode,omitempty"`
+	Detour            string     `json:"detour,omitempty"`
+	TLS               *TLS       `json:"tls,omitempty"`
 }
 
 // User represents an inbound authentication credential.
@@ -62,12 +59,6 @@ type User struct {
 type Transport struct {
 	Type string `json:"type"`
 	Path string `json:"path,omitempty"`
-}
-
-// Obfs configures Hysteria2 Salamander obfuscation.
-type Obfs struct {
-	Type     string `json:"type"`
-	Password string `json:"password,omitempty"`
 }
 
 // Handshake configures a TLS/Reality/ShadowTLS handshake target.

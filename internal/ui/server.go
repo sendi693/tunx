@@ -365,7 +365,7 @@ func NewHandlerWithToken(
 			cfg.SnellDNSIPPref = ""
 		}
 
-		if !cfg.HasXray() && !cfg.HasSingbox() && !cfg.HasSnell() {
+		if !cfg.HasXray() && !cfg.HasSingbox() && !cfg.HasHysteria2() && !cfg.HasSnell() {
 			writeError(w, http.StatusBadRequest, "at least one protocol must be enabled")
 			return
 		}

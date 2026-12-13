@@ -1,6 +1,6 @@
 # tunx
 
-A minimalist Go CLI for deploying and managing multi-protocol proxy nodes (`Xray-core`, `Sing-box`, `Snell v6`, and `Cloudflared`) on Linux (`amd64` / `arm64`, root or non-root).
+A minimalist Go CLI for deploying and managing multi-protocol proxy nodes (`Xray-core`, `Sing-box`, `Hysteria2`, `Snell v6`, and `Cloudflared`) on Linux (`amd64` / `arm64`, root or non-root).
 
 ---
 
@@ -49,7 +49,7 @@ TUNX_REPO="sendi693/tunx" vlpt=443 hypt=8443 sub=y bash tunx.sh
 | `tunx down` | Stop all running services (keep configs) |
 | `tunx scan-sni` | Scan local `/24` subnet for Reality SNI candidates (TLS 1.3 + `h2`, non-CDN) |
 | `tunx ui [--listen addr]` | Start built-in Web Console (default `127.0.0.1:18081`; use via `ssh -L 18081:127.0.0.1:18081`) |
-| `tunx upgrade [core]` | Upgrade `xray`, `sing-box`, `snell`, or `cloudflared` (installed cores if omitted) |
+| `tunx upgrade [core]` | Upgrade `xray`, `sing-box`, `hysteria2`, `snell`, or `cloudflared` (installed cores if omitted) |
 | `tunx uninstall [--yes]` | Stop services and remove `~/.tunx` |
 | `tunx completion <bash\|zsh\|fish\|install>` | Generate or install shell Tab completion |
 | `tunx version` | Print CLI version |
@@ -154,6 +154,20 @@ source <(tunx completion bash)
 ```
 
 For `zsh` or `fish`, replace `bash` with `zsh` or `fish` (or run `tunx completion install` to auto-detect `$SHELL`).
+
+## Standalone Hysteria 2
+
+Run `tunx up` once after updating to migrate existing Hysteria2 listeners from sing-box. A restart alone reuses the previous configuration. Check `tunx status` after migration. The `--hy2` flag, credentials, certificate paths, port hopping settings and subscription formats are unchanged.
+
+The official [Hysteria 2 core](https://github.com/HyNetworks/hysteria) runs as `tunx-hy2` with `~/.tunx/hy2.yaml` and BBR. Use `tunx upgrade hysteria2` or `tunx rollback hysteria2`, followed by `tunx restart`. Custom binary mirrors can set `TUNX_HYSTERIA2_URL` and `TUNX_HYSTERIA2_SHA256`.
+
+The server uses the [upstream QUIC flow-control example](https://v2.hysteria.network/zh/docs/advanced/Performance/) with 26,843,545 bytes per stream and 67,108,864 bytes per connection for both initial and maximum credit. System socket buffers and client profiles are unchanged.
+
+Use `tunx up --hy2-realtime` to opt into Linux round-robin scheduling at priority 99. This can delay other services. Use `tunx up --hy2-realtime=false` to restore normal scheduling. Systemd sets the scheduling policy on the service. OpenRC and detached launches use `chrt` when permitted.
+
+A standalone HY2 deployment needs no sing-box unless the sing-box WARP policy is enabled. In that case, an authenticated loopback SOCKS5 listener connects HY2 to the existing WARP routing policy. Port hopping still requires working UDP redirection. Use `--hy2-ports off` on hosts without it.
+
+For the official client and a self-signed certificate, configure `tls.ca` with a trusted copy of the public certificate in addition to the pin. Never distribute the private key.
 
 ## Security defaults
 

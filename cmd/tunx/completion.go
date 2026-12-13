@@ -106,12 +106,12 @@ func computeCompletions(words []string) []string {
 		return filterPrefix([]string{"--qr"}, cur)
 	case "upgrade":
 		if argIndex == 1 {
-			return filterPrefix([]string{"xray", "sing-box", "snell", "cloudflared"}, cur)
+			return filterPrefix([]string{"xray", "sing-box", "hysteria2", "snell", "cloudflared"}, cur)
 		}
 		return nil
 	case "rollback":
 		if argIndex == 1 {
-			return filterPrefix([]string{"xray", "sing-box", "snell"}, cur)
+			return filterPrefix([]string{"xray", "sing-box", "hysteria2", "snell"}, cur)
 		}
 		return nil
 	case "firewall":

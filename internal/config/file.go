@@ -34,6 +34,7 @@ type FileConfig struct {
 	ALNS            bool        `json:"alns,omitempty"`
 	VLESSEnc        bool        `json:"vless_enc,omitempty"`
 	HY2BlockPrivate bool        `json:"hy2_block_private,omitempty"`
+	HY2Realtime     bool        `json:"hy2_realtime,omitempty"`
 	SnellMode       string      `json:"snell_mode,omitempty"`
 	SnellDNSIPPref  string      `json:"snell_dns_ip_preference,omitempty"`
 	CFIPs           []string    `json:"cf_ips,omitempty"`
@@ -132,6 +133,7 @@ func SaveToFile(c *Config) error {
 		ALNS:            c.ALNS,
 		VLESSEnc:        c.VLESSEnc,
 		HY2BlockPrivate: c.HY2BlockPrivate,
+		HY2Realtime:     c.HY2Realtime,
 		SnellMode:       c.SnellMode,
 		SnellDNSIPPref:  c.SnellDNSIPPref,
 		CFIPs:           c.CFIPs,
@@ -236,6 +238,7 @@ func ApplyFileConfig(c *Config, fc *FileConfig) error {
 		c.VLESSEnc = true
 	}
 	c.HY2BlockPrivate = fc.HY2BlockPrivate
+	c.HY2Realtime = fc.HY2Realtime
 	if os.Getenv("snell_mode") == "" && fc.SnellMode != "" {
 		mode, err := NormalizeSnellMode(fc.SnellMode)
 		if err != nil {

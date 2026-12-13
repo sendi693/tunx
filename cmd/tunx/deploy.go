@@ -12,6 +12,7 @@ import (
 
 	"tunx/internal/config"
 	"tunx/internal/core"
+	"tunx/internal/hysteria"
 	"tunx/internal/platform"
 	"tunx/internal/singbox"
 	"tunx/internal/snell"
@@ -21,6 +22,10 @@ import (
 )
 
 func deployConfig(ctx context.Context, cfg *config.Config) error {
+	bridge, err := hysteria.NewBridge(cfg)
+	if err != nil {
+		return err
+	}
 	// Phase 1: Run independent network/setup steps concurrently.
 	var (
 		serverIP string
@@ -82,6 +87,12 @@ func deployConfig(ctx context.Context, cfg *config.Config) error {
 			return nil
 		})
 	}
+	if cfg.HasHysteria2() {
+		goTask(func() error {
+			_, err := core.EnsureHysteria2(cfg.BaseDir, false)
+			return err
+		})
+	}
 	if cfg.HasXray() {
 		goTask(func() error {
 			var err error
@@ -89,7 +100,7 @@ func deployConfig(ctx context.Context, cfg *config.Config) error {
 			return err
 		})
 	}
-	if cfg.HasSingbox() {
+	if cfg.HasSingbox() || bridge != nil {
 		goTask(func() error {
 			var err error
 			sbBin, err = core.EnsureSingbox(cfg.BaseDir, false)
@@ -147,14 +158,37 @@ func deployConfig(ctx context.Context, cfg *config.Config) error {
 		_ = os.Remove(filepath.Join(cfg.BaseDir, "xr.json"))
 	}
 
+	hyPath := filepath.Join(cfg.BaseDir, "hy2.yaml")
+	var hyDoc []byte
+	if cfg.HasHysteria2() {
+		hyDoc, err = hysteria.BuildConfig(cfg, certPath, keyPath, bridge)
+		if err != nil {
+			return err
+		}
+	}
 	var sbKeys *singbox.Keys
-	if cfg.HasSingbox() {
+	if cfg.HasSingbox() || bridge != nil {
 		var err error
 		sbKeys, err = singbox.EnsureKeys(cfg, sbBin)
 		if err != nil {
 			return err
 		}
 		sbDoc := singbox.BuildConfig(cfg, sbKeys, certPath, keyPath)
+		if bridge != nil {
+			if len(sbDoc.Endpoints) == 0 {
+				return fmt.Errorf("missing WARP endpoint for Hysteria2")
+			}
+			sbDoc.Inbounds = append(sbDoc.Inbounds, singbox.Inbound{
+				Type: "socks", Tag: "hy2-warp", Listen: "127.0.0.1", ListenPort: bridge.Port,
+				Users: []singbox.User{{Username: hysteria.Username, Password: bridge.Password}},
+			})
+			for i, rule := range sbDoc.Route.Rules {
+				if rule.Action == "sniff" {
+					sbDoc.Route.Rules[i].Inbound = []string{"hy2-warp"}
+					sbDoc.Route.Rules[i].Invert = true
+				}
+			}
+		}
 		sbCfg, err := writeValidatedConfig(
 			cfg.BaseDir,
 			"sb.json",
@@ -170,12 +204,23 @@ func deployConfig(ctx context.Context, cfg *config.Config) error {
 			return err
 		}
 		fmt.Println("[OK] Sing-box started:", sbCfg)
-		applyOrClearHY2Hopping(cfg)
 	} else {
 		core.StopService("sb", filepath.Join(cfg.BaseDir, "sing-box"))
 		_ = os.Remove(filepath.Join(cfg.BaseDir, "sb.json"))
-		core.ClearHY2PortHopping()
 	}
+	if cfg.HasHysteria2() {
+		if err := config.WriteFileAtomic(hyPath, hyDoc, 0o600); err != nil {
+			return err
+		}
+		if err := startHysteria2(cfg.BaseDir, cfg.HY2Realtime); err != nil {
+			return err
+		}
+		fmt.Println("[OK] Hysteria2 started:", hyPath)
+	} else {
+		core.StopService("tunx-hy2", filepath.Join(cfg.BaseDir, "hysteria2"))
+		_ = os.Remove(hyPath)
+	}
+	applyOrClearHY2Hopping(cfg)
 
 	if cfg.HasSnell() {
 		snellConf, err := snell.BuildConfig(cfg)
@@ -230,6 +275,10 @@ func deployConfig(ctx context.Context, cfg *config.Config) error {
 		fmt.Println("Node links hidden. Run tunx status in a terminal to view them.")
 	}
 	return nil
+}
+
+func startHysteria2(dir string, realtime bool) error {
+	return core.StartHysteria2Service(filepath.Join(dir, "hysteria2"), hysteria.Args(filepath.Join(dir, "hy2.yaml")), realtime)
 }
 
 func applyOrClearHY2Hopping(cfg *config.Config) {

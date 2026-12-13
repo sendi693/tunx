@@ -322,6 +322,8 @@ func RestorePreviousCore(baseDir, kind string) error {
 		return rollbackCore(baseDir, kind, "xr.json")
 	case "sing-box":
 		return rollbackCore(baseDir, kind, "sb.json")
+	case "hysteria2", "hy2":
+		return rollbackCore(baseDir, "hysteria2", "")
 	case "snell", "snell-server":
 		return rollbackCore(baseDir, "snell-server", "")
 	default:
@@ -589,4 +591,29 @@ func writeExecutable(r io.Reader, dstPath string) error {
 		return err
 	}
 	return os.Rename(tmp, dstPath)
+}
+
+// EnsureHysteria2 installs the official standalone Linux executable.
+func EnsureHysteria2(baseDir string, force bool) (string, error) {
+	return ensureCoreBinary(baseDir, force, coreDownloadSpec{
+		kind: "hysteria2", shaEnv: "TUNX_HYSTERIA2_SHA256", urlEnv: "TUNX_HYSTERIA2_URL",
+		resolve: func(arch string) (string, string, string, error) {
+			asset := "hysteria-linux-" + arch
+			url, digest, err := fetchGitHubAsset("HyNetworks/hysteria", func(name string) bool { return name == asset })
+			if err != nil || digest == "" {
+				// Use a known release when GitHub metadata is unavailable or rate limited.
+				digest = map[string]string{"amd64": "fc25edff9948708cb00a4ff01f3bccde677660aca050133bb1ad46c6860362d2", "arm64": "e7c52241299fe85aba11e9d36e85d8d88ddbb5799ac0e33d272219d20e313bab"}[arch]
+				url = "https://github.com/HyNetworks/hysteria/releases/download/app/v2.14.0/" + asset
+			}
+			return url, asset, digest, nil
+		},
+		extract: func(src, dst string) error {
+			f, err := os.Open(src)
+			if err != nil {
+				return err
+			}
+			defer f.Close()
+			return writeExecutable(f, dst)
+		},
+	})
 }

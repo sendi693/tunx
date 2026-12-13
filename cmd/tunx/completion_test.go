@@ -31,7 +31,7 @@ func TestComputeCompletionsSubcommandsAndFlags(t *testing.T) {
 		{
 			name:  "upgrade cores",
 			words: []string{"upgrade", ""},
-			want:  []string{"xray", "sing-box", "snell", "cloudflared"},
+			want:  []string{"xray", "sing-box", "hysteria2", "snell", "cloudflared"},
 		},
 		{
 			name:  "upgrade prefix",
@@ -41,7 +41,7 @@ func TestComputeCompletionsSubcommandsAndFlags(t *testing.T) {
 		{
 			name:  "rollback cores",
 			words: []string{"rollback", ""},
-			want:  []string{"xray", "sing-box", "snell"},
+			want:  []string{"xray", "sing-box", "hysteria2", "snell"},
 		},
 		{
 			name:  "firewall actions",

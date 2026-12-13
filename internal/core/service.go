@@ -181,6 +181,7 @@ func ValidateConfig(binPath, cfgPath, kind string) error {
 }
 
 type serviceSpec struct {
+	Realtime bool
 	Name     string
 	BinPath  string
 	Args     []string
@@ -193,7 +194,9 @@ Description={{.Name}} service
 After=network.target
 
 [Service]
-Type=simple
+Type=simple{{if .Realtime}}
+CPUSchedulingPolicy=rr
+CPUSchedulingPriority=99{{end}}
 NoNewPrivileges=yes
 TimeoutStartSec=0
 Environment={{.HomeEnv}}{{range .ExtraEnvs}}
@@ -341,11 +344,13 @@ func renderSystemdUnit(spec serviceSpec) (string, error) {
 		HomeEnv   string
 		ExtraEnvs []string
 		ExecStart string
+		Realtime  bool
 	}{
 		Name:      spec.Name,
 		HomeEnv:   quoteSystemdArg("HOME=" + homeDir),
 		ExtraEnvs: extraEnvs,
 		ExecStart: strings.Join(execParts, " "),
+		Realtime:  spec.Realtime,
 	}
 	var buf bytes.Buffer
 	if err := systemdUnitTmpl.Execute(&buf, data); err != nil {
@@ -414,7 +419,16 @@ func StartService(name, binPath string, args []string) error {
 
 // StartServiceWithEnv starts a core daemon with additional environment variables (e.g. secrets).
 func StartServiceWithEnv(name, binPath string, args, extraEnv []string) error {
+	return startService(name, binPath, args, extraEnv, false)
+}
+
+func StartHysteria2Service(binPath string, args []string, realtime bool) error {
+	return startService("tunx-hy2", binPath, args, nil, realtime)
+}
+
+func startService(name, binPath string, args, extraEnv []string, realtime bool) error {
 	spec := serviceSpec{
+		Realtime: realtime,
 		Name:     name,
 		BinPath:  binPath,
 		Args:     args,
@@ -439,6 +453,15 @@ func StartServiceWithEnv(name, binPath string, args, extraEnv []string) error {
 		return exec.Command("systemctl", "restart", name).Run()
 	}
 
+	if realtime {
+		chrt, err := exec.LookPath("chrt")
+		if err != nil || exec.Command(chrt, "-r", "99", "true").Run() != nil {
+			fmt.Fprintln(os.Stderr, "[WARN] Hysteria2 RR scheduling unavailable, using normal priority")
+		} else {
+			spec.Args = append([]string{"-r", "99", binPath}, args...)
+			spec.BinPath = chrt
+		}
+	}
 	if platform.IsRoot() && hasOpenRC() {
 		rc, err := renderOpenRCScript(spec)
 		if err != nil {
@@ -452,10 +475,18 @@ func StartServiceWithEnv(name, binPath string, args, extraEnv []string) error {
 		return exec.Command("rc-service", name, "restart").Run()
 	}
 
-	return startDetached(binPath, args, extraEnv)
+	// Detached services lack a service manager to release the old UDP listener
+	// during a sing-box to native Hysteria2 migration or a repeated deploy.
+	switch name {
+	case "sb":
+		killProcessesByPattern(binPath+" run -c ", os.Getpid())
+	case "tunx-hy2":
+		killProcessesByPattern(binPath+" server ", os.Getpid())
+	}
+	return startDetached(spec.BinPath, spec.Args, extraEnv)
 }
 
-var managedServices = []string{"xr", "sb", "snell", "argo", "tunx-sub"}
+var managedServices = []string{"xr", "sb", "tunx-hy2", "snell", "argo", "tunx-sub"}
 
 // StopService stops a single managed service across systemd, OpenRC, and background processes.
 func StopService(svcName, procPattern string) {
@@ -500,6 +531,7 @@ func stopProcessPatterns(baseDir string) []string {
 	return []string{
 		filepath.Join(baseDir, "xray"),
 		filepath.Join(baseDir, "sing-box"),
+		filepath.Join(baseDir, "hysteria2"),
 		filepath.Join(baseDir, "snell-server"),
 		filepath.Join(baseDir, "cloudflared"),
 		"serve-sub",
@@ -602,6 +634,7 @@ func ManagedServiceDescriptors(baseDir string) []ServiceDescriptor {
 	return []ServiceDescriptor{
 		{Key: "xray", Label: "xray", Unit: "xr", Pattern: filepath.Join(baseDir, "xray")},
 		{Key: "singbox", Label: "sing-box", Unit: "sb", Pattern: filepath.Join(baseDir, "sing-box")},
+		{Key: "hysteria2", Label: "hysteria2", Unit: "tunx-hy2", Pattern: filepath.Join(baseDir, "hysteria2")},
 		{Key: "snell", Label: "snell", Unit: "snell", Pattern: filepath.Join(baseDir, "snell-server")},
 		{Key: "cloudflared", Label: "cloudflared", Unit: "argo", Pattern: filepath.Join(baseDir, "cloudflared")},
 		{Key: "sub", Label: "sub-server", Unit: "tunx-sub", Pattern: "serve-sub"},
