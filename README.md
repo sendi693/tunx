@@ -159,6 +159,10 @@ For `zsh` or `fish`, replace `bash` with `zsh` or `fish` (or run `tunx completio
 
 ## NaiveProxy
 
+Before starting services, `tunx up` checks the TLS name selected for Naive subscriptions even when subscription serving is disabled. It warns on stderr when the certificate expires within 14 days. This check runs during deployment only. After replacing the certificate and key, run `tunx up` and refresh client subscriptions. Naive usernames and passwords have surrounding whitespace removed consistently on the server and in exported profiles.
+
+To test authentication locally, set `TUNX_CADDY_BIN` to the absolute path of a Naive-capable Caddy binary and run `go test -v -count=1 ./internal/sub -run '^TestNaiveLoopback$'`. The test uses a temporary loopback HTTPS origin, checks valid, incorrect and missing credentials, then repeats the valid request. Set `TUNX_NAIVE_BIN` to a Cronet-enabled sing-box binary to also test the generated client profile.
+
 Enable Naive with `tunx up --naive 11444`. The server runs as `tunx-naive` using the official Caddy forwardproxy build (`~/.tunx/caddy` and `~/.tunx/naive.caddyfile`) and does not use sing-box unless the sing-box WARP policy is enabled. By default it serves a placeholder cover site from `~/.tunx/naive-www`; replace that directory with your own static site. The `singbox.json` profile includes the TLS server name, the public leaf certificate and UDP over TCP. Use a [Naive-capable sing-box build](https://sing-box.sagernet.org/configuration/outbound/naive/) with Cronet. Refresh the subscription after certificate renewal. Import profiles only from a trusted source.
 
 Run `tunx up` once after updating so an existing sing-box Naive listener is migrated to the standalone `tunx-naive` service. A `tunx restart` alone reuses the previous generated configuration.

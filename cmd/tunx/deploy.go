@@ -142,6 +142,19 @@ func deployConfig(ctx context.Context, cfg *config.Config) error {
 		return firstEr
 	}
 
+	if cfg.HasNaive() {
+		leaf, err := core.LoadCertificate(certPath)
+		if err != nil {
+			return fmt.Errorf("Naive TLS: %w", err)
+		}
+		if err := sub.ValidateNaiveTLS(leaf, cfg.RealitySNI); err != nil {
+			return err
+		}
+		if time.Until(leaf.NotAfter) <= 14*24*time.Hour {
+			fmt.Fprintf(os.Stderr, "[WARN] Naive TLS certificate expires %s. After renewal, run tunx up and refresh client subscriptions.\n", leaf.NotAfter.UTC().Format(time.RFC3339))
+		}
+	}
+
 	// Phase 2: Build, validate, and start core services.
 	var xrKeys *xray.Keys
 	if cfg.HasXray() {

@@ -3,8 +3,11 @@ package sub
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -14,6 +17,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -21,6 +25,18 @@ import (
 	"tunx/internal/core"
 	"tunx/internal/naive"
 )
+
+func TestNaiveTLSPreflight(t *testing.T) {
+	cert := &x509.Certificate{DNSNames: []string{"*.example.org"}}
+	for _, name := range []string{"", "*.example.org", "other.example.net"} {
+		if err := ValidateNaiveTLS(cert, name); err == nil {
+			t.Errorf("accepted unusable name %q", name)
+		}
+	}
+	if err := ValidateNaiveTLS(cert, "test.example.org"); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func TestNaiveSubscriptions(t *testing.T) {
 	dir := t.TempDir()
@@ -43,7 +59,7 @@ func TestNaiveSubscriptions(t *testing.T) {
 	const user, pass, ip = "user", "pa:ss@/ ?#", "2001:db8::1"
 	cfg := &config.Config{BaseDir: dir, SubDir: filepath.Join(dir, "sub"), SubEnabled: true, SubID: "test", NamePrefix: "test name",
 		Ports:     map[config.ProtoKey]int{config.ProtoNVPT: 11444},
-		Usernames: map[config.ProtoKey]string{config.ProtoNVPT: user}, Passwords: map[config.ProtoKey]string{config.ProtoNVPT: pass}}
+		Usernames: map[config.ProtoKey]string{config.ProtoNVPT: " " + user}, Passwords: map[config.ProtoKey]string{config.ProtoNVPT: pass + " "}}
 	if _, err := Generate(cfg, nil, nil, ip); err != nil {
 		t.Fatal(err)
 	}
@@ -157,14 +173,12 @@ func TestNaiveUsesCustomCertificateAndConcreteWildcardSNI(t *testing.T) {
 	}
 }
 
-// TestNaiveLoopback requires a Cronet-enabled sing-box client and a Caddy build
-// with the Naive forwardproxy module. Only the generated client node and server
-// Caddyfile are exercised, without downloading external routing data.
+// TestNaiveLoopback checks Caddy independently of the optional Cronet client.
 func TestNaiveLoopback(t *testing.T) {
 	clientBin := os.Getenv("TUNX_NAIVE_BIN")
 	caddyBin := os.Getenv("TUNX_CADDY_BIN")
-	if clientBin == "" || caddyBin == "" {
-		t.Skip("set TUNX_NAIVE_BIN to a Cronet-enabled sing-box build and TUNX_CADDY_BIN to a Caddy forwardproxy build")
+	if caddyBin == "" {
+		t.Skip("set TUNX_CADDY_BIN to a Caddy forwardproxy build")
 	}
 	dir := t.TempDir()
 	cert, key, err := core.EnsureSelfSignedCert(dir, "naive.example.org")
@@ -215,6 +229,7 @@ func TestNaiveLoopback(t *testing.T) {
 		"\t\tprobe_resistance\n\t\tacl {\n\t\t\tallow 127.0.0.1\n\t\t}\n",
 		1,
 	)
+	serverText = strings.Replace(serverText, "\ttls ", "\tbind 127.0.0.1\n\ttls ", 1)
 	serverPath := filepath.Join(dir, naive.ConfigFileName)
 	if err := os.WriteFile(serverPath, []byte(serverText), 0o600); err != nil {
 		t.Fatal(err)
@@ -251,6 +266,75 @@ func TestNaiveLoopback(t *testing.T) {
 		}
 		t.Fatal(name + " did not start")
 	}
+	launch("server", caddyBin, naive.Args(serverPath), cfg.Ports[config.ProtoNVPT])
+	dst := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "naive-ok") }))
+	defer dst.Close()
+	t.Run("authentication", func(t *testing.T) {
+		roots := x509.NewCertPool()
+		if !roots.AppendCertsFromPEM([]byte(naiveOutbound.TLS.Certificate)) {
+			t.Fatal("missing subscription certificate")
+		}
+		// Both TLS hops use the test certificate so the standard HTTP transport
+		// verifies the proxy and the controlled HTTPS origin with the same name.
+		pair, err := tls.LoadX509KeyPair(cert, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var hits atomic.Int32
+		origin := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			hits.Add(1)
+			io.WriteString(w, "naive-ok")
+		}))
+		origin.TLS = &tls.Config{Certificates: []tls.Certificate{pair}}
+		origin.StartTLS()
+		defer origin.Close()
+		for _, tc := range []struct {
+			name, password string
+			allow          bool
+		}{
+			{"valid", naiveOutbound.Password, true},
+			{"wrong-password", naiveOutbound.Password + "-invalid", false},
+			{"anonymous", "", false},
+			{"valid-again", naiveOutbound.Password, true},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				proxy := &url.URL{Scheme: "https", Host: fmt.Sprintf("127.0.0.1:%d", cfg.Ports[config.ProtoNVPT])}
+				if tc.password != "" {
+					proxy.User = url.UserPassword(naiveOutbound.Username, tc.password)
+				}
+				tr := &http.Transport{Proxy: http.ProxyURL(proxy), TLSClientConfig: &tls.Config{
+					RootCAs: roots, ServerName: naiveOutbound.TLS.ServerName,
+				}}
+				defer tr.CloseIdleConnections()
+				before := hits.Load()
+				resp, err := (&http.Client{Transport: tr, Timeout: 3 * time.Second}).Get(origin.URL)
+				if resp != nil {
+					defer resp.Body.Close()
+				}
+				if !tc.allow {
+					// Probe resistance need not produce HTTP 407.
+					if err == nil || hits.Load() != before {
+						t.Fatal("unauthorized request succeeded")
+					}
+					if ctx.Err() != nil || os.IsTimeout(err) {
+						t.Fatal("inconclusive authentication timeout")
+					}
+					return
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				body, err := io.ReadAll(resp.Body)
+				if err != nil || string(body) != "naive-ok" || hits.Load() != before+1 {
+					t.Fatal("authenticated request did not reach the test origin")
+				}
+			})
+		}
+	})
+	if clientBin == "" {
+		t.Run("Cronet", func(t *testing.T) { t.Skip("set TUNX_NAIVE_BIN to a Cronet-enabled sing-box build") })
+		return
+	}
 	local := port()
 	clientProfile["inbounds"] = []sbInbound{{Type: "http", Listen: "127.0.0.1", ListenPort: local}}
 	clientData, err := json.Marshal(clientProfile)
@@ -260,10 +344,7 @@ func TestNaiveLoopback(t *testing.T) {
 	if err := os.WriteFile(clientPath, clientData, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	launch("server", caddyBin, naive.Args(serverPath), cfg.Ports[config.ProtoNVPT])
 	launch("client", clientBin, []string{"run", "-c", clientPath}, local)
-	dst := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "naive-ok") }))
-	defer dst.Close()
 	tr := &http.Transport{Proxy: http.ProxyURL(&url.URL{Scheme: "http", Host: (&net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: local}).String()})}
 	defer tr.CloseIdleConnections()
 	resp, err := (&http.Client{Transport: tr, Timeout: 6 * time.Second}).Get(dst.URL)

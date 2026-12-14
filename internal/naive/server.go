@@ -116,14 +116,7 @@ func BuildConfig(cfg *config.Config, cert, key string, bridge *Bridge) (string, 
 	if port < 1 || port > 65535 {
 		return "", fmt.Errorf("invalid naive port: %d", port)
 	}
-	user := strings.TrimSpace(cfg.Usernames[config.ProtoNVPT])
-	if user == "" {
-		user = cfg.UUID
-	}
-	pass := strings.TrimSpace(cfg.Passwords[config.ProtoNVPT])
-	if pass == "" {
-		pass = cfg.UUID
-	}
+	user, pass := Credentials(cfg)
 	if user == "" || pass == "" {
 		return "", fmt.Errorf("naive username and password must not be empty")
 	}
@@ -175,6 +168,17 @@ func BuildConfig(cfg *config.Config, cert, key string, bridge *Bridge) (string, 
 	b.WriteString("\t}\n")
 	b.WriteString("}\n")
 	return b.String(), nil
+}
+
+// Credentials keeps exported client credentials aligned with Caddy's values.
+func Credentials(cfg *config.Config) (string, string) {
+	value := func(s string) string {
+		if s = strings.TrimSpace(s); s == "" {
+			return cfg.UUID
+		}
+		return s
+	}
+	return value(cfg.Usernames[config.ProtoNVPT]), value(cfg.Passwords[config.ProtoNVPT])
 }
 
 func caddyQuote(value string) string {

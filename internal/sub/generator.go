@@ -73,14 +73,8 @@ func Generate(
 	}
 	tlsSNI := certSNI(cert, cfg.RealitySNI)
 	if cfg.Ports[config.ProtoNVPT] > 0 {
-		if strings.Contains(tlsSNI, "*") {
-			return "", fmt.Errorf(
-				"Naive TLS server name %q must be a concrete hostname covered by the certificate; set --sni",
-				tlsSNI,
-			)
-		}
-		if err := cert.VerifyHostname(tlsSNI); err != nil {
-			return "", fmt.Errorf("Naive TLS server name: %w", err)
+		if err := ValidateNaiveTLS(cert, cfg.RealitySNI); err != nil {
+			return "", err
 		}
 		// Never embed the source file: it may also contain a private key.
 		naiveCert = string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Raw}))
@@ -159,6 +153,21 @@ func sbTLS(sni, b64Pin string, alpn []string) *sbTLSConfig {
 		t.CertificatePublicKeySHA256 = []string{b64Pin}
 	}
 	return t
+}
+
+// ValidateNaiveTLS checks the same identity before service startup and subscription export.
+func ValidateNaiveTLS(cert *x509.Certificate, fallback string) error {
+	if cert == nil {
+		return fmt.Errorf("missing Naive TLS certificate")
+	}
+	name := certSNI(cert, fallback)
+	if strings.Contains(name, "*") {
+		return fmt.Errorf("Naive TLS server name %q must be a concrete hostname covered by the certificate; set --sni", name)
+	}
+	if err := cert.VerifyHostname(name); err != nil {
+		return fmt.Errorf("Naive TLS server name: %w", err)
+	}
+	return nil
 }
 
 func certSNI(cert *x509.Certificate, fallback string) string {
