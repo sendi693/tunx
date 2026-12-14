@@ -17,6 +17,7 @@ var topLevelCommands = []string{
 	"up",
 	"status",
 	"restart",
+	"renew",
 	"down",
 	"upgrade",
 	"firewall",

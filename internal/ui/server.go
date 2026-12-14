@@ -326,6 +326,7 @@ func NewHandlerWithToken(
 			if fc.TLSKey == "" && existing.TLSKey != "" {
 				fc.TLSKey = existing.TLSKey
 			}
+			fc.ACME, fc.DisableRenewal = existing.ACME, existing.DisableRenewal
 		}
 
 		cfg, err := config.InitializeFromEnv()

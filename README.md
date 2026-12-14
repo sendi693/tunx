@@ -157,6 +157,20 @@ source <(tunx completion bash)
 
 For `zsh` or `fish`, replace `bash` with `zsh` or `fish` (or run `tunx completion install` to auto-detect `$SHELL`).
 
+## Certificate renewal
+
+Run `tunx up` once after upgrading to enable the daily `tunx-renew` service for managed TLS deployments. It checks on startup and every 24 hours. Root installations use systemd or OpenRC when available. Detached installations, including non-root deployments, need `tunx restart` after a reboot. Use `tunx renew` for an immediate due check, `tunx up --auto-renew=false` to disable the background service, or `tunx up --auto-renew=true` to re-enable it. `tunx down` stops the worker. The last background check is recorded in `~/.tunx/renewal.log`. Keep `renewal.json` and backups private because they contain subscription credentials.
+
+Self-signed certificates rotate when 14 days or less remain. Manual `--tls-cert` and `--tls-key` files remain externally managed. During scheduled renewal tunx stages the new subscription files, replaces the certificate and key, and restarts running TLS consumers. Connections may briefly drop. If activation reports failure tunx restores the previous files and retries the affected services. Refresh clients after rotation, especially profiles that embed the certificate or a pin. Local file regeneration cannot update offline clients.
+
+For public certificates install Certbot on the server and use a domain you control. Review the [Let's Encrypt subscriber agreement](https://letsencrypt.org/repository/) before using the agreement flag. The following example opts into ACME for an existing TLS deployment.
+
+```bash
+tunx up --acme-domain node.example.org --acme-email admin@example.org --acme-agree-tos
+```
+
+Point DNS at the server and allow inbound TCP 80. Standalone HTTP-01 requires a free port 80 and permission to bind it. For an existing HTTP server or non-root setup add `--acme-webroot /var/www/site` and ensure that user can write challenge files served at `/.well-known/acme-challenge/`. Certbot decides when to renew using its own renewal window. Its account, working files and logs live under `~/.tunx/acme/`. Use `--tls-cert off --tls-key off` when switching from manual files. Use `tunx up --acme-domain off` to return to self-signed certificates. ACME issuance sends the domain and account details to the CA.
+
 ## NaiveProxy
 
 Before starting services, `tunx up` checks the TLS name selected for Naive subscriptions even when subscription serving is disabled. It warns on stderr when the certificate expires within 14 days. This check runs during deployment only. After replacing the certificate and key, run `tunx up` and refresh client subscriptions. Naive usernames and passwords have surrounding whitespace removed consistently on the server and in exported profiles.

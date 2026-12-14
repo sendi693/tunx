@@ -207,7 +207,7 @@ func TestStopAllProcessMatchingExcludesSelfAndTunx(t *testing.T) {
 		t.Fatalf("matched PIDs = %v, want %v", matched, want)
 	}
 
-	wantServices := []string{"xr", "sb", "tunx-hy2", "snell", "tunx-naive", "argo", "tunx-sub"}
+	wantServices := []string{"tunx-renew", "xr", "sb", "tunx-hy2", "snell", "tunx-naive", "argo", "tunx-sub"}
 	if !reflect.DeepEqual(managedServices, wantServices) {
 		t.Fatalf("managedServices = %v, want %v", managedServices, wantServices)
 	}

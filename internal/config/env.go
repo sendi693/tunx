@@ -70,6 +70,8 @@ type Config struct {
 	RealitySNI      string
 	TLSCert         string
 	TLSKey          string
+	ACME            *ACMEConfig
+	DisableRenewal  bool
 	CDNDomain       string
 	CFIPs           []string
 	ALNS            bool
@@ -113,6 +115,9 @@ type Config struct {
 // CertPath returns the configured custom TLS certificate path, or the default
 // self-signed certificate path under BaseDir.
 func (c *Config) CertPath() string {
+	if c != nil && c.ACME != nil {
+		return filepath.Join(c.BaseDir, "managed-"+c.ACME.Domain+".crt")
+	}
 	if c != nil && strings.TrimSpace(c.TLSCert) != "" {
 		return strings.TrimSpace(c.TLSCert)
 	}
@@ -125,6 +130,9 @@ func (c *Config) CertPath() string {
 // KeyPath returns the configured custom TLS private key path, or the default
 // self-signed key path under BaseDir.
 func (c *Config) KeyPath() string {
+	if c != nil && c.ACME != nil {
+		return filepath.Join(c.BaseDir, "managed-"+c.ACME.Domain+".key")
+	}
 	if c != nil && strings.TrimSpace(c.TLSKey) != "" {
 		return strings.TrimSpace(c.TLSKey)
 	}
@@ -410,6 +418,9 @@ func ValidateConfig(c *Config) error {
 	}
 	if (strings.TrimSpace(c.TLSCert) == "") != (strings.TrimSpace(c.TLSKey) == "") {
 		return fmt.Errorf("tls_cert and tls_key must both be set")
+	}
+	if err := c.ValidateACME(); err != nil {
+		return err
 	}
 	if c.IPExport != "" && c.IPExport != "4" && c.IPExport != "6" {
 		return fmt.Errorf("unsupported ip export stack %q (use 4, 6, or empty)", c.IPExport)

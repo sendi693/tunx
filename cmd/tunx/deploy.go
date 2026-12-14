@@ -23,6 +23,11 @@ import (
 )
 
 func deployConfig(ctx context.Context, cfg *config.Config) error {
+	lock, err := lockDeployment(cfg.BaseDir)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
 	hy2Bridge, err := hysteria.NewBridge(cfg)
 	if err != nil {
 		return err
@@ -71,7 +76,7 @@ func deployConfig(ctx context.Context, cfg *config.Config) error {
 	})
 	goTask(func() error {
 		var err error
-		certPath, keyPath, err = core.ResolveTLSCert(cfg.BaseDir, cfg.TLSCert, cfg.TLSKey, cfg.RealitySNI)
+		certPath, keyPath, err = deploymentTLS(ctx, cfg)
 		return err
 	})
 	if (cfg.WarpPolicy.SingboxEnabled || cfg.WarpPolicy.XrayEnabled) && cfg.WarpPriv == "" {
@@ -332,6 +337,9 @@ func deployConfig(ctx context.Context, cfg *config.Config) error {
 		fmt.Printf("[OK] Subscription server started on :%d (%s)\n", cfg.SubPort, cfg.SubDir)
 	} else {
 		core.StopService("tunx-sub", "serve-sub")
+	}
+	if err := configureRenewal(cfg, serverIP, xrKeys, sbKeys); err != nil {
+		return err
 	}
 	fmt.Println()
 	if platform.InteractiveOutput(os.Stdout) {

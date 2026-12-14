@@ -524,7 +524,12 @@ func startService(name, binPath string, args, extraEnv []string, realtime bool) 
 	// Detached services lack a service manager to release the old UDP listener
 	// during a sing-box to native Hysteria2 migration or a repeated deploy.
 	switch name {
-	case "sb":
+	case "tunx-renew":
+		if len(args) != 2 || args[1] == "" {
+			return fmt.Errorf("missing renewal directory")
+		}
+		killProcessesByPattern(" renew-daemon "+args[1], os.Getpid())
+	case "sb", "xr":
 		killProcessesByPattern(binPath+" run -c ", os.Getpid())
 	case "tunx-hy2":
 		killProcessesByPattern(binPath+" server ", os.Getpid())
@@ -534,7 +539,7 @@ func startService(name, binPath string, args, extraEnv []string, realtime bool) 
 	return startDetached(spec.BinPath, spec.Args, extraEnv)
 }
 
-var managedServices = []string{"xr", "sb", "tunx-hy2", "snell", "tunx-naive", "argo", "tunx-sub"}
+var managedServices = []string{"tunx-renew", "xr", "sb", "tunx-hy2", "snell", "tunx-naive", "argo", "tunx-sub"}
 
 // StopService stops a single managed service across systemd, OpenRC, and background processes.
 func StopService(svcName, procPattern string) {
@@ -577,6 +582,7 @@ func stopOpenRCService(svc string) {
 
 func stopProcessPatterns(baseDir string) []string {
 	return []string{
+		" renew-daemon " + baseDir,
 		filepath.Join(baseDir, "xray"),
 		filepath.Join(baseDir, "sing-box"),
 		filepath.Join(baseDir, "hysteria2"),
@@ -681,6 +687,7 @@ type ServiceDescriptor struct {
 // ManagedServiceDescriptors returns the canonical list of tunx services for baseDir.
 func ManagedServiceDescriptors(baseDir string) []ServiceDescriptor {
 	return []ServiceDescriptor{
+		{Key: "renew", Label: "cert-renew", Unit: "tunx-renew", Pattern: " renew-daemon " + baseDir},
 		{Key: "xray", Label: "xray", Unit: "xr", Pattern: filepath.Join(baseDir, "xray")},
 		{Key: "singbox", Label: "sing-box", Unit: "sb", Pattern: filepath.Join(baseDir, "sing-box")},
 		{Key: "hysteria2", Label: "hysteria2", Unit: "tunx-hy2", Pattern: filepath.Join(baseDir, "hysteria2")},

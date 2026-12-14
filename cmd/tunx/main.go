@@ -56,6 +56,10 @@ func main() {
 		runUp(args)
 	case "status", "list":
 		runStatus(args)
+	case "renew", "renew-daemon":
+		ctx, stop := signalContext()
+		defer stop()
+		fatalIf(runRenewal(ctx, cmd == "renew-daemon"))
 	case "down":
 		runDown()
 	case "restart", "res":
@@ -116,6 +120,7 @@ Usage:
   tunx up [flags]               Apply ~/.tunx/tunx.json (or flags) and start services
   tunx status [--qr]            Show running services, node links, and optional QR codes
   tunx restart                  Restart all deployed services
+  tunx renew                    Check managed certificates and renew if due
   tunx down                     Stop all running services (keep configs)
   tunx upgrade [core]           Upgrade xray, sing-box, hysteria2, snell, caddy, cloudflared (or installed cores if omitted)
   tunx firewall <action> <port> Manage a per-IP TCP connection rate limit (add, status, remove)
@@ -251,29 +256,31 @@ func runInit() {
 }
 
 type upFlags struct {
-	protoFlags      map[config.ProtoKey]*int
-	snellMode       *string
-	snellDNSPref    *string
-	subPort         *int
-	subOff          *bool
-	sni             *string
-	tlsCert         *string
-	tlsKey          *string
-	warp            *string
-	name            *string
-	hyPorts         *string
-	hyObfs          *string
-	ipExp           *string
-	vlessEnc        *bool
-	noVlessEnc      *bool
-	hy2BlockPrivate *bool
-	hy2Realtime     *bool
-	argo            *string
-	argoDomain      *string
-	argoToken       *string
-	argoUDP         *bool
-	cfip            *string
-	showQR          *bool
+	protoFlags                         map[config.ProtoKey]*int
+	snellMode                          *string
+	snellDNSPref                       *string
+	subPort                            *int
+	subOff                             *bool
+	sni                                *string
+	tlsCert                            *string
+	tlsKey                             *string
+	acmeDomain, acmeEmail, acmeWebroot *string
+	agreeTOS, autoRenew                *bool
+	warp                               *string
+	name                               *string
+	hyPorts                            *string
+	hyObfs                             *string
+	ipExp                              *string
+	vlessEnc                           *bool
+	noVlessEnc                         *bool
+	hy2BlockPrivate                    *bool
+	hy2Realtime                        *bool
+	argo                               *string
+	argoDomain                         *string
+	argoToken                          *string
+	argoUDP                            *bool
+	cfip                               *string
+	showQR                             *bool
 }
 
 func newUpFlagSet(cfg *config.Config) (*flag.FlagSet, *upFlags) {
@@ -298,6 +305,11 @@ func newUpFlagSet(cfg *config.Config) (*flag.FlagSet, *upFlags) {
 	f.subOff = fs.Bool("sub-off", false, "Disable HTTP subscription server")
 	f.sni = fs.String("sni", "", "Reality SNI domain")
 	f.tlsCert = fs.String("tls-cert", "", "Custom PEM TLS certificate chain path (or 'off' to revert to self-signed)")
+	f.acmeDomain = fs.String("acme-domain", "", "Let's Encrypt DNS name or off")
+	f.acmeEmail = fs.String("acme-email", "", "ACME contact email")
+	f.acmeWebroot = fs.String("acme-webroot", "", "Existing HTTP webroot (default standalone HTTP-01)")
+	f.agreeTOS = fs.Bool("acme-agree-tos", false, "Accept Let's Encrypt terms for this ACME account")
+	f.autoRenew = fs.Bool("auto-renew", !cfg.DisableRenewal, "Check managed TLS certificates daily")
 	f.tlsKey = fs.String("tls-key", "", "Custom PEM TLS private key path (or 'off' to revert to self-signed)")
 	f.warp = fs.String("warp", "", "WARP routing mode (e.g. s, x, sx, s4x6)")
 	f.name = fs.String("name", "", "Node name prefix")
@@ -403,6 +415,26 @@ func runUp(args []string) {
 	}
 	visited := make(map[string]bool)
 	fs.Visit(func(f *flag.Flag) { visited[f.Name] = true })
+	cfg.DisableRenewal = !*fl.autoRenew
+	if visited["acme-domain"] && isClearOption(*fl.acmeDomain) {
+		cfg.ACME = nil
+	} else if visited["acme-domain"] || visited["acme-email"] || visited["acme-webroot"] || visited["acme-agree-tos"] {
+		if cfg.ACME == nil {
+			cfg.ACME = &config.ACMEConfig{}
+		}
+		if visited["acme-domain"] {
+			cfg.ACME.Domain = strings.ToLower(strings.TrimSpace(*fl.acmeDomain))
+		}
+		if visited["acme-email"] {
+			cfg.ACME.Email = strings.TrimSpace(*fl.acmeEmail)
+		}
+		if visited["acme-webroot"] {
+			cfg.ACME.Webroot = *fl.acmeWebroot
+		}
+		if visited["acme-agree-tos"] {
+			cfg.ACME.AgreeTOS = *fl.agreeTOS
+		}
+	}
 
 	for _, spec := range config.AllProtocolSpecs {
 		if !visited[spec.CLIFlag] {
@@ -673,6 +705,9 @@ func printSummaryQRContent(content string) {
 func runDown() {
 	baseDir, err := config.BaseDir()
 	fatalIf(err)
+	lock, err := lockDeployment(baseDir)
+	fatalIf(err)
+	defer lock.Close()
 	core.ClearHY2PortHopping()
 	core.StopAll(baseDir)
 	fmt.Println("[OK] All tunx services stopped.")
@@ -686,6 +721,11 @@ func runRestart() {
 }
 
 func restartServices(baseDir string) error {
+	lock, err := lockDeployment(baseDir)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
 	core.StopAll(baseDir)
 
 	xrBin := filepath.Join(baseDir, "xray")
@@ -746,6 +786,13 @@ func restartServices(baseDir string) error {
 					return err
 				}
 			}
+		}
+	}
+	if fcErr == nil && !fc.DisableRenewal {
+		if _, err := os.Stat(filepath.Join(baseDir, renewalFile)); err == nil {
+			return startRenewal(baseDir)
+		} else if !os.IsNotExist(err) {
+			return err
 		}
 	}
 	return nil
@@ -868,6 +915,9 @@ func runUninstall(args []string, force bool) {
 			return
 		}
 	}
+	lock, err := lockDeployment(baseDir)
+	fatalIf(err)
+	defer lock.Close()
 	core.ClearHY2PortHopping()
 	core.StopAll(baseDir)
 	fatalIf(os.RemoveAll(baseDir))
@@ -959,6 +1009,11 @@ func runUI(args []string) {
 			return restartServices(baseDir)
 		},
 		Stop: func(baseDir string) error {
+			lock, err := lockDeployment(baseDir)
+			if err != nil {
+				return err
+			}
+			defer lock.Close()
 			core.ClearHY2PortHopping()
 			core.StopAll(baseDir)
 			return nil

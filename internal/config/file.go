@@ -27,6 +27,8 @@ type FileConfig struct {
 	RealitySNI      string      `json:"reality_sni,omitempty"`
 	TLSCert         string      `json:"tls_cert,omitempty"`
 	TLSKey          string      `json:"tls_key,omitempty"`
+	ACME            *ACMEConfig `json:"acme,omitempty"`
+	DisableRenewal  bool        `json:"disable_renewal,omitempty"`
 	Warp            string      `json:"warp,omitempty"`
 	HY2JumpPorts    string      `json:"hy2_jump_ports,omitempty"`
 	HY2Obfs         string      `json:"hy2_obfs,omitempty"`
@@ -128,6 +130,8 @@ func SaveToFile(c *Config) error {
 		RealitySNI:      c.RealitySNI,
 		TLSCert:         strings.TrimSpace(c.TLSCert),
 		TLSKey:          strings.TrimSpace(c.TLSKey),
+		ACME:            c.ACME,
+		DisableRenewal:  c.DisableRenewal,
 		Warp:            c.WarpRaw,
 		HY2JumpPorts:    c.HYJumpPort,
 		HY2Obfs:         c.HY2Obfs,
@@ -219,6 +223,7 @@ func ApplyFileConfig(c *Config, fc *FileConfig) error {
 	if os.Getenv("tls_key") == "" && fc.TLSKey != "" {
 		c.TLSKey = strings.TrimSpace(fc.TLSKey)
 	}
+	c.ACME, c.DisableRenewal = fc.ACME, fc.DisableRenewal
 	if os.Getenv("warp") == "" && fc.Warp != "" {
 		c.WarpRaw = strings.TrimSpace(fc.Warp)
 		c.WarpPolicy = ParseWarpPolicy(c.WarpRaw)
