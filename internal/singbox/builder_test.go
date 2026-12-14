@@ -148,8 +148,8 @@ func TestBuildConfigAllProtocolsAndWarp(t *testing.T) {
 	}
 
 	doc := BuildConfig(cfg, keys, "/tmp/cert.crt", "/tmp/private.key")
-	if len(doc.Inbounds) != 12 {
-		t.Fatalf("expected 12 inbounds, got %d", len(doc.Inbounds))
+	if len(doc.Inbounds) != 11 {
+		t.Fatalf("expected 11 inbounds, got %d", len(doc.Inbounds))
 	}
 	if len(doc.Endpoints) != 1 || doc.Endpoints[0].Tag != "warp-out" {
 		t.Fatalf("expected wireguard warp-out endpoint, got %+v", doc.Endpoints)
@@ -174,7 +174,7 @@ func TestBuildConfigAllProtocolsAndWarp(t *testing.T) {
 	if err := json.Unmarshal(raw, &roundTrip); err != nil {
 		t.Fatalf("round-trip unmarshal failed: %v", err)
 	}
-	if len(roundTrip.Inbounds) != 12 || len(roundTrip.Endpoints) != 1 {
+	if len(roundTrip.Inbounds) != 11 || len(roundTrip.Endpoints) != 1 {
 		t.Fatalf(
 			"round-trip mismatch: inbounds=%d endpoints=%d",
 			len(roundTrip.Inbounds),
@@ -195,6 +195,9 @@ func TestBuildConfigAllProtocolsAndWarp(t *testing.T) {
 	for _, ib := range doc.Inbounds {
 		if ib.Type == "hysteria2" {
 			t.Fatal("duplicate HY2 listener")
+		}
+		if ib.Type == "naive" {
+			t.Fatal("naive must run as a standalone Caddy server, not in sing-box")
 		}
 	}
 

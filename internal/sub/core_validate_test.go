@@ -21,6 +21,7 @@ import (
 
 	"tunx/internal/config"
 	"tunx/internal/core"
+	"tunx/internal/naive"
 	"tunx/internal/singbox"
 	"tunx/internal/xray"
 
@@ -33,6 +34,7 @@ type coreValidationFixture struct {
 	keyPath     string
 	sbServerCfg string
 	xrServerCfg string
+	naiveCfg    string
 	sbClientCfg string
 	clashCfg    string
 }
@@ -223,6 +225,17 @@ func buildCoreValidationFixture(t *testing.T) coreValidationFixture {
 	if _, err := Generate(cfg, xrKeys, sbKeys, "203.0.113.10"); err != nil {
 		t.Fatalf("sub.Generate failed: %v", err)
 	}
+	if err := naive.EnsureCoverSite(tmp); err != nil {
+		t.Fatalf("naive.EnsureCoverSite failed: %v", err)
+	}
+	naiveText, err := naive.BuildConfig(cfg, certPath, keyPath, nil)
+	if err != nil {
+		t.Fatalf("naive.BuildConfig failed: %v", err)
+	}
+	naiveCfg := filepath.Join(tmp, naive.ConfigFileName)
+	if err := config.WriteFileAtomic(naiveCfg, []byte(naiveText), 0o600); err != nil {
+		t.Fatalf("write naive config: %v", err)
+	}
 
 	subTokenDir := filepath.Join(cfg.SubDir, cfg.SubID)
 	return coreValidationFixture{
@@ -231,6 +244,7 @@ func buildCoreValidationFixture(t *testing.T) coreValidationFixture {
 		keyPath:     keyPath,
 		sbServerCfg: sbServerCfg,
 		xrServerCfg: xrServerCfg,
+		naiveCfg:    naiveCfg,
 		sbClientCfg: filepath.Join(subTokenDir, "singbox.json"),
 		clashCfg:    filepath.Join(subTokenDir, "clash.yaml"),
 	}
@@ -280,15 +294,22 @@ func TestCoreValidationFixtureGeneration(t *testing.T) {
 	if !ok || len(sbInbounds) == 0 {
 		t.Fatalf("sb.json missing inbounds")
 	}
-	hasNaiveInbound := false
-	for _, item := range sbInbounds {
-		if inb, ok := item.(map[string]any); ok && inb["type"] == "naive" && inb["tag"] == "naive-sb" {
-			hasNaiveInbound = true
-			break
-		}
+	if strings.Contains(string(sbRaw), `"type": "naive"`) {
+		t.Fatalf("sb.json must not contain a naive inbound")
 	}
-	if !hasNaiveInbound {
-		t.Fatalf("sb.json missing naive inbound")
+	naiveRaw, err := os.ReadFile(f.naiveCfg)
+	if err != nil {
+		t.Fatalf("read naive.caddyfile: %v", err)
+	}
+	for _, want := range []string{
+		"forward_proxy",
+		`basic_auth "naiveuser" "naivepass"`,
+		"probe_resistance",
+		"file_server",
+	} {
+		if !strings.Contains(string(naiveRaw), want) {
+			t.Fatalf("naive.caddyfile missing %q:\n%s", want, naiveRaw)
+		}
 	}
 
 	// Verify xr.json
@@ -395,6 +416,17 @@ func TestValidateSingboxServerConfig(t *testing.T) {
 			"sing-box check reported deprecation warning for server config:\n%s",
 			string(out),
 		)
+	}
+}
+
+func TestValidateNaiveCaddyConfig(t *testing.T) {
+	bin := requireCoreBin(t, "TUNX_CADDY_BIN")
+	f := buildCoreValidationFixture(t)
+
+	cmd := exec.Command(bin, "validate", "--config", f.naiveCfg, "--adapter", "caddyfile")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("caddy validate failed for %s: %v\n%s", f.naiveCfg, err, string(out))
 	}
 }
 

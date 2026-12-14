@@ -1,6 +1,7 @@
 package core
 
 import (
+	"archive/tar"
 	"archive/zip"
 	"bytes"
 	"crypto/sha256"
@@ -11,6 +12,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+
+	"github.com/ulikunitz/xz"
 )
 
 func TestCoreUpgradeAndRollback(t *testing.T) {
@@ -233,5 +236,53 @@ func TestHysteria2InstallAndRollback(t *testing.T) {
 	}
 	if data, err := os.ReadFile(path); err != nil || string(data) != "old" {
 		t.Fatal("rollback failed")
+	}
+}
+
+func TestEnsureCaddyExtractsTarXz(t *testing.T) {
+	content := "#!/bin/sh\n# caddy fixture\n"
+	var archive bytes.Buffer
+	xw, err := xz.NewWriter(&archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tw := tar.NewWriter(xw)
+	if err := tw.WriteHeader(&tar.Header{
+		Name: "caddy-forwardproxy-naive/caddy",
+		Mode: 0o755,
+		Size: int64(len(content)),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tw.Write([]byte(content)); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := xw.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	sum := sha256.Sum256(archive.Bytes())
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(archive.Bytes())
+	}))
+	defer srv.Close()
+	baseDir := t.TempDir()
+	t.Setenv("TUNX_CADDY_URL", srv.URL+"/caddy-forwardproxy-naive.tar.xz")
+	t.Setenv("TUNX_CADDY_SHA256", hex.EncodeToString(sum[:]))
+	t.Setenv("TUNX_ALLOW_UNVERIFIED", "")
+
+	binPath, err := EnsureCaddy(baseDir, false)
+	if err != nil {
+		t.Fatalf("EnsureCaddy failed: %v", err)
+	}
+	if binPath != filepath.Join(baseDir, "caddy") {
+		t.Fatalf("binary path = %q", binPath)
+	}
+	got, err := os.ReadFile(binPath)
+	if err != nil || string(got) != content {
+		t.Fatalf("extracted Caddy binary = %q (err=%v)", got, err)
 	}
 }

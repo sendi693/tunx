@@ -19,7 +19,7 @@ import (
 
 	"tunx/internal/config"
 	"tunx/internal/core"
-	"tunx/internal/singbox"
+	"tunx/internal/naive"
 )
 
 func TestNaiveSubscriptions(t *testing.T) {
@@ -95,12 +95,76 @@ func TestNaiveSubscriptions(t *testing.T) {
 	}
 }
 
-// TestNaiveLoopback requires a Cronet-enabled client build. Only the generated
-// node and inbound are exercised, without downloading external routing data.
+func TestNaiveUsesCustomCertificateAndConcreteWildcardSNI(t *testing.T) {
+	customDir := t.TempDir()
+	certPath, keyPath, err := core.EnsureSelfSignedCert(customDir, "*.custom.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	certPEM, err := os.ReadFile(certPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	baseDir := t.TempDir()
+	cfg := &config.Config{
+		BaseDir:    baseDir,
+		SubDir:     filepath.Join(baseDir, "sub"),
+		SubID:      "test",
+		SubEnabled: true,
+		RealitySNI: "www.custom.example",
+		TLSCert:    certPath,
+		TLSKey:     keyPath,
+		Ports:      map[config.ProtoKey]int{config.ProtoNVPT: 11444},
+		Usernames:  map[config.ProtoKey]string{config.ProtoNVPT: "user"},
+		Passwords:  map[config.ProtoKey]string{config.ProtoNVPT: "pass"},
+	}
+	if _, err := Generate(cfg, nil, nil, "203.0.113.10"); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(cfg.SubDir, cfg.SubID, "singbox.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(raw, []byte("PRIVATE KEY")) {
+		t.Fatal("private key in subscription")
+	}
+	var doc sbClientConfig
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, ob := range doc.Outbounds {
+		if ob.Type != "naive" {
+			continue
+		}
+		found = true
+		if ob.TLS == nil || ob.TLS.ServerName != "www.custom.example" ||
+			ob.TLS.Certificate != string(certPEM) {
+			t.Fatalf("Naive did not use the custom certificate or concrete SNI: %#v", ob)
+		}
+	}
+	if !found {
+		t.Fatal("no Naive outbound")
+	}
+
+	// A wildcard-only certificate cannot provide a usable SNI on its own.
+	cfg.RealitySNI = ""
+	cfg.SubID = "wildcard"
+	if _, err := Generate(cfg, nil, nil, "203.0.113.10"); err == nil ||
+		!strings.Contains(err.Error(), "concrete hostname") {
+		t.Fatalf("expected wildcard SNI error, got %v", err)
+	}
+}
+
+// TestNaiveLoopback requires a Cronet-enabled sing-box client and a Caddy build
+// with the Naive forwardproxy module. Only the generated client node and server
+// Caddyfile are exercised, without downloading external routing data.
 func TestNaiveLoopback(t *testing.T) {
-	bin := os.Getenv("TUNX_NAIVE_BIN")
-	if bin == "" {
-		t.Skip("set TUNX_NAIVE_BIN to a Cronet-enabled sing-box build")
+	clientBin := os.Getenv("TUNX_NAIVE_BIN")
+	caddyBin := os.Getenv("TUNX_CADDY_BIN")
+	if clientBin == "" || caddyBin == "" {
+		t.Skip("set TUNX_NAIVE_BIN to a Cronet-enabled sing-box build and TUNX_CADDY_BIN to a Caddy forwardproxy build")
 	}
 	dir := t.TempDir()
 	cert, key, err := core.EnsureSelfSignedCert(dir, "naive.example.org")
@@ -127,30 +191,35 @@ func TestNaiveLoopback(t *testing.T) {
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		t.Fatal(err)
 	}
-	var naive sbOutbound
+	var naiveOutbound sbOutbound
 	for _, o := range doc.Outbounds {
 		if o.Type == "naive" {
-			naive = o
+			naiveOutbound = o
 		}
 	}
-	if naive.Type == "" {
+	if naiveOutbound.Type == "" {
 		t.Fatal("no Naive outbound")
 	}
-	server := singbox.BuildConfig(cfg, &singbox.Keys{}, cert, key).Inbounds[0]
-	server.Listen = "127.0.0.1"
+	if err := naive.EnsureCoverSite(dir); err != nil {
+		t.Fatal(err)
+	}
+	serverText, err := naive.BuildConfig(cfg, cert, key, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	serverPath := filepath.Join(dir, naive.ConfigFileName)
+	if err := os.WriteFile(serverPath, []byte(serverText), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	clientPath := filepath.Join(dir, "client.json")
+	clientProfile := map[string]any{
+		"outbounds": []sbOutbound{naiveOutbound},
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	launch := func(name string, profile any, port int) {
+	launch := func(name, binPath string, args []string, port int) {
 		t.Helper()
-		data, err := json.Marshal(profile)
-		if err != nil {
-			t.Fatal(err)
-		}
-		path := filepath.Join(dir, name+".json")
-		if err := os.WriteFile(path, data, 0600); err != nil {
-			t.Fatal(err)
-		}
-		cmd := exec.CommandContext(ctx, bin, "run", "-c", path)
+		cmd := exec.CommandContext(ctx, binPath, args...)
 		cmd.Dir = dir
 		var log bytes.Buffer
 		cmd.Stdout, cmd.Stderr = &log, &log
@@ -174,9 +243,17 @@ func TestNaiveLoopback(t *testing.T) {
 		}
 		t.Fatal(name + " did not start")
 	}
-	launch("server", map[string]any{"inbounds": []singbox.Inbound{server}}, server.ListenPort)
 	local := port()
-	launch("client", map[string]any{"inbounds": []sbInbound{{Type: "http", Listen: "127.0.0.1", ListenPort: local}}, "outbounds": []sbOutbound{naive}}, local)
+	clientProfile["inbounds"] = []sbInbound{{Type: "http", Listen: "127.0.0.1", ListenPort: local}}
+	clientData, err := json.Marshal(clientProfile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(clientPath, clientData, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	launch("server", caddyBin, naive.Args(serverPath), cfg.Ports[config.ProtoNVPT])
+	launch("client", clientBin, []string{"run", "-c", clientPath}, local)
 	dst := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "naive-ok") }))
 	defer dst.Close()
 	tr := &http.Transport{Proxy: http.ProxyURL(&url.URL{Scheme: "http", Host: (&net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: local}).String()})}

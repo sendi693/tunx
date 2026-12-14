@@ -13,6 +13,7 @@ import (
 	"tunx/internal/config"
 	"tunx/internal/core"
 	"tunx/internal/hysteria"
+	"tunx/internal/naive"
 	"tunx/internal/platform"
 	"tunx/internal/singbox"
 	"tunx/internal/snell"
@@ -22,7 +23,11 @@ import (
 )
 
 func deployConfig(ctx context.Context, cfg *config.Config) error {
-	bridge, err := hysteria.NewBridge(cfg)
+	hy2Bridge, err := hysteria.NewBridge(cfg)
+	if err != nil {
+		return err
+	}
+	naiveBridge, err := naive.NewBridge(cfg)
 	if err != nil {
 		return err
 	}
@@ -34,6 +39,7 @@ func deployConfig(ctx context.Context, cfg *config.Config) error {
 		xrBin    string
 		sbBin    string
 		snellBin string
+		caddyBin string
 		cfBin    string
 
 		wg      sync.WaitGroup
@@ -65,7 +71,7 @@ func deployConfig(ctx context.Context, cfg *config.Config) error {
 	})
 	goTask(func() error {
 		var err error
-		certPath, keyPath, err = core.EnsureSelfSignedCert(cfg.BaseDir, cfg.RealitySNI)
+		certPath, keyPath, err = core.ResolveTLSCert(cfg.BaseDir, cfg.TLSCert, cfg.TLSKey, cfg.RealitySNI)
 		return err
 	})
 	if (cfg.WarpPolicy.SingboxEnabled || cfg.WarpPolicy.XrayEnabled) && cfg.WarpPriv == "" {
@@ -100,7 +106,7 @@ func deployConfig(ctx context.Context, cfg *config.Config) error {
 			return err
 		})
 	}
-	if cfg.HasSingbox() || bridge != nil {
+	if cfg.HasSingbox() || hy2Bridge != nil || naiveBridge != nil {
 		goTask(func() error {
 			var err error
 			sbBin, err = core.EnsureSingbox(cfg.BaseDir, false)
@@ -111,6 +117,13 @@ func deployConfig(ctx context.Context, cfg *config.Config) error {
 		goTask(func() error {
 			var err error
 			snellBin, err = core.EnsureSnell(cfg.BaseDir, false)
+			return err
+		})
+	}
+	if cfg.HasNaive() {
+		goTask(func() error {
+			var err error
+			caddyBin, err = core.EnsureCaddy(cfg.BaseDir, false)
 			return err
 		})
 	}
@@ -161,30 +174,41 @@ func deployConfig(ctx context.Context, cfg *config.Config) error {
 	hyPath := filepath.Join(cfg.BaseDir, "hy2.yaml")
 	var hyDoc []byte
 	if cfg.HasHysteria2() {
-		hyDoc, err = hysteria.BuildConfig(cfg, certPath, keyPath, bridge)
+		hyDoc, err = hysteria.BuildConfig(cfg, certPath, keyPath, hy2Bridge)
 		if err != nil {
 			return err
 		}
 	}
 	var sbKeys *singbox.Keys
-	if cfg.HasSingbox() || bridge != nil {
+	if cfg.HasSingbox() || hy2Bridge != nil || naiveBridge != nil {
 		var err error
 		sbKeys, err = singbox.EnsureKeys(cfg, sbBin)
 		if err != nil {
 			return err
 		}
 		sbDoc := singbox.BuildConfig(cfg, sbKeys, certPath, keyPath)
-		if bridge != nil {
-			if len(sbDoc.Endpoints) == 0 {
-				return fmt.Errorf("missing WARP endpoint for Hysteria2")
-			}
+		var bridgeTags []string
+		if hy2Bridge != nil {
+			bridgeTags = append(bridgeTags, "hy2-warp")
 			sbDoc.Inbounds = append(sbDoc.Inbounds, singbox.Inbound{
-				Type: "socks", Tag: "hy2-warp", Listen: "127.0.0.1", ListenPort: bridge.Port,
-				Users: []singbox.User{{Username: hysteria.Username, Password: bridge.Password}},
+				Type: "socks", Tag: "hy2-warp", Listen: "127.0.0.1", ListenPort: hy2Bridge.Port,
+				Users: []singbox.User{{Username: hysteria.Username, Password: hy2Bridge.Password}},
 			})
+		}
+		if naiveBridge != nil {
+			bridgeTags = append(bridgeTags, "naive-warp")
+			sbDoc.Inbounds = append(sbDoc.Inbounds, singbox.Inbound{
+				Type: "socks", Tag: "naive-warp", Listen: "127.0.0.1", ListenPort: naiveBridge.Port,
+				Users: []singbox.User{{Username: naive.BridgeUsername, Password: naiveBridge.Password}},
+			})
+		}
+		if len(bridgeTags) > 0 {
+			if len(sbDoc.Endpoints) == 0 {
+				return fmt.Errorf("missing WARP endpoint for an independent core bridge")
+			}
 			for i, rule := range sbDoc.Route.Rules {
 				if rule.Action == "sniff" {
-					sbDoc.Route.Rules[i].Inbound = []string{"hy2-warp"}
+					sbDoc.Route.Rules[i].Inbound = bridgeTags
 					sbDoc.Route.Rules[i].Invert = true
 				}
 			}
@@ -238,6 +262,34 @@ func deployConfig(ctx context.Context, cfg *config.Config) error {
 	} else {
 		core.StopService("snell", filepath.Join(cfg.BaseDir, "snell-server"))
 		_ = os.Remove(filepath.Join(cfg.BaseDir, "snell.conf"))
+	}
+
+	if cfg.HasNaive() {
+		if err := naive.EnsureCoverSite(cfg.BaseDir); err != nil {
+			return err
+		}
+		naiveText, err := naive.BuildConfig(cfg, certPath, keyPath, naiveBridge)
+		if err != nil {
+			return err
+		}
+		naiveCfg, err := writeValidatedContent(
+			cfg.BaseDir,
+			naive.ConfigFileName,
+			[]byte(naiveText),
+			func(tmpPath string) error {
+				return core.ValidateConfig(caddyBin, tmpPath, "caddy")
+			},
+		)
+		if err != nil {
+			return err
+		}
+		if err := core.StartService("tunx-naive", caddyBin, naive.Args(naiveCfg)); err != nil {
+			return err
+		}
+		fmt.Println("[OK] Naive server (Caddy forwardproxy) started:", naiveCfg)
+	} else {
+		core.StopService("tunx-naive", filepath.Join(cfg.BaseDir, "caddy"))
+		_ = os.Remove(naive.ConfigPath(cfg.BaseDir))
 	}
 
 	if cfg.ArgoProto != "" {
@@ -362,7 +414,14 @@ func writeValidatedConfig(
 	if err != nil {
 		return "", err
 	}
-	data = append(data, '\n')
+	return writeValidatedContent(baseDir, fileName, append(data, '\n'), validate)
+}
+
+func writeValidatedContent(
+	baseDir, fileName string,
+	data []byte,
+	validate func(tmpPath string) error,
+) (string, error) {
 	if err := os.MkdirAll(baseDir, 0o700); err != nil {
 		return "", err
 	}

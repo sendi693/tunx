@@ -15,6 +15,8 @@ import (
 func TestWebUIApplyPreservesCLIFieldsAndRollsBackOnDeployError(t *testing.T) {
 	tmp := t.TempDir()
 	setTestHome(t, tmp)
+	t.Setenv("tls_cert", "")
+	t.Setenv("tls_key", "")
 	baseDir := filepath.Join(tmp, ".tunx")
 	if err := os.MkdirAll(baseDir, 0o700); err != nil {
 		t.Fatal(err)
@@ -34,6 +36,8 @@ func TestWebUIApplyPreservesCLIFieldsAndRollsBackOnDeployError(t *testing.T) {
 		ArgoProto:  "vwpt",
 		ArgoDomain: "ws.example.com",
 		ArgoToken:  "secret-argo-token",
+		TLSCert:    "/etc/tunx/fullchain.pem",
+		TLSKey:     "/etc/tunx/privkey.pem",
 		Ports:      map[config.ProtoKey]int{config.ProtoVWPT: 2086},
 	}
 	if err := config.SaveToFile(seed); err != nil {
@@ -69,6 +73,9 @@ func TestWebUIApplyPreservesCLIFieldsAndRollsBackOnDeployError(t *testing.T) {
 	}
 	if deployed.CDNDomain != "cdn.example.com" || !deployed.ALNS || len(deployed.CFIPs) != 1 || deployed.SubID != "custom-sub-token" {
 		t.Fatalf("expected CLI-only fields to be preserved, got %+v", deployed)
+	}
+	if deployed.TLSCert != "/etc/tunx/fullchain.pem" || deployed.TLSKey != "/etc/tunx/privkey.pem" {
+		t.Fatalf("expected custom TLS certificate paths to be preserved, got %+v", deployed)
 	}
 
 	// 2. Deploy failure must roll back tunx.json to previous state

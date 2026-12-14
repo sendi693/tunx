@@ -89,7 +89,7 @@ func TestNeedsAutoSNI(t *testing.T) {
 	) {
 		t.Fatal("expected false for non-TLS/non-Reality protocols")
 	}
-	for _, k := range []config.ProtoKey{config.ProtoVLPT, config.ProtoHYPT, config.ProtoTUPT, config.ProtoANPT} {
+	for _, k := range []config.ProtoKey{config.ProtoVLPT, config.ProtoHYPT, config.ProtoTUPT, config.ProtoANPT, config.ProtoNVPT} {
 		if !needsAutoSNI(
 			&config.Config{Ports: map[config.ProtoKey]int{k: 8443}},
 		) {

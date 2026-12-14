@@ -1,6 +1,6 @@
 # tunx
 
-A minimalist Go CLI for deploying and managing multi-protocol proxy nodes (`Xray-core`, `Sing-box`, `Hysteria2`, `Snell v6`, and `Cloudflared`) on Linux (`amd64` / `arm64`, root or non-root).
+A minimalist Go CLI for deploying and managing multi-protocol proxy nodes (`Xray-core`, `Sing-box`, `Hysteria2`, `Snell v6`, `Caddy NaiveProxy`, and `Cloudflared`) on Linux (`amd64` / `arm64`, root or non-root).
 
 ---
 
@@ -49,7 +49,7 @@ TUNX_REPO="sendi693/tunx" vlpt=443 hypt=8443 sub=y bash tunx.sh
 | `tunx down` | Stop all running services (keep configs) |
 | `tunx scan-sni` | Scan local `/24` subnet for Reality SNI candidates (TLS 1.3 + `h2`, non-CDN) |
 | `tunx ui [--listen addr]` | Start built-in Web Console (default `127.0.0.1:18081`; use via `ssh -L 18081:127.0.0.1:18081`) |
-| `tunx upgrade [core]` | Upgrade `xray`, `sing-box`, `hysteria2`, `snell`, or `cloudflared` (installed cores if omitted) |
+| `tunx upgrade [core]` | Upgrade `xray`, `sing-box`, `hysteria2`, `snell`, `caddy`, or `cloudflared` (installed cores if omitted) |
 | `tunx uninstall [--yes]` | Stop services and remove `~/.tunx` |
 | `tunx completion <bash\|zsh\|fish\|install>` | Generate or install shell Tab completion |
 | `tunx version` | Print CLI version |
@@ -75,7 +75,7 @@ TUNX_REPO="sendi693/tunx" vlpt=443 hypt=8443 sub=y bash tunx.sh
 | `--tuic` | `--tuic 9443` | TUIC v5 |
 | `--anytls` | `--anytls 10443` | AnyTLS |
 | `--any-reality` | `--any-reality 11443` | Any-Reality |
-| `--naive` | `--naive 11444` | NaiveProxy |
+| `--naive` | `--naive 11444` | NaiveProxy (standalone Caddy forwardproxy) |
 | `--shadowtls` | `--shadowtls 12442` | ShadowTLS v3 + Shadowsocks-2022 |
 | `--ss2022` | `--ss2022 12443` | Shadowsocks-2022 (`2022-blake3-aes-128-gcm`) |
 | `--socks5` | `--socks5 1080` | SOCKS5 |
@@ -85,6 +85,8 @@ TUNX_REPO="sendi693/tunx" vlpt=443 hypt=8443 sub=y bash tunx.sh
 | `--snell-mode` | `--snell-mode default` | Snell v6 transport mode (`default`, `unshaped`, `unsafe-raw`) |
 | `--snell-dns-ip-pref` | `--snell-dns-ip-pref default` | Snell v6 DNS IP preference (`default`, `prefer-ipv4`, `prefer-ipv6`, `ipv4-only`, `ipv6-only`) |
 | `--sni` | `--sni auto` | Reality SNI domain, or `auto` to scan `/24` neighbors |
+| `--tls-cert` | `--tls-cert /etc/letsencrypt/live/example.com/fullchain.pem` | Custom PEM TLS certificate chain for TLS-based protocols (or `off` to use the self-signed certificate) |
+| `--tls-key` | `--tls-key /etc/letsencrypt/live/example.com/privkey.pem` | Custom PEM TLS private key matching `--tls-cert` (or `off` to use the self-signed certificate) |
 | `--sub` / `--sub-off` | `--sub 18080` | Enable/disable built-in HTTP subscription server |
 | `--hy2-ports` | `--hy2-ports "20000:30000"` | Hysteria2 port hopping range (enabled by default as `20000:30000` with `60s` hop interval; pass `off` to disable) |
 | `--hy2-obfs` | `--hy2-obfs auto` | Enable Hysteria2 Salamander UDP obfuscation (`auto` or custom password) |
@@ -157,9 +159,15 @@ For `zsh` or `fish`, replace `bash` with `zsh` or `fish` (or run `tunx completio
 
 ## NaiveProxy
 
-Enable Naive with `tunx up --naive 11444`. The `singbox.json` profile includes the TLS server name, the public leaf certificate and UDP over TCP. Use a [Naive-capable sing-box build](https://sing-box.sagernet.org/configuration/outbound/naive/) with Cronet. Refresh the subscription after certificate renewal. Import profiles only from a trusted source.
+Enable Naive with `tunx up --naive 11444`. The server runs as `tunx-naive` using the official Caddy forwardproxy build (`~/.tunx/caddy` and `~/.tunx/naive.caddyfile`) and does not use sing-box unless the sing-box WARP policy is enabled. By default it serves a placeholder cover site from `~/.tunx/naive-www`; replace that directory with your own static site. The `singbox.json` profile includes the TLS server name, the public leaf certificate and UDP over TCP. Use a [Naive-capable sing-box build](https://sing-box.sagernet.org/configuration/outbound/naive/) with Cronet. Refresh the subscription after certificate renewal. Import profiles only from a trusted source.
+
+Run `tunx up` once after updating so an existing sing-box Naive listener is migrated to the standalone `tunx-naive` service. A `tunx restart` alone reuses the previous generated configuration.
+
+By default tunx generates a self-signed certificate under `~/.tunx` and embeds its public leaf certificate in `singbox.json`. For production, pass a certificate chain and private key with `--tls-cert` and `--tls-key` (or set `tls_cert` and `tls_key` in `~/.tunx/tunx.json` or the environment). The certificate must be currently valid and cover the selected server name. A wildcard certificate needs `--sni` set to a concrete host it covers. `--tls-cert off --tls-key off` returns to the generated self-signed certificate.
 
 The Base64 subscription (`sub`) uses `naive+https://` for v2rayN. The Shadowrocket subscription (`sr`) uses `http2://` with `peer` and `uot=1`. These links do not embed a trust anchor. For self-signed deployments, verify and trust the public certificate separately if supported, or use a publicly trusted certificate matching the server name. Clash/Mihomo profiles omit Naive.
+
+Use `tunx upgrade caddy` or `tunx rollback caddy`, followed by `tunx restart`, to maintain the server. The official `klzgrad/forwardproxy` release currently provides `linux/amd64` builds. On other architectures, set `TUNX_CADDY_URL` to a `.tar.xz` archive containing `caddy` and `TUNX_CADDY_SHA256` to its SHA-256; the binary must contain the Naive `http.forwardproxy` module. When `--warp s` is enabled, tunx starts sing-box only as an authenticated loopback SOCKS5 WARP bridge and configures Caddy to use it as its upstream.
 
 ## Standalone Hysteria 2
 

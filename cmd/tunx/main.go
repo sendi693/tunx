@@ -17,6 +17,7 @@ import (
 
 	"tunx/internal/config"
 	"tunx/internal/core"
+	"tunx/internal/naive"
 	"tunx/internal/platform"
 	"tunx/internal/qr"
 	"tunx/internal/reality"
@@ -65,7 +66,7 @@ func main() {
 		fatalIf(runFirewall(args))
 	case "rollback":
 		if len(args) != 1 {
-			fatalIf(fmt.Errorf("usage: tunx rollback <xray|sing-box|hysteria2|snell>"))
+			fatalIf(fmt.Errorf("usage: tunx rollback <xray|sing-box|hysteria2|snell|caddy>"))
 		}
 		baseDir, err := config.BaseDir()
 		fatalIf(err)
@@ -107,7 +108,7 @@ func main() {
 
 func printHelp() {
 	fmt.Print(
-		`tunx - Minimalist multi-core proxy manager (Xray-core + Sing-box + Hysteria2 + Snell + Cloudflared)
+		`tunx - Minimalist multi-core proxy manager (Xray-core + Sing-box + Hysteria2 + Snell + Caddy NaiveProxy + Cloudflared)
 
 Usage:
   tunx                          Interactive setup wizard (if no env vars set)
@@ -116,9 +117,9 @@ Usage:
   tunx status [--qr]            Show running services, node links, and optional QR codes
   tunx restart                  Restart all deployed services
   tunx down                     Stop all running services (keep configs)
-  tunx upgrade [core]           Upgrade xray, sing-box, hysteria2, snell, cloudflared (or installed cores if omitted)
+  tunx upgrade [core]           Upgrade xray, sing-box, hysteria2, snell, caddy, cloudflared (or installed cores if omitted)
   tunx firewall <action> <port> Manage a per-IP TCP connection rate limit (add, status, remove)
-  tunx rollback <core>          Restore previous xray, sing-box, hysteria2, or snell binary
+  tunx rollback <core>          Restore previous xray, sing-box, hysteria2, snell, or caddy binary
   tunx self-update              Download and atomically update the tunx binary
   tunx self-rollback            Restore previous tunx binary
   tunx backup [out-dir]         Archive ~/.tunx deployment to a .tar.gz snapshot
@@ -169,6 +170,7 @@ func runInit() {
 	promptPort("Hysteria2", config.ProtoHYPT, 8443)
 	promptPort("TUIC v5", config.ProtoTUPT, 0)
 	promptPort("AnyTLS", config.ProtoANPT, 0)
+	promptPort("NaiveProxy (Caddy forwardproxy)", config.ProtoNVPT, 0)
 	promptPort("VMess-WS", config.ProtoVMPT, 0)
 	promptPort("Shadowsocks-2022", config.ProtoSSPT, 0)
 	promptPort("Snell v6", config.ProtoSNPT, 0)
@@ -232,7 +234,7 @@ func runInit() {
 	fatalIf(config.SaveToFile(cfg))
 	fmt.Println("\nSaved config to:", config.ConfigFilePath(cfg.BaseDir))
 
-	if !cfg.HasXray() && !cfg.HasSingbox() && !cfg.HasHysteria2() && !cfg.HasSnell() {
+	if !cfg.HasXray() && !cfg.HasSingbox() && !cfg.HasHysteria2() && !cfg.HasSnell() && !cfg.HasNaive() {
 		fmt.Println(
 			"No protocols enabled, exiting. Run 'tunx init' anytime to reconfigure.",
 		)
@@ -255,6 +257,8 @@ type upFlags struct {
 	subPort         *int
 	subOff          *bool
 	sni             *string
+	tlsCert         *string
+	tlsKey          *string
 	warp            *string
 	name            *string
 	hyPorts         *string
@@ -293,6 +297,8 @@ func newUpFlagSet(cfg *config.Config) (*flag.FlagSet, *upFlags) {
 	f.subPort = fs.Int("sub", 0, "Enable HTTP subscription server on port")
 	f.subOff = fs.Bool("sub-off", false, "Disable HTTP subscription server")
 	f.sni = fs.String("sni", "", "Reality SNI domain")
+	f.tlsCert = fs.String("tls-cert", "", "Custom PEM TLS certificate chain path (or 'off' to revert to self-signed)")
+	f.tlsKey = fs.String("tls-key", "", "Custom PEM TLS private key path (or 'off' to revert to self-signed)")
 	f.warp = fs.String("warp", "", "WARP routing mode (e.g. s, x, sx, s4x6)")
 	f.name = fs.String("name", "", "Node name prefix")
 	f.hyPorts = fs.String(
@@ -438,6 +444,32 @@ func runUp(args []string) {
 			cfg.RealitySNI = *sni
 		}
 	}
+	if *fl.tlsCert != "" {
+		raw := strings.TrimSpace(*fl.tlsCert)
+		if isClearOption(raw) {
+			cfg.TLSCert = ""
+			if !visited["tls-key"] {
+				cfg.TLSKey = ""
+			}
+		} else {
+			abs, err := filepath.Abs(raw)
+			fatalIf(err)
+			cfg.TLSCert = abs
+		}
+	}
+	if *fl.tlsKey != "" {
+		raw := strings.TrimSpace(*fl.tlsKey)
+		if isClearOption(raw) {
+			cfg.TLSKey = ""
+			if !visited["tls-cert"] {
+				cfg.TLSCert = ""
+			}
+		} else {
+			abs, err := filepath.Abs(raw)
+			fatalIf(err)
+			cfg.TLSKey = abs
+		}
+	}
 	if *warp != "" {
 		cfg.WarpRaw = strings.TrimSpace(*warp)
 		cfg.WarpPolicy = config.ParseWarpPolicy(cfg.WarpRaw)
@@ -522,16 +554,14 @@ func runUp(args []string) {
 		cfg.ArgoUDP = *argoUDP
 	}
 	if *cfip != "" {
-		if strings.EqualFold(strings.TrimSpace(*cfip), "off") ||
-			strings.EqualFold(strings.TrimSpace(*cfip), "none") ||
-			strings.TrimSpace(*cfip) == "-" {
+		if isClearOption(*cfip) {
 			cfg.CFIPs = nil
 		} else {
 			cfg.CFIPs = strings.Fields(strings.ReplaceAll(*cfip, ",", " "))
 		}
 	}
 
-	if !cfg.HasXray() && !cfg.HasSingbox() && !cfg.HasHysteria2() && !cfg.HasSnell() {
+	if !cfg.HasXray() && !cfg.HasSingbox() && !cfg.HasHysteria2() && !cfg.HasSnell() && !cfg.HasNaive() {
 		fmt.Fprintln(
 			os.Stderr,
 			"Error: no protocols enabled. Run 'tunx init' or pass flags like 'tunx up --vless-reality 443 --hy2 8443 --sub 18080'.",
@@ -559,6 +589,11 @@ func runUp(args []string) {
 
 func needsAutoSNI(cfg *config.Config) bool {
 	return cfg.NeedsSNI()
+}
+
+func isClearOption(raw string) bool {
+	s := strings.TrimSpace(raw)
+	return strings.EqualFold(s, "off") || strings.EqualFold(s, "none") || s == "-"
 }
 
 func runStatus(args []string) {
@@ -682,6 +717,13 @@ func restartServices(baseDir string) error {
 			return err
 		}
 	}
+	caddyBin := filepath.Join(baseDir, "caddy")
+	caddyCfg := filepath.Join(baseDir, naive.ConfigFileName)
+	if _, err := os.Stat(caddyCfg); err == nil {
+		if err := core.StartService("tunx-naive", caddyBin, naive.Args(caddyCfg)); err != nil {
+			return err
+		}
+	}
 	if fcErr == nil {
 		cfg := &config.Config{
 			BaseDir: baseDir,
@@ -714,7 +756,7 @@ func runUpgrade(args []string) {
 	if len(targets) == 0 {
 		baseDir, err := config.BaseDir()
 		fatalIf(err)
-		for _, name := range []string{"xray", "sing-box", "hysteria2", "snell-server", "cloudflared"} {
+		for _, name := range []string{"xray", "sing-box", "hysteria2", "snell-server", "caddy", "cloudflared"} {
 			if _, err := os.Stat(filepath.Join(baseDir, name)); err == nil {
 				targets = append(targets, name)
 			} else if !os.IsNotExist(err) {
@@ -872,8 +914,14 @@ func upgradeCore(kind string) error {
 			return err
 		}
 		fmt.Println("[OK] Snell binary ready on disk. Restart to activate:", p)
+	case "caddy", "naive":
+		p, err := core.EnsureCaddy(baseDir, true)
+		if err != nil {
+			return err
+		}
+		fmt.Println("[OK] Naive server (Caddy forwardproxy) binary ready on disk. Restart to activate:", p)
 	default:
-		return fmt.Errorf("unknown core %q (supported: xray, sing-box, hysteria2, snell, cloudflared)", kind)
+		return fmt.Errorf("unknown core %q (supported: xray, sing-box, hysteria2, snell, caddy, cloudflared)", kind)
 	}
 	return nil
 }

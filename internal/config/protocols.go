@@ -36,7 +36,7 @@ var AllProtocolSpecs = []ProtocolSpec{
 	{Key: ProtoTUPT, FriendlyName: "tuic", CLIFlag: "tuic", Description: "TUIC v5 port", Core: "sing-box", NeedsSNI: true, NeedsPass: true},
 	{Key: ProtoANPT, FriendlyName: "anytls", CLIFlag: "anytls", Description: "AnyTLS port", Core: "sing-box", NeedsSNI: true, NeedsPass: true},
 	{Key: ProtoARPT, FriendlyName: "any_reality", CLIFlag: "any-reality", Description: "Any-Reality port", Core: "sing-box", NeedsSNI: true, NeedsPass: true},
-	{Key: ProtoNVPT, FriendlyName: "naive", CLIFlag: "naive", Description: "NaiveProxy port", Core: "sing-box", NeedsSNI: true, NeedsPass: true, NeedsUser: true},
+	{Key: ProtoNVPT, FriendlyName: "naive", CLIFlag: "naive", Description: "NaiveProxy port", Core: "naive", NeedsSNI: true, NeedsPass: true, NeedsUser: true},
 	{Key: ProtoSTPT, FriendlyName: "shadowtls", CLIFlag: "shadowtls", Description: "ShadowTLS v3 + Shadowsocks-2022 port", Core: "sing-box", NeedsSNI: true, NeedsPass: true},
 	{Key: ProtoSSPT, FriendlyName: "ss2022", CLIFlag: "ss2022", Description: "Shadowsocks-2022 port", Core: "sing-box"},
 	{Key: ProtoSOPT, FriendlyName: "socks5", CLIFlag: "socks5", Description: "SOCKS5 port", Core: "sing-box", NeedsPass: true, NeedsUser: true},
@@ -86,6 +86,9 @@ func (c *Config) HasSingbox() bool { return c.hasCore("sing-box") }
 
 // HasSnell returns true if Snell v6 is enabled.
 func (c *Config) HasSnell() bool { return c.hasCore("snell") }
+
+// HasNaive returns true if the standalone Caddy/NaiveProxy server is enabled.
+func (c *Config) HasNaive() bool { return c.hasCore("naive") }
 
 // NeedsSNI returns true if any enabled protocol uses TLS or Reality SNI.
 func (c *Config) NeedsSNI() bool {

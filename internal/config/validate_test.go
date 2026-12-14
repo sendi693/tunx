@@ -127,3 +127,31 @@ func TestEnsureUUIDPermissions(t *testing.T) {
 		t.Fatalf("expected uuid file to exist: %v", err)
 	}
 }
+
+func TestCertPathUsesCustomPathOrBaseDir(t *testing.T) {
+	cfg := &Config{BaseDir: "/var/lib/tunx"}
+	if got := cfg.CertPath(); got != filepath.Join("/var/lib/tunx", "cert.crt") {
+		t.Fatalf("CertPath() = %q", got)
+	}
+	if got := cfg.KeyPath(); got != filepath.Join("/var/lib/tunx", "private.key") {
+		t.Fatalf("KeyPath() = %q", got)
+	}
+	cfg.TLSCert = " /etc/ssl/fullchain.pem "
+	cfg.TLSKey = " /etc/ssl/privkey.pem "
+	if got := cfg.CertPath(); got != "/etc/ssl/fullchain.pem" {
+		t.Fatalf("CertPath() = %q", got)
+	}
+	if got := cfg.KeyPath(); got != "/etc/ssl/privkey.pem" {
+		t.Fatalf("KeyPath() = %q", got)
+	}
+}
+
+func TestHasNaiveDoesNotSelectSingbox(t *testing.T) {
+	cfg := &Config{Ports: map[ProtoKey]int{ProtoNVPT: 11444}}
+	if !cfg.HasNaive() {
+		t.Fatal("expected HasNaive to be true")
+	}
+	if cfg.HasSingbox() {
+		t.Fatal("naive must not select the sing-box core")
+	}
+}

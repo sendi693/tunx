@@ -66,6 +66,7 @@
       <span class="pill" id="svc-singbox">sing-box</span>
       <span class="pill" id="svc-hysteria2">hysteria2</span>
       <span class="pill" id="svc-snell">snell</span>
+      <span class="pill" id="svc-naive">naive</span>
       <span class="pill" id="svc-cloudflared">cloudflared</span>
       <span class="pill" id="svc-sub">sub-server</span>
       <button onclick="loadState()">Refresh</button>
@@ -85,6 +86,8 @@
     <div class="grid" id="hy-grid"></div>
     <h2 style="margin-top:16px">Snell v6</h2>
     <div class="grid" id="snell-grid"></div>
+    <h2 style="margin-top:16px">NaiveProxy (Caddy forwardproxy)</h2>
+    <div class="grid" id="naive-grid"></div>
   </div>
 
   <div class="card">
@@ -214,13 +217,15 @@ const SB_PROTOS = [
   ["ss2022", "Shadowsocks-2022", 12443],
   ["vmess_ws", "VMess-WS", 2095],
   ["vmess_ws_tls", "VMess-WS-TLS", 2097],
-  ["naive", "NaiveProxy", 11444],
   ["socks5", "SOCKS5", 1080],
   ["mixed", "Mixed (SOCKS+HTTP)", 1081],
   ["http", "HTTP(S) Proxy", 8080]
 ];
 const SNELL_PROTOS = [
   ["snell", "Snell v6", 6160]
+];
+const NAIVE_PROTOS = [
+  ["naive", "NaiveProxy", 11444]
 ];
 
 function renderProtoGrid(id, list, active) {
@@ -256,6 +261,7 @@ function renderState(data) {
   setPill("svc-singbox", "sing-box", svcs.singbox);
   setPill("svc-hysteria2", "hysteria2", svcs.hysteria2);
   setPill("svc-snell", "snell", svcs.snell);
+  setPill("svc-naive", "naive", svcs.naive);
   setPill("svc-cloudflared", "cloudflared", svcs.cloudflared);
   setPill("svc-sub", "sub-server", svcs.sub);
 
@@ -264,6 +270,7 @@ function renderState(data) {
   renderProtoGrid("hy-grid", HY_PROTOS, cfg.protocols || {});
   renderProtoGrid("sb-grid", SB_PROTOS, cfg.protocols || {});
   renderProtoGrid("snell-grid", SNELL_PROTOS, cfg.protocols || {});
+  renderProtoGrid("naive-grid", NAIVE_PROTOS, cfg.protocols || {});
 
   document.getElementById("reality_sni").value = cfg.reality_sni || "";
   document.getElementById("warp").value = cfg.warp || "";

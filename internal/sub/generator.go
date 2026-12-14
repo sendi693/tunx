@@ -4,7 +4,6 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"fmt"
-	"path/filepath"
 	"strings"
 
 	"tunx/internal/config"
@@ -53,7 +52,7 @@ func Generate(
 	if xrKeys != nil && xrKeys.Encryption != "" {
 		encVal = xrKeys.Encryption
 	}
-	certPath := filepath.Join(cfg.BaseDir, "cert.crt")
+	certPath := cfg.CertPath()
 	var hexPin, b64Pin, naiveCert string
 	var cert *x509.Certificate
 	for _, proto := range []config.ProtoKey{
@@ -74,6 +73,12 @@ func Generate(
 	}
 	tlsSNI := certSNI(cert, cfg.RealitySNI)
 	if cfg.Ports[config.ProtoNVPT] > 0 {
+		if strings.Contains(tlsSNI, "*") {
+			return "", fmt.Errorf(
+				"Naive TLS server name %q must be a concrete hostname covered by the certificate; set --sni",
+				tlsSNI,
+			)
+		}
 		if err := cert.VerifyHostname(tlsSNI); err != nil {
 			return "", fmt.Errorf("Naive TLS server name: %w", err)
 		}
@@ -157,6 +162,31 @@ func sbTLS(sni, b64Pin string, alpn []string) *sbTLSConfig {
 }
 
 func certSNI(cert *x509.Certificate, fallback string) string {
+	fallback = strings.TrimSpace(fallback)
+	if cert != nil {
+		// Prefer an explicitly configured concrete name that the certificate
+		// actually covers. This keeps wildcard certificates usable when --sni
+		// selects one of the hosts they protect.
+		if fallback != "" && !strings.Contains(fallback, "*") &&
+			cert.VerifyHostname(fallback) == nil {
+			return fallback
+		}
+		for _, d := range cert.DNSNames {
+			if d = strings.TrimSpace(d); d != "" &&
+				!strings.Contains(d, "*") &&
+				cert.VerifyHostname(d) == nil {
+				return d
+			}
+		}
+		if cn := strings.TrimSpace(cert.Subject.CommonName); cn != "" &&
+			!strings.Contains(cn, "*") &&
+			cert.VerifyHostname(cn) == nil {
+			return cn
+		}
+	}
+	if sni := fallback; sni != "" {
+		return sni
+	}
 	if cert != nil {
 		for _, d := range cert.DNSNames {
 			if d = strings.TrimSpace(d); d != "" {
@@ -166,9 +196,6 @@ func certSNI(cert *x509.Certificate, fallback string) string {
 		if cn := strings.TrimSpace(cert.Subject.CommonName); cn != "" {
 			return cn
 		}
-	}
-	if sni := strings.TrimSpace(fallback); sni != "" {
-		return sni
 	}
 	return "www.bing.com"
 }

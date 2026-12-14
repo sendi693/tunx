@@ -136,12 +136,6 @@ func BuildConfig(cfg *config.Config, keys *Keys, certFile, keyFile string) *Conf
 			},
 		})
 	}
-	if p := cfg.Ports[config.ProtoNVPT]; p > 0 {
-		inbounds = append(inbounds, Inbound{
-			Type: "naive", Tag: "naive-sb", Listen: "::", ListenPort: p,
-			Users: userPass(config.ProtoNVPT), TLS: certTLS(),
-		})
-	}
 	if p := cfg.Ports[config.ProtoSSPT]; p > 0 {
 		inbounds = append(inbounds, Inbound{
 			Type: "shadowsocks", Tag: "ss-2022", Listen: "::", ListenPort: p,

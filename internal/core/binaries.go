@@ -17,6 +17,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ulikunitz/xz"
+
 	"tunx/internal/platform"
 )
 
@@ -197,6 +199,44 @@ func EnsureSnell(baseDir string, force bool) (string, error) {
 	})
 }
 
+const (
+	defaultCaddyVersion = "v2.11.7-naive2"
+	caddyAssetName      = "caddy-forwardproxy-naive.tar.xz"
+	pinnedCaddySHA256   = "c273dc07dd79c5919f97639cbdcb559d40ce90475dbd8aac80641b0a8c8065ff"
+)
+
+// EnsureCaddy downloads the official Caddy forwardproxy/NaiveProxy server build.
+func EnsureCaddy(baseDir string, force bool) (string, error) {
+	return ensureCoreBinary(baseDir, force, coreDownloadSpec{
+		kind:       "caddy",
+		configName: "naive.caddyfile",
+		shaEnv:     "TUNX_CADDY_SHA256",
+		urlEnv:     "TUNX_CADDY_URL",
+		resolve: func(arch string) (string, string, string, error) {
+			if arch != "amd64" {
+				return "", "", "", fmt.Errorf(
+					"official Caddy forwardproxy builds support linux/amd64 only; for %s set TUNX_CADDY_URL and TUNX_CADDY_SHA256 to a build with the http.forwardproxy module",
+					arch,
+				)
+			}
+			if ghURL, ghSHA, err := fetchGitHubAsset("klzgrad/forwardproxy", func(name string) bool {
+				return name == caddyAssetName
+			}); err == nil && normalizeSHA256(ghSHA) != "" {
+				return ghURL, caddyAssetName, ghSHA, nil
+			}
+			url := fmt.Sprintf(
+				"https://github.com/klzgrad/forwardproxy/releases/download/%s/%s",
+				defaultCaddyVersion,
+				caddyAssetName,
+			)
+			return url, caddyAssetName, pinnedCaddySHA256, nil
+		},
+		extract: func(archivePath, dstPath string) error {
+			return extractTarXzBinaryFile(archivePath, "caddy", dstPath)
+		},
+	})
+}
+
 // EnsureCloudflared downloads official cloudflared binary if missing or force=true.
 func EnsureCloudflared(baseDir string, force bool) (string, error) {
 	return ensureCoreBinary(baseDir, force, coreDownloadSpec{
@@ -326,6 +366,8 @@ func RestorePreviousCore(baseDir, kind string) error {
 		return rollbackCore(baseDir, "hysteria2", "")
 	case "snell", "snell-server":
 		return rollbackCore(baseDir, "snell-server", "")
+	case "caddy", "naive":
+		return rollbackCore(baseDir, "caddy", "naive.caddyfile")
 	default:
 		return fmt.Errorf("unsupported rollback core: %s", kind)
 	}
@@ -570,6 +612,32 @@ func extractTarGzBinaryFile(tgzPath, targetBase, dstPath string) error {
 		}
 	}
 	return fmt.Errorf("%s not found in tar.gz", targetBase)
+}
+
+func extractTarXzBinaryFile(xzPath, targetBase, dstPath string) error {
+	f, err := os.Open(xzPath)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	xr, err := xz.NewReader(f)
+	if err != nil {
+		return err
+	}
+	tr := tar.NewReader(xr)
+	for {
+		hdr, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		if filepath.Base(hdr.Name) == targetBase && hdr.Typeflag == tar.TypeReg {
+			return writeExecutable(tr, dstPath)
+		}
+	}
+	return fmt.Errorf("%s not found in tar.xz", targetBase)
 }
 
 func writeExecutable(r io.Reader, dstPath string) error {

@@ -133,6 +133,35 @@ func certValidForCN(certPath, wantCN string, now time.Time) bool {
 	return false
 }
 
+// ResolveTLSCert validates and returns custom TLS certificate/key paths when configured,
+// or falls back to EnsureSelfSignedCert using realitySNI.
+func ResolveTLSCert(
+	baseDir, customCert, customKey, realitySNI string,
+) (certPath, keyPath string, err error) {
+	customCert = strings.TrimSpace(customCert)
+	customKey = strings.TrimSpace(customKey)
+	if customCert == "" && customKey == "" {
+		return EnsureSelfSignedCert(baseDir, realitySNI)
+	}
+	if customCert == "" || customKey == "" {
+		return "", "", fmt.Errorf("tls_cert and tls_key must both be set")
+	}
+	if _, err := LoadCertificate(customCert); err != nil {
+		return "", "", fmt.Errorf("load custom TLS certificate: %w", err)
+	}
+	info, err := os.Stat(customKey)
+	if err != nil {
+		return "", "", fmt.Errorf("stat custom TLS private key: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return "", "", fmt.Errorf("custom TLS private key %s must be a regular file", customKey)
+	}
+	if _, err := tls.LoadX509KeyPair(customCert, customKey); err != nil {
+		return "", "", fmt.Errorf("validate custom TLS key pair: %w", err)
+	}
+	return customCert, customKey, nil
+}
+
 // LoadCertificate reads and validates the public leaf certificate.
 func LoadCertificate(certPath string) (*x509.Certificate, error) {
 	raw, err := os.ReadFile(certPath)
@@ -185,6 +214,8 @@ func ValidateConfig(binPath, cfgPath, kind string) error {
 		cmd = exec.Command(binPath, "run", "-test", "-c", cfgPath)
 	case "sing-box":
 		cmd = exec.Command(binPath, "check", "-c", cfgPath)
+	case "caddy":
+		cmd = exec.Command(binPath, "validate", "--config", cfgPath, "--adapter", "caddyfile")
 	default:
 		return fmt.Errorf("unknown core kind: %s", kind)
 	}
@@ -497,11 +528,13 @@ func startService(name, binPath string, args, extraEnv []string, realtime bool) 
 		killProcessesByPattern(binPath+" run -c ", os.Getpid())
 	case "tunx-hy2":
 		killProcessesByPattern(binPath+" server ", os.Getpid())
+	case "tunx-naive":
+		killProcessesByPattern(binPath+" run --config ", os.Getpid())
 	}
 	return startDetached(spec.BinPath, spec.Args, extraEnv)
 }
 
-var managedServices = []string{"xr", "sb", "tunx-hy2", "snell", "argo", "tunx-sub"}
+var managedServices = []string{"xr", "sb", "tunx-hy2", "snell", "tunx-naive", "argo", "tunx-sub"}
 
 // StopService stops a single managed service across systemd, OpenRC, and background processes.
 func StopService(svcName, procPattern string) {
@@ -548,6 +581,7 @@ func stopProcessPatterns(baseDir string) []string {
 		filepath.Join(baseDir, "sing-box"),
 		filepath.Join(baseDir, "hysteria2"),
 		filepath.Join(baseDir, "snell-server"),
+		filepath.Join(baseDir, "caddy"),
 		filepath.Join(baseDir, "cloudflared"),
 		"serve-sub",
 	}
@@ -651,6 +685,7 @@ func ManagedServiceDescriptors(baseDir string) []ServiceDescriptor {
 		{Key: "singbox", Label: "sing-box", Unit: "sb", Pattern: filepath.Join(baseDir, "sing-box")},
 		{Key: "hysteria2", Label: "hysteria2", Unit: "tunx-hy2", Pattern: filepath.Join(baseDir, "hysteria2")},
 		{Key: "snell", Label: "snell", Unit: "snell", Pattern: filepath.Join(baseDir, "snell-server")},
+		{Key: "naive", Label: "naive", Unit: "tunx-naive", Pattern: filepath.Join(baseDir, "caddy")},
 		{Key: "cloudflared", Label: "cloudflared", Unit: "argo", Pattern: filepath.Join(baseDir, "cloudflared")},
 		{Key: "sub", Label: "sub-server", Unit: "tunx-sub", Pattern: "serve-sub"},
 	}

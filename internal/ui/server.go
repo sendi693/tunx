@@ -320,6 +320,12 @@ func NewHandlerWithToken(
 			if fc.Subscription.Token == "" && existing.Subscription.Token != "" {
 				fc.Subscription.Token = existing.Subscription.Token
 			}
+			if fc.TLSCert == "" && existing.TLSCert != "" {
+				fc.TLSCert = existing.TLSCert
+			}
+			if fc.TLSKey == "" && existing.TLSKey != "" {
+				fc.TLSKey = existing.TLSKey
+			}
 		}
 
 		cfg, err := config.InitializeFromEnv()
@@ -365,7 +371,7 @@ func NewHandlerWithToken(
 			cfg.SnellDNSIPPref = ""
 		}
 
-		if !cfg.HasXray() && !cfg.HasSingbox() && !cfg.HasHysteria2() && !cfg.HasSnell() {
+		if !cfg.HasXray() && !cfg.HasSingbox() && !cfg.HasHysteria2() && !cfg.HasSnell() && !cfg.HasNaive() {
 			writeError(w, http.StatusBadRequest, "at least one protocol must be enabled")
 			return
 		}

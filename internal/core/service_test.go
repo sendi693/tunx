@@ -186,6 +186,11 @@ func TestStopAllProcessMatchingExcludesSelfAndTunx(t *testing.T) {
 		"108",
 		baseDir+"/snell-server\x00-c\x00"+baseDir+"/snell.conf\x00",
 	)
+	writeProc(
+		"109",
+		baseDir+"/caddy\x00run\x00--config\x00"+baseDir+"/naive.caddyfile\x00"+
+			"--adapter\x00caddyfile\x00",
+	)
 
 	var matched []int
 	for _, pat := range stopProcessPatterns(baseDir) {
@@ -197,12 +202,12 @@ func TestStopAllProcessMatchingExcludesSelfAndTunx(t *testing.T) {
 	}
 	sort.Ints(matched)
 
-	want := []int{101, 102, 103, 104, 108}
+	want := []int{101, 102, 103, 104, 108, 109}
 	if !reflect.DeepEqual(matched, want) {
 		t.Fatalf("matched PIDs = %v, want %v", matched, want)
 	}
 
-	wantServices := []string{"xr", "sb", "tunx-hy2", "snell", "argo", "tunx-sub"}
+	wantServices := []string{"xr", "sb", "tunx-hy2", "snell", "tunx-naive", "argo", "tunx-sub"}
 	if !reflect.DeepEqual(managedServices, wantServices) {
 		t.Fatalf("managedServices = %v, want %v", managedServices, wantServices)
 	}
@@ -373,6 +378,43 @@ func TestReusedPrivateKey(t *testing.T) {
 	}
 	if _, _, err := EnsureSelfSignedCert(dir); err == nil {
 		t.Fatal("accepted invalid private key")
+	}
+}
+
+func TestResolveTLSCertCustomAndFallback(t *testing.T) {
+	customDir := t.TempDir()
+	customCert, customKey, err := EnsureSelfSignedCert(customDir, "custom.example.org")
+	if err != nil {
+		t.Fatalf("EnsureSelfSignedCert(custom): %v", err)
+	}
+
+	baseDir := t.TempDir()
+	certPath, keyPath, err := ResolveTLSCert(baseDir, customCert, customKey, "")
+	if err != nil {
+		t.Fatalf("ResolveTLSCert(custom): %v", err)
+	}
+	if certPath != customCert || keyPath != customKey {
+		t.Fatalf("ResolveTLSCert(custom) = (%q, %q), want (%q, %q)", certPath, keyPath, customCert, customKey)
+	}
+
+	if _, _, err := ResolveTLSCert(baseDir, customCert, "", ""); err == nil {
+		t.Fatal("expected error when only tls_cert is configured")
+	}
+	otherDir := t.TempDir()
+	_, otherKey, err := EnsureSelfSignedCert(otherDir, "other.example.org")
+	if err != nil {
+		t.Fatalf("EnsureSelfSignedCert(other): %v", err)
+	}
+	if _, _, err := ResolveTLSCert(baseDir, customCert, otherKey, ""); err == nil {
+		t.Fatal("expected error for a mismatched custom certificate/key pair")
+	}
+
+	certPath, keyPath, err = ResolveTLSCert(baseDir, "", "", "fallback.example.org")
+	if err != nil {
+		t.Fatalf("ResolveTLSCert(fallback): %v", err)
+	}
+	if certPath != filepath.Join(baseDir, "cert.crt") || keyPath != filepath.Join(baseDir, "private.key") {
+		t.Fatalf("ResolveTLSCert(fallback) = (%q, %q)", certPath, keyPath)
 	}
 }
 

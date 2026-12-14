@@ -68,6 +68,8 @@ type Config struct {
 
 	UUID            string
 	RealitySNI      string
+	TLSCert         string
+	TLSKey          string
 	CDNDomain       string
 	CFIPs           []string
 	ALNS            bool
@@ -106,6 +108,30 @@ type Config struct {
 	Ports     map[ProtoKey]int
 	Passwords map[ProtoKey]string
 	Usernames map[ProtoKey]string
+}
+
+// CertPath returns the configured custom TLS certificate path, or the default
+// self-signed certificate path under BaseDir.
+func (c *Config) CertPath() string {
+	if c != nil && strings.TrimSpace(c.TLSCert) != "" {
+		return strings.TrimSpace(c.TLSCert)
+	}
+	if c == nil {
+		return "cert.crt"
+	}
+	return filepath.Join(c.BaseDir, "cert.crt")
+}
+
+// KeyPath returns the configured custom TLS private key path, or the default
+// self-signed key path under BaseDir.
+func (c *Config) KeyPath() string {
+	if c != nil && strings.TrimSpace(c.TLSKey) != "" {
+		return strings.TrimSpace(c.TLSKey)
+	}
+	if c == nil {
+		return "private.key"
+	}
+	return filepath.Join(c.BaseDir, "private.key")
 }
 
 // EffectiveHY2JumpPorts returns the active Hysteria2 port-hopping specification.
@@ -263,6 +289,8 @@ func InitializeFromEnv() (*Config, error) {
 		),
 		SnellMode:      strings.TrimSpace(os.Getenv("snell_mode")),
 		SnellDNSIPPref: strings.TrimSpace(os.Getenv("snell_dns_ip_preference")),
+		TLSCert:        strings.TrimSpace(os.Getenv("tls_cert")),
+		TLSKey:         strings.TrimSpace(os.Getenv("tls_key")),
 		Ports:          make(map[ProtoKey]int),
 		Passwords:      make(map[ProtoKey]string),
 		Usernames:      make(map[ProtoKey]string),
@@ -368,6 +396,8 @@ func ValidateConfig(c *Config) error {
 	}
 	for name, val := range map[string]string{
 		"reality_sni":    c.RealitySNI,
+		"tls_cert":       c.TLSCert,
+		"tls_key":        c.TLSKey,
 		"cdn_domain":     c.CDNDomain,
 		"name_prefix":    c.NamePrefix,
 		"argo_domain":    c.ArgoDomain,
@@ -377,6 +407,9 @@ func ValidateConfig(c *Config) error {
 		if strings.ContainsAny(val, "\x00\r\n") {
 			return fmt.Errorf("%s must not contain control characters or newlines", name)
 		}
+	}
+	if (strings.TrimSpace(c.TLSCert) == "") != (strings.TrimSpace(c.TLSKey) == "") {
+		return fmt.Errorf("tls_cert and tls_key must both be set")
 	}
 	if c.IPExport != "" && c.IPExport != "4" && c.IPExport != "6" {
 		return fmt.Errorf("unsupported ip export stack %q (use 4, 6, or empty)", c.IPExport)
