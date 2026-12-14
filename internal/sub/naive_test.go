@@ -207,6 +207,14 @@ func TestNaiveLoopback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The generated server intentionally denies private destinations. Allow the
+	// loopback test origin explicitly without changing the production profile.
+	serverText = strings.Replace(
+		serverText,
+		"\t\tprobe_resistance\n",
+		"\t\tprobe_resistance\n\t\tacl {\n\t\t\tallow 127.0.0.1\n\t\t}\n",
+		1,
+	)
 	serverPath := filepath.Join(dir, naive.ConfigFileName)
 	if err := os.WriteFile(serverPath, []byte(serverText), 0o600); err != nil {
 		t.Fatal(err)
