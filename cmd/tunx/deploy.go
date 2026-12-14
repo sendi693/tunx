@@ -147,6 +147,13 @@ func deployConfig(ctx context.Context, cfg *config.Config) error {
 		return firstEr
 	}
 
+	var external *externalIdentity
+	if cfg.UsesTLSCertificate() && cfg.TLSCert != "" {
+		external, err = readExternal(cfg)
+		if err != nil {
+			return err
+		}
+	}
 	if cfg.HasNaive() {
 		leaf, err := core.LoadCertificate(certPath)
 		if err != nil {
@@ -156,7 +163,7 @@ func deployConfig(ctx context.Context, cfg *config.Config) error {
 			return err
 		}
 		if time.Until(leaf.NotAfter) <= 14*24*time.Hour {
-			fmt.Fprintf(os.Stderr, "[WARN] Naive TLS certificate expires %s. After renewal, run tunx up and refresh client subscriptions.\n", leaf.NotAfter.UTC().Format(time.RFC3339))
+			fmt.Fprintf(os.Stderr, "[WARN] Naive TLS certificate expires %s. After renewal, refresh client subscriptions.\n", leaf.NotAfter.UTC().Format(time.RFC3339))
 		}
 	}
 
@@ -338,7 +345,7 @@ func deployConfig(ctx context.Context, cfg *config.Config) error {
 	} else {
 		core.StopService("tunx-sub", "serve-sub")
 	}
-	if err := configureRenewal(cfg, serverIP, xrKeys, sbKeys); err != nil {
+	if err := configureRenewal(cfg, serverIP, xrKeys, sbKeys, external); err != nil {
 		return err
 	}
 	fmt.Println()

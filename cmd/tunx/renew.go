@@ -24,10 +24,11 @@ const renewalFile = "renewal.json"
 // Retain the deployed subscription inputs, including the selected public IP.
 // A background check must not rediscover the IP or generate new credentials.
 type renewalState struct {
-	Config config.Config
-	IP     string
-	XR     *xray.Keys
-	SB     *singbox.Keys
+	Config   config.Config
+	IP       string
+	XR       *xray.Keys
+	SB       *singbox.Keys
+	External *externalIdentity `json:",omitempty"`
 }
 
 func lockDeployment(dir string) (*os.File, error) {
@@ -50,16 +51,16 @@ func startRenewal(dir string) error {
 	return core.StartService("tunx-renew", exe, []string{"renew-daemon", dir})
 }
 
-func configureRenewal(c *config.Config, ip string, xr *xray.Keys, sb *singbox.Keys) error {
+func configureRenewal(c *config.Config, ip string, xr *xray.Keys, sb *singbox.Keys, external *externalIdentity) error {
 	path := filepath.Join(c.BaseDir, renewalFile)
-	if !c.ManagedTLS() {
+	if !c.UsesTLSCertificate() {
 		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 			return err
 		}
 		core.StopService("tunx-renew", " renew-daemon "+c.BaseDir)
 		return nil
 	}
-	state := renewalState{Config: *c, IP: ip}
+	state := renewalState{Config: *c, IP: ip, External: external}
 	state.Config.WarpPriv = ""
 	state.Config.ArgoToken = ""
 	if xr != nil {
@@ -90,6 +91,20 @@ func runRenewal(ctx context.Context, daemon bool) error {
 	if daemon && (len(os.Args) != 3 || os.Args[2] != dir) {
 		return fmt.Errorf("renewal directory does not match HOME")
 	}
+	interval := 24 * time.Hour
+	if daemon {
+		data, err := os.ReadFile(filepath.Join(dir, renewalFile))
+		if err != nil {
+			return err
+		}
+		var s renewalState
+		if err = json.Unmarshal(data, &s); err != nil {
+			return err
+		}
+		if s.External != nil {
+			interval = 5 * time.Minute
+		}
+	}
 	for {
 		err := checkRenewal(ctx, dir, daemon)
 		if !daemon {
@@ -106,7 +121,7 @@ func runRenewal(ctx context.Context, daemon bool) error {
 		select {
 		case <-ctx.Done():
 			return nil
-		case <-time.After(24 * time.Hour):
+		case <-time.After(interval):
 		}
 	}
 }
@@ -140,7 +155,7 @@ func checkRenewal(ctx context.Context, dir string, daemon bool) error {
 	}
 	data, err := os.ReadFile(filepath.Join(dir, renewalFile))
 	if os.IsNotExist(err) {
-		return fmt.Errorf("no managed TLS deployment; run tunx up first")
+		return fmt.Errorf("no TLS renewal state; run tunx up with a TLS protocol first")
 	}
 	if err != nil {
 		return err
@@ -150,7 +165,7 @@ func checkRenewal(ctx context.Context, dir string, daemon bool) error {
 		return err
 	}
 	c := &s.Config
-	if c.BaseDir != dir || c.SubDir != filepath.Join(dir, "sub") || !c.ManagedTLS() || (daemon && c.DisableRenewal) {
+	if c.BaseDir != dir || c.SubDir != filepath.Join(dir, "sub") || !c.UsesTLSCertificate() || (daemon && c.DisableRenewal) {
 		return fmt.Errorf("invalid or disabled renewal state")
 	}
 	if err = config.ValidateConfig(c); err != nil {
@@ -161,6 +176,9 @@ func checkRenewal(ctx context.Context, dir string, daemon bool) error {
 
 func (s *renewalState) renew(ctx context.Context, now time.Time, plan func(*config.Config) (func() error, error)) error {
 	c := &s.Config
+	if c.TLSCert != "" || c.TLSKey != "" || s.External != nil {
+		return s.syncExternal(ctx, plan)
+	}
 	if c.ACME == nil {
 		leaf, err := core.LoadCertificate(c.CertPath())
 		if err == nil && leaf.NotAfter.After(now.Add(14*24*time.Hour)) {
@@ -190,6 +208,11 @@ func (s *renewalState) renew(ctx context.Context, now time.Time, plan func(*conf
 		fmt.Println("[OK] TLS certificate unchanged")
 		return nil
 	}
+	return s.publish(ctx, plan, stage, cert, key, files, nil)
+}
+
+func (s *renewalState) publish(ctx context.Context, plan func(*config.Config) (func() error, error), stage, cert, key string, files []replacement, next *externalIdentity) error {
+	c := &s.Config
 	tmp := *c
 	tmp.ACME = nil
 	tmp.BaseDir = stage
@@ -199,10 +222,10 @@ func (s *renewalState) renew(ctx context.Context, now time.Time, plan func(*conf
 	if tmp.SubEnabled && (!filepath.IsLocal(tmp.SubID) || filepath.Base(tmp.SubID) != tmp.SubID || tmp.SubID == ".") {
 		return fmt.Errorf("invalid subscription ID")
 	}
-	if _, err = sub.Generate(&tmp, s.XR, s.SB, s.IP); err != nil {
+	if _, err := sub.Generate(&tmp, s.XR, s.SB, s.IP); err != nil {
 		return err
 	}
-	err = filepath.WalkDir(stage, func(path string, d os.DirEntry, err error) error {
+	err := filepath.WalkDir(stage, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -229,6 +252,9 @@ func (s *renewalState) renew(ctx context.Context, now time.Time, plan func(*conf
 	reload, err := plan(c)
 	if err != nil {
 		return err
+	}
+	if next != nil {
+		return s.activateExternal(next, files, reload)
 	}
 	if err = installFiles(files, reload); err != nil {
 		return err

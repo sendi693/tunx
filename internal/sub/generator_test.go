@@ -475,10 +475,10 @@ func TestGenerateAllFormats(t *testing.T) {
 
 func TestCertSNIFallback(t *testing.T) {
 
-	if got := certSNI(nil, "fallback.example.net"); got != "fallback.example.net" {
+	if got := CertificateServerName(nil, "fallback.example.net"); got != "fallback.example.net" {
 		t.Fatalf("got %q, want fallback.example.net", got)
 	}
-	if got := certSNI(nil, ""); got != "www.bing.com" {
+	if got := CertificateServerName(nil, ""); got != "www.bing.com" {
 		t.Fatalf("got %q, want www.bing.com", got)
 	}
 }

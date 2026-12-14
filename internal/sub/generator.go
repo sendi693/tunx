@@ -71,7 +71,7 @@ func Generate(
 		hexPin, b64Pin = core.CertificatePins(cert)
 		break
 	}
-	tlsSNI := certSNI(cert, cfg.RealitySNI)
+	tlsSNI := CertificateServerName(cert, cfg.RealitySNI)
 	if cfg.Ports[config.ProtoNVPT] > 0 {
 		if err := ValidateNaiveTLS(cert, cfg.RealitySNI); err != nil {
 			return "", err
@@ -160,7 +160,7 @@ func ValidateNaiveTLS(cert *x509.Certificate, fallback string) error {
 	if cert == nil {
 		return fmt.Errorf("missing Naive TLS certificate")
 	}
-	name := certSNI(cert, fallback)
+	name := CertificateServerName(cert, fallback)
 	if strings.Contains(name, "*") {
 		return fmt.Errorf("Naive TLS server name %q must be a concrete hostname covered by the certificate; set --sni", name)
 	}
@@ -170,7 +170,8 @@ func ValidateNaiveTLS(cert *x509.Certificate, fallback string) error {
 	return nil
 }
 
-func certSNI(cert *x509.Certificate, fallback string) string {
+// CertificateServerName selects the server identity exported to TLS clients.
+func CertificateServerName(cert *x509.Certificate, fallback string) string {
 	fallback = strings.TrimSpace(fallback)
 	if cert != nil {
 		// Prefer an explicitly configured concrete name that the certificate

@@ -47,9 +47,11 @@ func (c *Config) ValidateACME() error {
 }
 
 func (c *Config) ManagedTLS() bool {
-	if c.TLSCert != "" || c.TLSKey != "" {
-		return false
-	}
+	return c.TLSCert == "" && c.TLSKey == "" && c.UsesTLSCertificate()
+}
+
+// UsesTLSCertificate includes deployments with externally managed certificates.
+func (c *Config) UsesTLSCertificate() bool {
 	for _, p := range []ProtoKey{ProtoHYPT, ProtoTUPT, ProtoANPT, ProtoNVPT, ProtoVMST, ProtoTRPT, ProtoHTPT, ProtoXUPT, ProtoXCPT, ProtoVWST} {
 		if c.Ports[p] > 0 {
 			return true

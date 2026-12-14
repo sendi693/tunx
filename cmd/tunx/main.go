@@ -120,7 +120,7 @@ Usage:
   tunx up [flags]               Apply ~/.tunx/tunx.json (or flags) and start services
   tunx status [--qr]            Show running services, node links, and optional QR codes
   tunx restart                  Restart all deployed services
-  tunx renew                    Check managed certificates and renew if due
+  tunx renew                    Renew managed certificates or sync external changes
   tunx down                     Stop all running services (keep configs)
   tunx upgrade [core]           Upgrade xray, sing-box, hysteria2, snell, caddy, cloudflared (or installed cores if omitted)
   tunx firewall <action> <port> Manage a per-IP TCP connection rate limit (add, status, remove)
@@ -309,7 +309,7 @@ func newUpFlagSet(cfg *config.Config) (*flag.FlagSet, *upFlags) {
 	f.acmeEmail = fs.String("acme-email", "", "ACME contact email")
 	f.acmeWebroot = fs.String("acme-webroot", "", "Existing HTTP webroot (default standalone HTTP-01)")
 	f.agreeTOS = fs.Bool("acme-agree-tos", false, "Accept Let's Encrypt terms for this ACME account")
-	f.autoRenew = fs.Bool("auto-renew", !cfg.DisableRenewal, "Check managed TLS certificates daily")
+	f.autoRenew = fs.Bool("auto-renew", !cfg.DisableRenewal, "Check managed certificates daily and external files every 5 minutes")
 	f.tlsKey = fs.String("tls-key", "", "Custom PEM TLS private key path (or 'off' to revert to self-signed)")
 	f.warp = fs.String("warp", "", "WARP routing mode (e.g. s, x, sx, s4x6)")
 	f.name = fs.String("name", "", "Node name prefix")
