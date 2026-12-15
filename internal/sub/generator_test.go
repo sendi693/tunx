@@ -112,6 +112,13 @@ func TestGenerateAllFormats(t *testing.T) {
 			summary,
 		)
 	}
+	if !strings.Contains(summary, "/singbox.json\n") ||
+		!strings.Contains(summary, "/singbox-proxy.json\n") {
+		t.Fatalf(
+			"expected both Sing-box subscription URLs in summary:\n%s",
+			summary,
+		)
+	}
 
 	subRaw, err := os.ReadFile(filepath.Join(cfg.SubDir, "secret-sub", "sub"))
 	if err != nil {
@@ -419,10 +426,68 @@ func TestGenerateAllFormats(t *testing.T) {
 			string(sbJSON),
 		)
 	}
-	if strings.Contains(string(sbJSON), `"tun-in"`) {
+	// Official sing-box GUI clients only route system traffic through a tun
+	// inbound; a mixed listener alone leaves Android/iOS/Desktop with no
+	// working proxy path.
+	var sbTun map[string]any
+	for _, rawIn := range parsed["inbounds"].([]any) {
+		in, _ := rawIn.(map[string]any)
+		if in["type"] == "tun" && in["tag"] == "tun-in" {
+			sbTun = in
+			break
+		}
+	}
+	if sbTun == nil {
+		t.Fatalf("singbox.json missing tun-in inbound:\n%s", string(sbJSON))
+	}
+	if len(parsed["inbounds"].([]any)) != 1 {
 		t.Fatalf(
-			"singbox.json should not hardcode a tun inbound:\n%s",
+			"singbox.json should only contain the tun inbound:\n%s",
 			string(sbJSON),
+		)
+	}
+	if sbTun["auto_route"] != true || sbTun["strict_route"] != true {
+		t.Fatalf(
+			"singbox.json tun-in should enable auto_route and strict_route: %#v",
+			sbTun,
+		)
+	}
+	if addrs, _ := sbTun["address"].([]any); len(addrs) == 0 {
+		t.Fatalf("singbox.json tun-in missing address: %#v", sbTun)
+	}
+
+	sbProxyJSON, err := os.ReadFile(
+		filepath.Join(cfg.SubDir, "secret-sub", "singbox-proxy.json"),
+	)
+	if err != nil {
+		t.Fatalf("read singbox-proxy.json: %v", err)
+	}
+	var parsedProxy map[string]any
+	if err := json.Unmarshal(sbProxyJSON, &parsedProxy); err != nil {
+		t.Fatalf("invalid singbox-proxy.json: %v", err)
+	}
+	proxyInbounds, _ := parsedProxy["inbounds"].([]any)
+	if len(proxyInbounds) != 1 {
+		t.Fatalf(
+			"singbox-proxy.json should only contain the mixed inbound:\n%s",
+			string(sbProxyJSON),
+		)
+	}
+	mixedIn, _ := proxyInbounds[0].(map[string]any)
+	if mixedIn["type"] != "mixed" || mixedIn["tag"] != "mixed-in" ||
+		mixedIn["listen"] != "127.0.0.1" || mixedIn["listen_port"] != float64(2080) {
+		t.Fatalf("singbox-proxy.json mixed inbound unexpected: %#v", mixedIn)
+	}
+	if strings.Contains(string(sbProxyJSON), `"tun-in"`) {
+		t.Fatalf(
+			"singbox-proxy.json must not contain a tun inbound:\n%s",
+			string(sbProxyJSON),
+		)
+	}
+	if !strings.Contains(string(sbProxyJSON), `"geosite-cn"`) {
+		t.Fatalf(
+			"singbox-proxy.json missing shared routing config:\n%s",
+			string(sbProxyJSON),
 		)
 	}
 	// Verify vmess-ws-tls and trojan-tls use sbTLS (certificate_public_key_sha256, not insecure: true),

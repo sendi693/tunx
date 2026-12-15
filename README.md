@@ -118,14 +118,17 @@ tunx up --sni auto
 
 ## 5. Subscription Endpoints
 
-When `--sub <port>` is enabled, `tunx status` prints four subscription URLs:
+When `--sub <port>` is enabled, `tunx status` prints five subscription URLs:
 
 - `/<sub-id>/sub` — Base64 links (`v2rayN` / `v2rayNG` / `Shadowrocket`)
 - `/<sub-id>/sr` — Shadowrocket filtered Base64 links
 - `/<sub-id>/clash.yaml` — Clash / Mihomo YAML profile
-- `/<sub-id>/singbox.json` — Sing-box JSON profile
+- `/<sub-id>/singbox.json` — Sing-box JSON TUN profile for the official apps
+- `/<sub-id>/singbox-proxy.json` — Sing-box JSON mixed-listener profile for system-proxy or self-managed TUN setups
 
 The Clash / Mihomo profile uses `MetaCubeX/meta-rules-dat` binary `.mrs` rule sets (`geosite/cn.mrs`, `geosite/apple-cn.mrs`, `geosite/icloud.mrs`, `geoip/private.mrs`, and `geoip/cn.mrs`) via jsDelivr, refreshed every 24 hours, for domestic DNS and `DIRECT` routing before `MATCH,PROXY`. The Sing-box profile retains its built-in suffix rules.
+
+Both Sing-box profiles share the same outbounds, DNS and routing rules. `singbox.json` contains only a `tun` inbound with `auto_route` and `strict_route` so the official sing-box apps on Android, Apple platforms and Desktop capture system traffic; Desktop clients need permission to create the TUN device. `singbox-proxy.json` contains only the mixed listener on `127.0.0.1:2080` for system-proxy setups or clients that manage their own TUN. Both use sing-box 1.14 configuration fields, so the client core must be 1.14.0 or newer.
 
 ---
 
@@ -179,11 +182,11 @@ Before starting services, `tunx up` checks the TLS name selected for Naive subsc
 
 To test authentication locally, set `TUNX_CADDY_BIN` to the absolute path of a Naive-capable Caddy binary and run `go test -v -count=1 ./internal/sub -run '^TestNaiveLoopback$'`. The test uses a temporary loopback HTTPS origin, checks valid, incorrect and missing credentials, then repeats the valid request. Set `TUNX_NAIVE_BIN` to a Cronet-enabled sing-box binary to also test the generated client profile.
 
-Enable Naive with `tunx up --naive 11444`. The server runs as `tunx-naive` using the official Caddy forwardproxy build (`~/.tunx/caddy` and `~/.tunx/naive.caddyfile`) and does not use sing-box unless the sing-box WARP policy is enabled. By default it serves a placeholder cover site from `~/.tunx/naive-www`; replace that directory with your own static site. The `singbox.json` profile includes the TLS server name, the public leaf certificate and UDP over TCP. Use a [Naive-capable sing-box build](https://sing-box.sagernet.org/configuration/outbound/naive/) with Cronet. Refresh the subscription after certificate renewal. Import profiles only from a trusted source.
+Enable Naive with `tunx up --naive 11444`. The server runs as `tunx-naive` using the official Caddy forwardproxy build (`~/.tunx/caddy` and `~/.tunx/naive.caddyfile`) and does not use sing-box unless the sing-box WARP policy is enabled. By default it serves a placeholder cover site from `~/.tunx/naive-www`; replace that directory with your own static site. The Sing-box profiles include the TLS server name, the public leaf certificate and UDP over TCP. Use a [Naive-capable sing-box build](https://sing-box.sagernet.org/configuration/outbound/naive/) with Cronet. Refresh the subscription after certificate renewal. Import profiles only from a trusted source.
 
 Run `tunx up` once after updating so an existing sing-box Naive listener is migrated to the standalone `tunx-naive` service. A `tunx restart` alone reuses the previous generated configuration.
 
-By default tunx generates a self-signed certificate under `~/.tunx` and embeds its public leaf certificate in `singbox.json`. For production, pass a certificate chain and private key with `--tls-cert` and `--tls-key` (or set `tls_cert` and `tls_key` in `~/.tunx/tunx.json` or the environment). The certificate must be currently valid and cover the selected server name. A wildcard certificate needs `--sni` set to a concrete host it covers. `--tls-cert off --tls-key off` returns to the generated self-signed certificate.
+By default tunx generates a self-signed certificate under `~/.tunx` and embeds its public leaf certificate in the Sing-box profiles. For production, pass a certificate chain and private key with `--tls-cert` and `--tls-key` (or set `tls_cert` and `tls_key` in `~/.tunx/tunx.json` or the environment). The certificate must be currently valid and cover the selected server name. A wildcard certificate needs `--sni` set to a concrete host it covers. `--tls-cert off --tls-key off` returns to the generated self-signed certificate.
 
 The Base64 subscription (`sub`) uses `naive+https://` for v2rayN. The Shadowrocket subscription (`sr`) uses `http2://` with `peer` and `uot=1`. These links do not embed a trust anchor. For self-signed deployments, verify and trust the public certificate separately if supported, or use a publicly trusted certificate matching the server name. Clash/Mihomo profiles omit Naive.
 

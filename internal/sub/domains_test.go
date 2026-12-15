@@ -94,7 +94,7 @@ func TestOverseasDomainsStayOffTheDirectSplit(t *testing.T) {
 // with the direct lists: each suffix needs a domestic DNS rule and a direct
 // route rule, or traffic resolves/proxies through the remote leg.
 func TestSingboxCoversEveryDirectSuffix(t *testing.T) {
-	raw, err := buildSingboxClientJSON(nil, nil)
+	raw, err := buildSingboxClientJSON(nil, nil, singboxInboundTUN)
 	if err != nil {
 		t.Fatalf("buildSingboxClientJSON failed: %v", err)
 	}

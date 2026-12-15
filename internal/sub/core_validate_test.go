@@ -36,6 +36,7 @@ type coreValidationFixture struct {
 	xrServerCfg string
 	naiveCfg    string
 	sbClientCfg string
+	sbProxyCfg  string
 	clashCfg    string
 }
 
@@ -246,6 +247,7 @@ func buildCoreValidationFixture(t *testing.T) coreValidationFixture {
 		xrServerCfg: xrServerCfg,
 		naiveCfg:    naiveCfg,
 		sbClientCfg: filepath.Join(subTokenDir, "singbox.json"),
+		sbProxyCfg:  filepath.Join(subTokenDir, "singbox-proxy.json"),
 		clashCfg:    filepath.Join(subTokenDir, "clash.yaml"),
 	}
 }
@@ -434,21 +436,24 @@ func TestValidateSingboxClientConfig(t *testing.T) {
 	bin := requireCoreBin(t, "TUNX_SINGBOX_BIN")
 	f := buildCoreValidationFixture(t)
 
-	cmd := exec.Command(bin, "check", "-c", f.sbClientCfg)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf(
-			"sing-box check failed for %s: %v\n%s",
-			f.sbClientCfg,
-			err,
-			string(out),
-		)
-	}
-	if strings.Contains(strings.ToLower(string(out)), "deprecated") {
-		t.Fatalf(
-			"sing-box check reported deprecation warning for client config:\n%s",
-			string(out),
-		)
+	for _, cfgPath := range []string{f.sbClientCfg, f.sbProxyCfg} {
+		cmd := exec.Command(bin, "check", "-c", cfgPath)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf(
+				"sing-box check failed for %s: %v\n%s",
+				cfgPath,
+				err,
+				string(out),
+			)
+		}
+		if strings.Contains(strings.ToLower(string(out)), "deprecated") {
+			t.Fatalf(
+				"sing-box check reported deprecation warning for client config %s:\n%s",
+				cfgPath,
+				string(out),
+			)
+		}
 	}
 }
 

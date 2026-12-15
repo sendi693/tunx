@@ -127,9 +127,21 @@ func directDomainSuffixes() []string {
 	return append(out, deepseekDirectDomainSuffixes...)
 }
 
+// singboxInboundMode selects how the profile captures traffic. The official
+// sing-box GUI clients only route system traffic through a tun inbound, while
+// system-proxy setups and clients that manage their own TUN need a local
+// mixed listener and no tun inbound.
+type singboxInboundMode int
+
+const (
+	singboxInboundTUN singboxInboundMode = iota
+	singboxInboundMixed
+)
+
 func buildSingboxClientJSON(
 	outbounds []sbOutbound,
 	tags []string,
+	mode singboxInboundMode,
 ) ([]byte, error) {
 	directSuffixes := directDomainSuffixes()
 
@@ -206,14 +218,7 @@ func buildSingboxClientJSON(
 			Strategy: "ipv4_only",
 			Final:    "dns-remote",
 		},
-		Inbounds: []sbInbound{
-			{
-				Type:       "mixed",
-				Tag:        "mixed-in",
-				Listen:     "127.0.0.1",
-				ListenPort: 2080,
-			},
-		},
+		Inbounds:  singboxInbounds(mode),
 		Outbounds: allOuts,
 		Route: sbRoute{
 			DefaultHTTPClient: "http-client",
@@ -266,4 +271,23 @@ func buildSingboxClientJSON(
 		return nil, err
 	}
 	return append(b, '\n'), nil
+}
+
+func singboxInbounds(mode singboxInboundMode) []sbInbound {
+	if mode == singboxInboundTUN {
+		return []sbInbound{{
+			Type:        "tun",
+			Tag:         "tun-in",
+			Address:     []string{"172.19.0.1/30", "fdfe:dcba:9876::1/126"},
+			MTU:         9000,
+			AutoRoute:   true,
+			StrictRoute: true,
+		}}
+	}
+	return []sbInbound{{
+		Type:       "mixed",
+		Tag:        "mixed-in",
+		Listen:     "127.0.0.1",
+		ListenPort: 2080,
+	}}
 }

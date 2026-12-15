@@ -71,7 +71,19 @@ func renderSubscriptions(
 	if err != nil {
 		return nil, err
 	}
-	singbox, err := buildSingboxClientJSON(outbounds, tags)
+	singbox, err := buildSingboxClientJSON(
+		outbounds,
+		tags,
+		singboxInboundTUN,
+	)
+	if err != nil {
+		return nil, err
+	}
+	singboxProxy, err := buildSingboxClientJSON(
+		outbounds,
+		tags,
+		singboxInboundMixed,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -80,6 +92,7 @@ func renderSubscriptions(
 		{"sr", encodeLinks(srLinks)},
 		{"clash.yaml", clash},
 		{"singbox.json", singbox},
+		{"singbox-proxy.json", singboxProxy},
 	}, nil
 }
 
@@ -115,7 +128,8 @@ func renderSummary(
 		fmt.Fprintf(&summary, "Base64 (v2rayN/Shadowrocket): %s/sub\n", baseURL)
 		fmt.Fprintf(&summary, "Shadowrocket (Filtered):      %s/sr\n", baseURL)
 		fmt.Fprintf(&summary, "Clash / Mihomo (YAML):        %s/clash.yaml\n", baseURL)
-		fmt.Fprintf(&summary, "Sing-box (JSON):              %s/singbox.json\n", baseURL)
+		fmt.Fprintf(&summary, "Sing-box (TUN, official apps): %s/singbox.json\n", baseURL)
+		fmt.Fprintf(&summary, "Sing-box (proxy only):         %s/singbox-proxy.json\n", baseURL)
 	}
 	return summary.String()
 }

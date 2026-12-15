@@ -53,10 +53,14 @@ type sbDNSRule struct {
 }
 
 type sbInbound struct {
-	Type       string `json:"type"`
-	Tag        string `json:"tag"`
-	Listen     string `json:"listen,omitempty"`
-	ListenPort int    `json:"listen_port,omitempty"`
+	Type        string   `json:"type"`
+	Tag         string   `json:"tag"`
+	Listen      string   `json:"listen,omitempty"`
+	ListenPort  int      `json:"listen_port,omitempty"`
+	Address     []string `json:"address,omitempty"`
+	MTU         int      `json:"mtu,omitempty"`
+	AutoRoute   bool     `json:"auto_route,omitempty"`
+	StrictRoute bool     `json:"strict_route,omitempty"`
 }
 
 type sbOutbound struct {
