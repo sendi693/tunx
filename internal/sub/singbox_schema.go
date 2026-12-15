@@ -142,11 +142,17 @@ type sbRuleSet struct {
 }
 
 type sbRouteRule struct {
-	Action       string   `json:"action,omitempty"`
-	Protocol     string   `json:"protocol,omitempty"`
-	IPIsPrivate  bool     `json:"ip_is_private,omitempty"`
-	Domain       []string `json:"domain,omitempty"`
-	DomainSuffix []string `json:"domain_suffix,omitempty"`
-	RuleSet      []string `json:"rule_set,omitempty"`
-	Outbound     string   `json:"outbound,omitempty"`
+	Action       string        `json:"action,omitempty"`
+	Type         string        `json:"type,omitempty"`
+	Mode         string        `json:"mode,omitempty"`
+	Protocol     string        `json:"protocol,omitempty"`
+	IPIsPrivate  bool          `json:"ip_is_private,omitempty"`
+	IPCIDR       []string      `json:"ip_cidr,omitempty"`
+	Domain       []string      `json:"domain,omitempty"`
+	DomainSuffix []string      `json:"domain_suffix,omitempty"`
+	RuleSet      []string      `json:"rule_set,omitempty"`
+	ProcessName  []string      `json:"process_name,omitempty"`
+	PackageName  []string      `json:"package_name,omitempty"`
+	Rules        []sbRouteRule `json:"rules,omitempty"`
+	Outbound     string        `json:"outbound,omitempty"`
 }

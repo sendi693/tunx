@@ -138,6 +138,38 @@ const (
 	singboxInboundMixed
 )
 
+const singboxRuleSetBaseURL = "https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/"
+
+var singboxRuleSetFiles = []struct {
+	tag  string
+	path string
+}{
+	{"geoip-private", "geoip/private.srs"},
+	{"geosite-cn", "geosite/cn.srs"},
+	{"geosite-apple-cn", "geosite/apple-cn.srs"},
+	{"geosite-icloud", "geosite/icloud.srs"},
+	{"geoip-cn", "geoip/cn.srs"},
+	{"geosite-category-ads-all", "geosite/category-ads-all.srs"},
+	{"geosite-google", "geosite/google.srs"},
+	{"geosite-telegram", "geosite/telegram.srs"},
+	{"geosite-openai", "geosite/openai.srs"},
+	{"geosite-anthropic", "geosite/anthropic.srs"},
+}
+
+func singboxRuleSets() []sbRuleSet {
+	sets := make([]sbRuleSet, 0, len(singboxRuleSetFiles))
+	for _, file := range singboxRuleSetFiles {
+		sets = append(sets, sbRuleSet{
+			Tag:        file.tag,
+			Type:       "remote",
+			Format:     "binary",
+			URL:        singboxRuleSetBaseURL + file.path,
+			HTTPClient: "http-client",
+		})
+	}
+	return sets
+}
+
 func buildSingboxClientJSON(
 	outbounds []sbOutbound,
 	tags []string,
@@ -189,7 +221,7 @@ func buildSingboxClientJSON(
 	doc := sbClientConfig{
 		Log: sbLog{Level: "info", Timestamp: true},
 		// Reuse the rule-set downloads across restarts; without this every
-		// start refetches the three remote .srs files from GitHub.
+		// start refetches the remote .srs files.
 		Experimental: sbExperimental{CacheFile: sbCacheFile{Enabled: true}},
 		HTTPClients:  []sbHTTPClient{httpClient},
 		DNS: sbDNS{
@@ -209,10 +241,24 @@ func buildSingboxClientJSON(
 			Rules: []sbDNSRule{
 				{DomainSuffix: aiProxyDomainSuffixes, Server: "dns-remote"},
 				{Domain: aiProxyExactDomains, Server: "dns-remote"},
+				{
+					RuleSet: []string{
+						"geosite-google",
+						"geosite-telegram",
+						"geosite-openai",
+						"geosite-anthropic",
+					},
+					Server: "dns-remote",
+				},
+				{DomainSuffix: []string{"cn"}, Server: "dns-direct"},
 				{DomainSuffix: directSuffixes, Server: "dns-direct"},
 				{
-					RuleSet: []string{"geosite-cn", "geosite-apple"},
-					Server:  "dns-direct",
+					RuleSet: []string{
+						"geosite-cn",
+						"geosite-apple-cn",
+						"geosite-icloud",
+					},
+					Server: "dns-direct",
 				},
 			},
 			Strategy: "ipv4_only",
@@ -222,42 +268,106 @@ func buildSingboxClientJSON(
 		Outbounds: allOuts,
 		Route: sbRoute{
 			DefaultHTTPClient: "http-client",
-			RuleSet: []sbRuleSet{
-				{
-					Tag:        "geosite-cn",
-					Type:       "remote",
-					Format:     "binary",
-					URL:        "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-cn.srs",
-					HTTPClient: "http-client",
-				},
-				{
-					Tag:        "geoip-cn",
-					Type:       "remote",
-					Format:     "binary",
-					URL:        "https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-cn.srs",
-					HTTPClient: "http-client",
-				},
-				{
-					Tag:        "geosite-apple",
-					Type:       "remote",
-					Format:     "binary",
-					URL:        "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-apple.srs",
-					HTTPClient: "http-client",
-				},
-			},
+			RuleSet:           singboxRuleSets(),
 			Rules: []sbRouteRule{
 				{Action: "sniff"},
 				{Protocol: "dns", Action: "hijack-dns"},
-				{IPIsPrivate: true, Outbound: "direct"},
-				{DomainSuffix: aiProxyDomainSuffixes, Outbound: finalTag},
-				{Domain: aiProxyExactDomains, Outbound: finalTag},
-				{DomainSuffix: directSuffixes, Outbound: "direct"},
+				{
+					IPIsPrivate: true,
+					Action:      "route",
+					Outbound:    "direct",
+				},
+				{
+					RuleSet:  []string{"geoip-private"},
+					Action:   "route",
+					Outbound: "direct",
+				},
+				{
+					IPCIDR: []string{
+						"223.5.5.5/32",
+						"119.29.29.29/32",
+					},
+					Action:   "route",
+					Outbound: "direct",
+				},
+				{
+					IPCIDR: []string{
+						"1.1.1.1/32",
+						"8.8.8.8/32",
+						"8.8.4.4/32",
+					},
+					Action:   "route",
+					Outbound: finalTag,
+				},
+				{
+					RuleSet: []string{"geosite-category-ads-all"},
+					Action:  "reject",
+				},
+				{
+					Type: "logical",
+					Mode: "or",
+					Rules: []sbRouteRule{
+						{DomainSuffix: aiProxyDomainSuffixes},
+						{Domain: aiProxyExactDomains},
+						{
+							RuleSet: []string{
+								"geosite-openai",
+								"geosite-anthropic",
+							},
+						},
+					},
+					Action:   "route",
+					Outbound: finalTag,
+				},
+				{
+					RuleSet: []string{
+						"geosite-google",
+						"geosite-telegram",
+					},
+					Action:   "route",
+					Outbound: finalTag,
+				},
+				{
+					// Telegram Desktop and the Android app also open direct
+					// connections that are not covered by domain rule-sets.
+					Type: "logical",
+					Mode: "or",
+					Rules: []sbRouteRule{
+						{
+							ProcessName: []string{
+								"Telegram.exe",
+								"Telegram",
+								"telegram-desktop",
+							},
+						},
+						{
+							PackageName: []string{
+								"org.telegram.messenger",
+								"org.telegram.messenger.web",
+							},
+						},
+					},
+					Action:   "route",
+					Outbound: finalTag,
+				},
+				{
+					DomainSuffix: []string{"cn"},
+					Action:       "route",
+					Outbound:     "direct",
+				},
+				{
+					DomainSuffix: directSuffixes,
+					Action:       "route",
+					Outbound:     "direct",
+				},
 				{
 					RuleSet: []string{
 						"geosite-cn",
+						"geosite-apple-cn",
+						"geosite-icloud",
 						"geoip-cn",
-						"geosite-apple",
 					},
+					Action:   "route",
 					Outbound: "direct",
 				},
 			},

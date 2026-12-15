@@ -126,9 +126,11 @@ When `--sub <port>` is enabled, `tunx status` prints five subscription URLs:
 - `/<sub-id>/singbox.json` — Sing-box JSON TUN profile for the official apps
 - `/<sub-id>/singbox-proxy.json` — Sing-box JSON mixed-listener profile for system-proxy or self-managed TUN setups
 
-The Clash / Mihomo profile uses `MetaCubeX/meta-rules-dat` binary `.mrs` rule sets (`geosite/cn.mrs`, `geosite/apple-cn.mrs`, `geosite/icloud.mrs`, `geoip/private.mrs`, and `geoip/cn.mrs`) via jsDelivr, refreshed every 24 hours, for domestic DNS and `DIRECT` routing before `MATCH,PROXY`. The Sing-box profile retains its built-in suffix rules.
+The Clash / Mihomo profile uses `MetaCubeX/meta-rules-dat` binary `.mrs` rule sets (`geosite/cn.mrs`, `geosite/apple-cn.mrs`, `geosite/icloud.mrs`, `geoip/private.mrs`, and `geoip/cn.mrs`) via jsDelivr, refreshed every 24 hours, for domestic DNS and `DIRECT` routing before `MATCH,PROXY`.
 
-Both Sing-box profiles share the same outbounds, DNS and routing rules. `singbox.json` contains only a `tun` inbound with `auto_route` and `strict_route` so the official sing-box apps on Android, Apple platforms and Desktop capture system traffic; Desktop clients need permission to create the TUN device. `singbox-proxy.json` contains only the mixed listener on `127.0.0.1:2080` for system-proxy setups or clients that manage their own TUN. Both use sing-box 1.14 configuration fields, so the client core must be 1.14.0 or newer.
+Both Sing-box profiles share the same outbounds, DNS and routing rules. They use `MetaCubeX/meta-rules-dat` sing-format `.srs` rule sets via jsDelivr (`geosite-cn`, `geosite-apple-cn`, `geosite-icloud`, `geosite-category-ads-all`, `geosite-google`, `geosite-telegram`, `geosite-openai`, `geosite-anthropic`, `geoip-cn`, and `geoip-private`), downloaded through the proxy HTTP client with a persistent cache. Routing keeps the explicit Apple/iCloud/Douyin/DeepSeek and AI domain lists, rejects ad domains, proxies Google/Telegram/AI services and Telegram processes, and sends `.cn` and domestic rule sets direct before the proxy fallback. DNS mirrors the split and sends `.cn`, Apple/iCloud, and domestic rule sets to the domestic DoH resolver.
+
+`singbox.json` contains only a `tun` inbound with `auto_route` and `strict_route` so the official sing-box apps on Android, Apple platforms and Desktop capture system traffic; Desktop clients need permission to create the TUN device. `singbox-proxy.json` contains only the mixed listener on `127.0.0.1:2080` for system-proxy setups or clients that manage their own TUN. Both use sing-box 1.14 configuration fields, so the client core must be 1.14.0 or newer.
 
 ---
 

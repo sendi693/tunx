@@ -400,7 +400,8 @@ func TestGenerateAllFormats(t *testing.T) {
 			string(sbJSON),
 		)
 	}
-	if !strings.Contains(string(sbJSON), `"geosite-apple"`) ||
+	if !strings.Contains(string(sbJSON), `"geosite-apple-cn"`) ||
+		!strings.Contains(string(sbJSON), `"geosite-icloud"`) ||
 		!strings.Contains(string(sbJSON), `"apple.com"`) ||
 		!strings.Contains(string(sbJSON), `"icloud.com"`) {
 		t.Fatalf("singbox.json missing Apple direct rules:\n%s", string(sbJSON))
