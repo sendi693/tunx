@@ -18,7 +18,7 @@ func TestEnsureKeysPureGoX25519AndSS2022(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EnsureKeys failed: %v", err)
 	}
-	if len(keys.PrivateKey) != 43 || len(keys.PublicKey) != 43 || len(keys.ShortID) != 8 {
+	if len(keys.PrivateKey) != 43 || len(keys.PublicKey) != 43 || len(keys.ShortID) != 16 {
 		t.Fatalf("unexpected reality keys: %+v", keys)
 	}
 	if keys.SS2022Key == "" {

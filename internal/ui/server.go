@@ -348,6 +348,10 @@ func NewHandlerWithToken(
 		cfg.WarpPolicy = config.ParseWarpPolicy(cfg.WarpRaw)
 		cfg.HYJumpPort = strings.TrimSpace(fc.HY2JumpPorts)
 		cfg.HY2Obfs = strings.TrimSpace(fc.HY2Obfs)
+		if err := cfg.ResolveHY2Obfs(); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
 		cfg.VLESSEnc = fc.VLESSEnc
 		cfg.NamePrefix = strings.TrimSpace(fc.NamePrefix)
 		cfg.IPExport = strings.TrimSpace(fc.IPExport)
@@ -551,6 +555,13 @@ func buildState(baseDir string) stateResponse {
 	fc, err := config.LoadFileConfig(baseDir)
 	if err != nil {
 		fc = &config.FileConfig{Protocols: map[string]int{}}
+		// Match the secure defaults of a fresh deployment when no config
+		// exists yet; legacy config files keep their stored (false) values.
+		if errors.Is(err, os.ErrNotExist) {
+			yes := true
+			fc.BlockPrivate = &yes
+			fc.HY2BlockPrivate = &yes
+		}
 	}
 	if fc.RealitySNI == "" {
 		fc.RealitySNI = "apple.com"

@@ -37,7 +37,8 @@ type FileConfig struct {
 	IPExport        string      `json:"ip_export,omitempty"`
 	ALNS            bool        `json:"alns,omitempty"`
 	VLESSEnc        bool        `json:"vless_enc,omitempty"`
-	HY2BlockPrivate bool        `json:"hy2_block_private,omitempty"`
+	BlockPrivate    *bool       `json:"block_private,omitempty"`
+	HY2BlockPrivate *bool       `json:"hy2_block_private,omitempty"`
 	HY2Realtime     bool        `json:"hy2_realtime,omitempty"`
 	SnellMode       string      `json:"snell_mode,omitempty"`
 	SnellDNSIPPref  string      `json:"snell_dns_ip_preference,omitempty"`
@@ -140,7 +141,8 @@ func SaveToFile(c *Config) error {
 		IPExport:        c.IPExport,
 		ALNS:            c.ALNS,
 		VLESSEnc:        c.VLESSEnc,
-		HY2BlockPrivate: c.HY2BlockPrivate,
+		BlockPrivate:    boolPtr(c.BlockPrivate),
+		HY2BlockPrivate: boolPtr(c.HY2BlockPrivate),
 		HY2Realtime:     c.HY2Realtime,
 		SnellMode:       c.SnellMode,
 		SnellDNSIPPref:  c.SnellDNSIPPref,
@@ -252,7 +254,18 @@ func ApplyFileConfig(c *Config, fc *FileConfig) error {
 	if os.Getenv("vless_enc") == "" && fc.VLESSEnc {
 		c.VLESSEnc = true
 	}
-	c.HY2BlockPrivate = fc.HY2BlockPrivate
+	// Legacy tunx.json files lack these keys and were deployed with private
+	// blocking disabled; preserve that behavior unless the field is explicit.
+	if fc.BlockPrivate != nil {
+		c.BlockPrivate = *fc.BlockPrivate
+	} else {
+		c.BlockPrivate = false
+	}
+	if fc.HY2BlockPrivate != nil {
+		c.HY2BlockPrivate = *fc.HY2BlockPrivate
+	} else {
+		c.HY2BlockPrivate = false
+	}
 	c.HY2Realtime = fc.HY2Realtime
 	if os.Getenv("snell_mode") == "" && fc.SnellMode != "" {
 		mode, err := NormalizeSnellMode(fc.SnellMode)
@@ -288,6 +301,9 @@ func ApplyFileConfig(c *Config, fc *FileConfig) error {
 	if err := EnsureCredentials(c); err != nil {
 		return err
 	}
+	if err := c.ResolveHY2Obfs(); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -314,3 +330,5 @@ func EnsureCredentials(c *Config) error {
 	}
 	return nil
 }
+
+func boolPtr(v bool) *bool { return &v }

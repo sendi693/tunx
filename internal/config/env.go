@@ -81,6 +81,7 @@ type Config struct {
 	IPExport        string // "", "4", "6"
 	OpenPorts       bool
 	VLESSEnc        bool
+	BlockPrivate    bool
 	HY2BlockPrivate bool
 	HY2Realtime     bool
 
@@ -295,13 +296,15 @@ func InitializeFromEnv() (*Config, error) {
 			strings.TrimSpace(os.Getenv("warp_v6")),
 			readFileTrim(filepath.Join(baseDir, "warp_v6")),
 		),
-		SnellMode:      strings.TrimSpace(os.Getenv("snell_mode")),
-		SnellDNSIPPref: strings.TrimSpace(os.Getenv("snell_dns_ip_preference")),
-		TLSCert:        strings.TrimSpace(os.Getenv("tls_cert")),
-		TLSKey:         strings.TrimSpace(os.Getenv("tls_key")),
-		Ports:          make(map[ProtoKey]int),
-		Passwords:      make(map[ProtoKey]string),
-		Usernames:      make(map[ProtoKey]string),
+		SnellMode:       strings.TrimSpace(os.Getenv("snell_mode")),
+		SnellDNSIPPref:  strings.TrimSpace(os.Getenv("snell_dns_ip_preference")),
+		TLSCert:         strings.TrimSpace(os.Getenv("tls_cert")),
+		TLSKey:          strings.TrimSpace(os.Getenv("tls_key")),
+		BlockPrivate:    true,
+		HY2BlockPrivate: true,
+		Ports:           make(map[ProtoKey]int),
+		Passwords:       make(map[ProtoKey]string),
+		Usernames:       make(map[ProtoKey]string),
 	}
 
 	if cfip := strings.TrimSpace(os.Getenv("cfip")); cfip != "" {
@@ -340,6 +343,9 @@ func InitializeFromEnv() (*Config, error) {
 	}
 
 	if err := EnsureCredentials(cfg); err != nil {
+		return nil, err
+	}
+	if err := cfg.ResolveHY2Obfs(); err != nil {
 		return nil, err
 	}
 
@@ -396,6 +402,62 @@ func InitializeFromEnv() (*Config, error) {
 	return cfg, nil
 }
 
+// ResolveHY2Obfs expands the literal "auto" Hysteria2 obfuscation setting into a
+// random persisted secret. Existing non-"auto" values are preserved verbatim so
+// deployments keep their current credentials.
+func (c *Config) ResolveHY2Obfs() error {
+	if c == nil {
+		return nil
+	}
+	if !strings.EqualFold(strings.TrimSpace(c.HY2Obfs), "auto") {
+		return nil
+	}
+	if strings.TrimSpace(c.BaseDir) == "" {
+		return fmt.Errorf("cannot resolve hy2_obfs=auto without a base directory")
+	}
+	path := filepath.Join(c.BaseDir, "obfs_hy2")
+	if existing := readFileTrim(path); existing != "" && !strings.EqualFold(existing, "auto") {
+		c.HY2Obfs = existing
+		return nil
+	}
+	var raw [24]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return fmt.Errorf("generate Hysteria2 obfs secret: %w", err)
+	}
+	val := hex.EncodeToString(raw[:])
+	if err := WriteFileAtomic(path, []byte(val+"\n"), 0o600); err != nil {
+		return fmt.Errorf("persist Hysteria2 obfs secret: %w", err)
+	}
+	c.HY2Obfs = val
+	return nil
+}
+
+func validSNIHostname(name string) bool {
+	name = strings.TrimSpace(name)
+	if name == "" || len(name) > 253 || strings.ContainsAny(name, " \t\r\n/\\:*") {
+		return false
+	}
+	if net.ParseIP(name) != nil {
+		return false
+	}
+	labels := strings.Split(name, ".")
+	if len(labels) < 2 {
+		return false
+	}
+	for _, label := range labels {
+		if label == "" || len(label) > 63 {
+			return false
+		}
+		for i, r := range label {
+			ok := (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-'
+			if !ok || (r == '-' && (i == 0 || i == len(label)-1)) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // ValidateConfig verifies port bounds, port uniqueness, and rejects control characters
 // or unsupported enum values in runtime configuration.
 func ValidateConfig(c *Config) error {
@@ -418,6 +480,12 @@ func ValidateConfig(c *Config) error {
 	}
 	if (strings.TrimSpace(c.TLSCert) == "") != (strings.TrimSpace(c.TLSKey) == "") {
 		return fmt.Errorf("tls_cert and tls_key must both be set")
+	}
+	if c.RealitySNI != "" && !validSNIHostname(c.RealitySNI) {
+		return fmt.Errorf("reality_sni must be a bare hostname (no IP, port, wildcard, or path): %q", c.RealitySNI)
+	}
+	if c.NeedsSNI() && strings.TrimSpace(c.RealitySNI) == "" {
+		return fmt.Errorf("reality_sni is required when an SNI-based protocol is enabled")
 	}
 	if err := c.ValidateACME(); err != nil {
 		return err

@@ -2,6 +2,7 @@ package xray
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"tunx/internal/config"
@@ -315,5 +316,31 @@ func TestBuildConfigAllProtocolsAndWarp(t *testing.T) {
 			len(roundTrip.Outbounds),
 			len(roundTrip.Routing.Rules),
 		)
+	}
+}
+
+func TestBuildConfigPrivateBlockAndRawTransport(t *testing.T) {
+	cfg := &config.Config{
+		UUID:         "11111111-1111-4111-8111-111111111111",
+		RealitySNI:   "example.com",
+		BlockPrivate: true,
+		WarpPolicy:   config.ParseWarpPolicy(""),
+		Ports:        map[config.ProtoKey]int{config.ProtoVLPT: 443},
+	}
+	keys := &Keys{PrivateKey: "priv", PublicKey: "pub", ShortID: "12345678", Decryption: "none"}
+	doc := BuildConfig(cfg, keys, "/tmp/cert.crt", "/tmp/private.key")
+	if doc.Inbounds[0].StreamSettings.Network != "raw" {
+		t.Fatalf("network = %q, want raw", doc.Inbounds[0].StreamSettings.Network)
+	}
+	blocked := strings.Join(doc.Routing.Rules[0].IP, ",")
+	for _, cidr := range []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7"} {
+		if !strings.Contains(blocked, cidr) {
+			t.Fatalf("missing private CIDR %s in %q", cidr, blocked)
+		}
+	}
+	cfg.BlockPrivate = false
+	doc = BuildConfig(cfg, keys, "/tmp/cert.crt", "/tmp/private.key")
+	if strings.Contains(strings.Join(doc.Routing.Rules[0].IP, ","), "10.0.0.0/8") {
+		t.Fatal("private CIDRs emitted when BlockPrivate is false")
 	}
 }

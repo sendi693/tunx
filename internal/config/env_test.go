@@ -1,6 +1,13 @@
 package config
 
-import "testing"
+import (
+	"encoding/hex"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+)
 
 func TestParseWarpPolicy(t *testing.T) {
 	p := ParseWarpPolicy("")
@@ -110,5 +117,50 @@ func TestNormalizeArgoProto(t *testing.T) {
 	}
 	if _, err := NormalizeArgoProto("bad"); err == nil {
 		t.Fatal("expected error for unsupported argo target")
+	}
+}
+
+func TestResolveHY2ObfsAutoGeneratesAndPersistsSecret(t *testing.T) {
+	dir := t.TempDir()
+	cfg := &Config{BaseDir: dir, HY2Obfs: "auto"}
+	if err := cfg.ResolveHY2Obfs(); err != nil {
+		t.Fatalf("ResolveHY2Obfs: %v", err)
+	}
+	if len(cfg.HY2Obfs) != 48 {
+		t.Fatalf("expected 48-char hex secret, got %q", cfg.HY2Obfs)
+	}
+	if _, err := hex.DecodeString(cfg.HY2Obfs); err != nil {
+		t.Fatalf("secret is not hex: %v", err)
+	}
+	if cfg.HY2Obfs == "auto" || strings.Contains(strings.ReplaceAll("11111111-1111-4111-8111-111111111111", "-", ""), cfg.HY2Obfs) {
+		t.Fatal("secret must be random, not derived from UUID")
+	}
+	info, err := os.Stat(filepath.Join(dir, "obfs_hy2"))
+	if err != nil {
+		t.Fatalf("stat obfs_hy2: %v", err)
+	}
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
+		t.Fatalf("obfs_hy2 permissions = %v", info.Mode().Perm())
+	}
+	again := &Config{BaseDir: dir, HY2Obfs: "auto"}
+	if err := again.ResolveHY2Obfs(); err != nil {
+		t.Fatalf("second ResolveHY2Obfs: %v", err)
+	}
+	if again.HY2Obfs != cfg.HY2Obfs {
+		t.Fatalf("reused secret mismatch: %q vs %q", again.HY2Obfs, cfg.HY2Obfs)
+	}
+}
+
+func TestResolveHY2ObfsPreservesExplicitValue(t *testing.T) {
+	dir := t.TempDir()
+	cfg := &Config{BaseDir: dir, HY2Obfs: "legacy-derived-secret"}
+	if err := cfg.ResolveHY2Obfs(); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.HY2Obfs != "legacy-derived-secret" {
+		t.Fatalf("explicit value changed to %q", cfg.HY2Obfs)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "obfs_hy2")); !os.IsNotExist(err) {
+		t.Fatal("explicit value must not create obfs_hy2")
 	}
 }

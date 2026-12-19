@@ -68,6 +68,29 @@ func TestValidateConfigRejectsInvalidSettings(t *testing.T) {
 	}
 }
 
+func TestValidateConfigRejectsInvalidRealitySNI(t *testing.T) {
+	for _, bad := range []string{
+		"1.2.3.4", "2001:db8::1", "example.com:443", "*.example.com",
+		"auto", "localhost", "https://example.com", "exa mple.com", "example..com",
+	} {
+		cfg := &Config{
+			RealitySNI: bad,
+			Ports:      map[ProtoKey]int{ProtoVLPT: 443},
+		}
+		if err := ValidateConfig(cfg); err == nil {
+			t.Fatalf("expected RealitySNI %q to be rejected", bad)
+		}
+	}
+	cfg := &Config{RealitySNI: "www.example.com", Ports: map[ProtoKey]int{ProtoVLPT: 443}}
+	if err := ValidateConfig(cfg); err != nil {
+		t.Fatalf("valid RealitySNI rejected: %v", err)
+	}
+	cfg = &Config{Ports: map[ProtoKey]int{ProtoVLPT: 443}}
+	if err := ValidateConfig(cfg); err == nil {
+		t.Fatal("expected missing RealitySNI to be rejected for SNI protocols")
+	}
+}
+
 func TestParseWarpPolicyAllModes(t *testing.T) {
 	validModes := []string{
 		"s", "s4", "s6",

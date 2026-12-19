@@ -2,6 +2,7 @@ package core
 
 import (
 	"fmt"
+	"os"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -109,23 +110,30 @@ func ApplyHY2PortHopping(hy2Port int, rawSpecs string) error {
 	toPort := strconv.Itoa(hy2Port)
 	for _, bin := range []string{"iptables", "ip6tables"} {
 		if _, err := exec.LookPath(bin); err != nil {
+			if bin == "ip6tables" {
+				fmt.Fprintln(os.Stderr, "[WARN] ip6tables not found; IPv6 Hysteria2 port hopping is not configured")
+			}
 			continue
 		}
 		for _, spec := range specs {
 			cmd := exec.Command(bin, "-t", "nat", "-A", "PREROUTING",
 				"-p", "udp", "--dport", spec,
+				"-m", "addrtype", "--dst-type", "LOCAL",
 				"-m", "comment", "--comment", hy2HopComment,
 				"-j", "REDIRECT", "--to-ports", toPort)
-			if out, err := cmd.CombinedOutput(); err != nil &&
-				bin == "iptables" {
-				return fmt.Errorf(
-					"%s failed for %s -> %s: %w (%s)",
-					bin,
-					spec,
-					toPort,
-					err,
-					strings.TrimSpace(string(out)),
-				)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				if bin == "iptables" {
+					return fmt.Errorf(
+						"%s failed for %s -> %s: %w (%s)",
+						bin,
+						spec,
+						toPort,
+						err,
+						strings.TrimSpace(string(out)),
+					)
+				}
+				fmt.Fprintf(os.Stderr, "[WARN] %s failed for %s -> %s: %v (%s)\n",
+					bin, spec, toPort, err, strings.TrimSpace(string(out)))
 			}
 		}
 	}
@@ -150,9 +158,12 @@ func ClearHY2PortHopping() {
 				!strings.HasPrefix(line, "-A PREROUTING ") {
 				continue
 			}
+			// iptables -S may quote the comment token; our comment has no
+			// whitespace, so stripping quotes keeps -D arguments exact.
+			clean := strings.ReplaceAll(line, `"`, "")
 			delArgs := append(
 				[]string{"-t", "nat", "-D"},
-				strings.Fields(strings.TrimPrefix(line, "-A "))...)
+				strings.Fields(strings.TrimPrefix(clean, "-A "))...)
 			_ = exec.Command(bin, delArgs...).Run()
 		}
 	}

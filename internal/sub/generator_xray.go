@@ -83,25 +83,29 @@ func (out *nodeOutputs) addXrayReality(
 			},
 		})
 		out.clashNames = append(out.clashNames, name)
-		out.sbOutbounds = append(out.sbOutbounds, sbOutbound{
-			Type:       "vless",
-			Tag:        name,
-			Server:     serverIP,
-			ServerPort: p,
-			UUID:       cfg.UUID,
-			Flow:       "xtls-rprx-vision",
-			TLS: &sbTLSConfig{
-				Enabled:    true,
-				ServerName: cfg.RealitySNI,
-				UTLS:       &sbUTLSConfig{Enabled: true, Fingerprint: "chrome"},
-				Reality: &sbRealityConfig{
-					Enabled:   true,
-					PublicKey: xrKeys.PublicKey,
-					ShortID:   xrKeys.ShortID,
+		// sing-box 1.14 has no VLESS Encryption option; exporting a plaintext
+		// outbound against an encrypted inbound produces a broken node.
+		if vlessEncryptionValue(encVal) == "" {
+			out.sbOutbounds = append(out.sbOutbounds, sbOutbound{
+				Type:       "vless",
+				Tag:        name,
+				Server:     serverIP,
+				ServerPort: p,
+				UUID:       cfg.UUID,
+				Flow:       "xtls-rprx-vision",
+				TLS: &sbTLSConfig{
+					Enabled:    true,
+					ServerName: cfg.RealitySNI,
+					UTLS:       &sbUTLSConfig{Enabled: true, Fingerprint: "chrome"},
+					Reality: &sbRealityConfig{
+						Enabled:   true,
+						PublicKey: xrKeys.PublicKey,
+						ShortID:   xrKeys.ShortID,
+					},
 				},
-			},
-		})
-		out.sbTags = append(out.sbTags, name)
+			})
+			out.sbTags = append(out.sbTags, name)
+		}
 	}
 
 	if p := cfg.Ports[config.ProtoXHPT]; p > 0 && xrKeys != nil {
@@ -187,7 +191,7 @@ func (out *nodeOutputs) addXrayTLS(
 	if p := cfg.Ports[config.ProtoXUPT]; p > 0 {
 		name := prefix + "vless-xhttp-h3"
 		path := "/" + cfg.UUID + "-xu"
-		tlsQuery := "pcs=" + hexPin + "&vcn=" + url.QueryEscape(tlsSNI)
+		tlsQuery := xrayTLSQuery(hexPin, tlsSNI)
 		link := fmt.Sprintf(
 			"vless://%s@%s:%d?encryption=none&security=tls&sni=%s&%s&alpn=h3&type=xhttp&path=%s&mode=auto#%s",
 			cfg.UUID,
@@ -204,7 +208,7 @@ func (out *nodeOutputs) addXrayTLS(
 	if p := cfg.Ports[config.ProtoXCPT]; p > 0 {
 		name := prefix + "vless-xhttp-h2"
 		path := "/" + cfg.UUID + "-xc"
-		tlsQuery := "pcs=" + hexPin + "&vcn=" + url.QueryEscape(tlsSNI)
+		tlsQuery := xrayTLSQuery(hexPin, tlsSNI)
 		link := fmt.Sprintf(
 			"vless://%s@%s:%d?encryption=none&security=tls&sni=%s&%s&alpn=h2,http/1.1&type=xhttp&path=%s&mode=auto#%s",
 			cfg.UUID,
@@ -221,7 +225,7 @@ func (out *nodeOutputs) addXrayTLS(
 	if p := cfg.Ports[config.ProtoVWST]; p > 0 {
 		name := prefix + "vless-ws-tls"
 		path := "/" + cfg.UUID + "-vws"
-		tlsQuery := "pcs=" + hexPin + "&vcn=" + url.QueryEscape(tlsSNI)
+		tlsQuery := xrayTLSQuery(hexPin, tlsSNI)
 		link := fmt.Sprintf(
 			"vless://%s@%s:%d?encryption=%s&security=tls&sni=%s&%s&alpn=http/1.1&type=ws&path=%s#%s",
 			cfg.UUID,
@@ -262,6 +266,14 @@ func (out *nodeOutputs) addXrayTLS(
 		out.clashProxies = append(out.clashProxies, vwsProxy)
 		out.clashNames = append(out.clashNames, name)
 	}
+}
+
+func xrayTLSQuery(hexPin, tlsSNI string) string {
+	query := "vcn=" + url.QueryEscape(tlsSNI)
+	if hexPin != "" {
+		query = "pcs=" + hexPin + "&" + query
+	}
+	return query
 }
 
 // addXrayGRPCReality covers VLESS-gRPC-Reality.

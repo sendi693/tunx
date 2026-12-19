@@ -272,3 +272,45 @@ func TestFileConfigSnellRoundTrip(t *testing.T) {
 		t.Fatalf("expected 32-char hex snell PSK, got %q", applied.Passwords[ProtoSNPT])
 	}
 }
+
+func TestPrivateBlockDefaultsForNewAndLegacyConfigs(t *testing.T) {
+	dir := t.TempDir()
+	// Legacy tunx.json without the new keys keeps private blocking disabled.
+	legacy := &FileConfig{Protocols: map[string]int{"hysteria2": 8443}}
+	cfg := &Config{
+		BaseDir:         dir,
+		BlockPrivate:    true,
+		HY2BlockPrivate: true,
+		Ports:           map[ProtoKey]int{},
+		Passwords:       map[ProtoKey]string{},
+		Usernames:       map[ProtoKey]string{},
+	}
+	if err := ApplyFileConfig(cfg, legacy); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.BlockPrivate || cfg.HY2BlockPrivate {
+		t.Fatalf("legacy config should keep private blocking disabled: %+v", cfg)
+	}
+	// Explicit false and true values round-trip.
+	yes, no := true, false
+	explicit := &FileConfig{Protocols: map[string]int{"hysteria2": 8443}, BlockPrivate: &yes, HY2BlockPrivate: &no}
+	cfg2 := &Config{BaseDir: dir, Ports: map[ProtoKey]int{}, Passwords: map[ProtoKey]string{}, Usernames: map[ProtoKey]string{}}
+	if err := ApplyFileConfig(cfg2, explicit); err != nil {
+		t.Fatal(err)
+	}
+	if !cfg2.BlockPrivate || cfg2.HY2BlockPrivate {
+		t.Fatalf("explicit private flags not applied: %+v", cfg2)
+	}
+	// SaveToFile writes both flags so legacy detection does not repeat.
+	cfg2.Ports[ProtoHYPT] = 8443
+	if err := SaveToFile(cfg2); err != nil {
+		t.Fatal(err)
+	}
+	fc, err := LoadFileConfig(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fc.BlockPrivate == nil || !*fc.BlockPrivate || fc.HY2BlockPrivate == nil || *fc.HY2BlockPrivate {
+		t.Fatalf("unexpected persisted private flags: %+v", fc)
+	}
+}

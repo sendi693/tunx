@@ -68,6 +68,8 @@ func main() {
 		runUpgrade(args)
 	case "firewall":
 		fatalIf(runFirewall(args))
+	case "hy2-hop-sync":
+		runHY2HopSync(args)
 	case "rollback":
 		if len(args) != 1 {
 			fatalIf(fmt.Errorf("usage: tunx rollback <xray|sing-box|hysteria2|snell|caddy>"))
@@ -236,6 +238,7 @@ func runInit() {
 	}
 
 	fatalIf(config.EnsureCredentials(cfg))
+	fatalIf(config.ValidateConfig(cfg))
 	fatalIf(config.SaveToFile(cfg))
 	fmt.Println("\nSaved config to:", config.ConfigFilePath(cfg.BaseDir))
 
@@ -273,6 +276,7 @@ type upFlags struct {
 	ipExp                              *string
 	vlessEnc                           *bool
 	noVlessEnc                         *bool
+	blockPrivate                       *bool
 	hy2BlockPrivate                    *bool
 	hy2Realtime                        *bool
 	argo                               *string
@@ -340,6 +344,11 @@ func newUpFlagSet(cfg *config.Config) (*flag.FlagSet, *upFlags) {
 		cfg.HY2BlockPrivate,
 		"Reject private Hysteria2 destinations",
 	)
+	f.blockPrivate = fs.Bool(
+		"block-private",
+		cfg.BlockPrivate,
+		"Reject private Xray destinations",
+	)
 	f.argo = fs.String(
 		"argo",
 		"",
@@ -399,6 +408,7 @@ func runUp(args []string) {
 	ipExp := fl.ipExp
 	vlessEnc := fl.vlessEnc
 	noVlessEnc := fl.noVlessEnc
+	blockPrivate := fl.blockPrivate
 	hy2BlockPrivate := fl.hy2BlockPrivate
 	argo := fl.argo
 	argoDomain := fl.argoDomain
@@ -518,20 +528,10 @@ func runUp(args []string) {
 		cfg.HYJumpPort = config.DefaultHY2JumpPorts
 	}
 	if *hyObfs != "" {
-		if strings.EqualFold(*hyObfs, "auto") {
-			clean := strings.ReplaceAll(cfg.UUID, "-", "")
-			if len(clean) >= 16 {
-				cfg.HY2Obfs = clean[:16]
-			} else {
-				u, err := config.GenerateUUIDv4()
-				fatalIf(err)
-				cfg.HY2Obfs = strings.ReplaceAll(u, "-", "")[:16]
-			}
-		} else {
-			cfg.HY2Obfs = *hyObfs
-		}
+		cfg.HY2Obfs = strings.TrimSpace(*hyObfs)
 	}
-	if *sni == "" && cfg.RealitySNI == "apple.com" && needsAutoSNI(cfg) {
+	if *sni == "" && needsAutoSNI(cfg) &&
+		(cfg.RealitySNI == "apple.com" || strings.EqualFold(cfg.RealitySNI, "auto")) {
 		if best, err := autoSelectSNI(); err == nil {
 			cfg.RealitySNI = best
 		} else {
@@ -547,6 +547,7 @@ func runUp(args []string) {
 	if *noVlessEnc {
 		cfg.VLESSEnc = false
 	}
+	cfg.BlockPrivate = *blockPrivate
 	cfg.HY2BlockPrivate = *hy2BlockPrivate
 	cfg.HY2Realtime = *fl.hy2Realtime
 	if *argo != "" {
@@ -601,6 +602,7 @@ func runUp(args []string) {
 		os.Exit(1)
 	}
 
+	fatalIf(cfg.ResolveHY2Obfs())
 	fatalIf(config.ValidateConfig(cfg))
 	fatalIf(config.EnsureCredentials(cfg))
 	fatalIf(config.SaveToFile(cfg))
@@ -744,7 +746,18 @@ func restartServices(baseDir string) error {
 	}
 	fc, fcErr := config.LoadFileConfig(baseDir)
 	if _, err := os.Stat(filepath.Join(baseDir, "hy2.yaml")); err == nil {
-		if err := startHysteria2(baseDir, fcErr == nil && fc.HY2Realtime); err != nil {
+		hy2Port := 0
+		hy2Jump := ""
+		if fcErr == nil {
+			hy2Port = fc.Protocols["hysteria2"]
+			if hy2Port > 0 {
+				hy2Jump = config.EffectiveHY2JumpPorts(&config.Config{
+					Ports:      map[config.ProtoKey]int{config.ProtoHYPT: hy2Port},
+					HYJumpPort: fc.HY2JumpPorts,
+				})
+			}
+		}
+		if err := startHysteria2(baseDir, fcErr == nil && fc.HY2Realtime, hy2Port, hy2Jump); err != nil {
 			return err
 		}
 	} else if !os.IsNotExist(err) {
@@ -893,6 +906,22 @@ func runFirewall(args []string) error {
 		return fmt.Errorf("invalid TCP port %q", args[1])
 	}
 	return core.ManageTCPRateLimit(args[0], port)
+}
+
+// runHY2HopSync restores tunx-managed Hysteria2 port-hopping rules. It is
+// invoked as a privilege-bearing ExecStartPre/pre_start hook on every service
+// start so the rules survive reboots.
+func runHY2HopSync(args []string) {
+	if len(args) != 2 {
+		fatalIf(fmt.Errorf("usage: tunx hy2-hop-sync <port> <ranges>"))
+	}
+	port, err := strconv.Atoi(args[0])
+	if err != nil || port < 1 || port > 65535 {
+		fatalIf(fmt.Errorf("invalid Hysteria2 port %q", args[0]))
+	}
+	if err := core.ApplyHY2PortHopping(port, args[1]); err != nil {
+		fatalIf(err)
+	}
 }
 
 func runUninstall(args []string, force bool) {

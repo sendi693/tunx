@@ -127,10 +127,11 @@
       </div>
       <div class="field">
         <label>Hysteria2 Salamander Obfs</label>
-        <input type="text" id="hy2_obfs" placeholder="Optional obfs password" />
+        <input type="text" id="hy2_obfs" placeholder="Optional obfs password (or auto)" />
       </div>
       <div class="field">
         <label><input type="checkbox" id="hy2_block_private" style="width:auto" /> Block private Hysteria2 destinations</label>
+        <label><input type="checkbox" id="block_private" style="width:auto" /> Block private Xray destinations</label>
         <label><input type="checkbox" id="hy2_realtime" style="width:auto" /> Hysteria2 real-time scheduling (RR 99, may delay other services)</label>
       </div>
       <div class="field">
@@ -279,6 +280,7 @@ function renderState(data) {
   document.getElementById("hy2_jump_ports").value = cfg.hy2_jump_ports || "";
   document.getElementById("hy2_obfs").value = cfg.hy2_obfs || "";
   document.getElementById("hy2_block_private").checked = !!cfg.hy2_block_private;
+  document.getElementById("block_private").checked = !!cfg.block_private;
   document.getElementById("hy2_realtime").checked = !!cfg.hy2_realtime;
   document.getElementById("name_prefix").value = cfg.name_prefix || "";
   document.getElementById("ip_export").value = cfg.ip_export || "";
@@ -490,6 +492,7 @@ async function applyConfig() {
       hy2_jump_ports: document.getElementById("hy2_jump_ports").value.trim(),
       hy2_obfs: document.getElementById("hy2_obfs").value.trim(),
       hy2_block_private: document.getElementById("hy2_block_private").checked,
+      block_private: document.getElementById("block_private").checked,
       hy2_realtime: document.getElementById("hy2_realtime").checked,
       name_prefix: document.getElementById("name_prefix").value.trim(),
       ip_export: document.getElementById("ip_export").value,

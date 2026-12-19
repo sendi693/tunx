@@ -195,6 +195,46 @@ func CertPinSHA256(certPath string) (hexPin, b64Pin string, err error) {
 	return hexPin, b64Pin, nil
 }
 
+// CertificateTrustedBySystem reports whether the leaf certificate at certPath
+// chains to a system-trusted root for serverName. Publicly trusted certificates
+// can use normal CA verification in subscriptions; self-signed or private-CA
+// certificates still require an explicit leaf pin.
+func CertificateTrustedBySystem(certPath, serverName string) bool {
+	raw, err := os.ReadFile(certPath)
+	if err != nil {
+		return false
+	}
+	rest := raw
+	block, rest := pem.Decode(rest)
+	if block == nil || block.Type != "CERTIFICATE" {
+		return false
+	}
+	leaf, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		return false
+	}
+	intermediates := x509.NewCertPool()
+	for {
+		next, trailing := pem.Decode(rest)
+		if next == nil {
+			break
+		}
+		rest = trailing
+		if next.Type == "CERTIFICATE" {
+			if c, err := x509.ParseCertificate(next.Bytes); err == nil {
+				intermediates.AddCert(c)
+			}
+		}
+	}
+	opts := x509.VerifyOptions{
+		DNSName:       serverName,
+		Intermediates: intermediates,
+		KeyUsages:     []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	_, err = leaf.Verify(opts)
+	return err == nil
+}
+
 // CertificatePins computes both pins from the same leaf used for subscription TLS.
 func CertificatePins(cert *x509.Certificate) (string, string) {
 	certSum := sha256.Sum256(cert.Raw)
@@ -231,6 +271,7 @@ type serviceSpec struct {
 	Name     string
 	BinPath  string
 	Args     []string
+	PreStart []string
 	HomeDir  string
 	ExtraEnv []string
 }
@@ -246,7 +287,8 @@ CPUSchedulingPriority=99{{end}}
 NoNewPrivileges=yes
 TimeoutStartSec=0
 Environment={{.HomeEnv}}{{range .ExtraEnvs}}
-Environment={{.}}{{end}}
+Environment={{.}}{{end}}{{if .PreStart}}
+ExecStartPre=-{{.PreStart}}{{end}}
 ExecStart={{.ExecStart}}
 Restart=on-failure
 RestartSec=5s
@@ -264,7 +306,11 @@ command="{{.Command}}"
 command_args="{{.CommandArgs}}"
 command_background=yes
 pidfile="/run/{{.Name}}.pid"{{range .ExtraEnvs}}
-export {{.}}{{end}}
+export {{.}}{{end}}{{if .PreStart}}
+pre_start() {
+  {{.PreStart}} || true
+}
+{{end}}
 depend() {
   need net
 }
@@ -292,6 +338,11 @@ func validateServiceSpec(spec serviceSpec) error {
 	for _, a := range spec.Args {
 		if strings.ContainsRune(a, '\x00') {
 			return fmt.Errorf("service argument must not contain NUL byte")
+		}
+	}
+	for _, a := range spec.PreStart {
+		if strings.ContainsRune(a, '\x00') {
+			return fmt.Errorf("service pre-start argument must not contain NUL byte")
 		}
 	}
 	for _, e := range spec.ExtraEnv {
@@ -385,16 +436,22 @@ func renderSystemdUnit(spec serviceSpec) (string, error) {
 	for _, e := range spec.ExtraEnv {
 		extraEnvs = append(extraEnvs, quoteSystemdArg(e))
 	}
+	preStart := make([]string, 0, len(spec.PreStart))
+	for _, a := range spec.PreStart {
+		preStart = append(preStart, quoteSystemdArg(a))
+	}
 	data := struct {
 		Name      string
 		HomeEnv   string
 		ExtraEnvs []string
+		PreStart  string
 		ExecStart string
 		Realtime  bool
 	}{
 		Name:      spec.Name,
 		HomeEnv:   quoteSystemdArg("HOME=" + homeDir),
 		ExtraEnvs: extraEnvs,
+		PreStart:  strings.Join(preStart, " "),
 		ExecStart: strings.Join(execParts, " "),
 		Realtime:  spec.Realtime,
 	}
@@ -420,17 +477,23 @@ func renderOpenRCScript(spec serviceSpec) (string, error) {
 			extraEnvs = append(extraEnvs, k+"="+quoteShellArg(v))
 		}
 	}
+	preStart := make([]string, 0, len(spec.PreStart))
+	for _, a := range spec.PreStart {
+		preStart = append(preStart, quoteShellArg(a))
+	}
 	data := struct {
 		Name        string
 		Description string
 		Command     string
 		CommandArgs string
+		PreStart    string
 		ExtraEnvs   []string
 	}{
 		Name:        spec.Name,
 		Description: escapeDoubleQuotedShell(spec.Name + " service"),
 		Command:     escapeDoubleQuotedShell(spec.BinPath),
 		CommandArgs: escapeDoubleQuotedShell(strings.Join(quotedArgs, " ")),
+		PreStart:    strings.Join(preStart, " "),
 		ExtraEnvs:   extraEnvs,
 	}
 	var buf bytes.Buffer
@@ -465,19 +528,29 @@ func StartService(name, binPath string, args []string) error {
 
 // StartServiceWithEnv starts a core daemon with additional environment variables (e.g. secrets).
 func StartServiceWithEnv(name, binPath string, args, extraEnv []string) error {
-	return startService(name, binPath, args, extraEnv, false)
+	return startService(name, binPath, args, extraEnv, false, nil)
 }
 
-func StartHysteria2Service(binPath string, args []string, realtime bool) error {
-	return startService("tunx-hy2", binPath, args, nil, realtime)
+// StartHysteria2Service starts the Hysteria2 daemon. When hopRanges is non-empty,
+// a pre-start hook restores the port-hopping NAT rules on every service start
+// (including after reboot) by invoking "tunx hy2-hop-sync".
+func StartHysteria2Service(binPath string, args []string, realtime bool, hy2Port int, hopRanges string) error {
+	var preStart []string
+	if hy2Port > 0 && strings.TrimSpace(hopRanges) != "" {
+		if exe, err := os.Executable(); err == nil && exe != "" {
+			preStart = []string{exe, "hy2-hop-sync", strconv.Itoa(hy2Port), strings.TrimSpace(hopRanges)}
+		}
+	}
+	return startService("tunx-hy2", binPath, args, nil, realtime, preStart)
 }
 
-func startService(name, binPath string, args, extraEnv []string, realtime bool) error {
+func startService(name, binPath string, args, extraEnv []string, realtime bool, preStart []string) error {
 	spec := serviceSpec{
 		Realtime: realtime,
 		Name:     name,
 		BinPath:  binPath,
 		Args:     args,
+		PreStart: preStart,
 		ExtraEnv: extraEnv,
 	}
 	if platform.IsRoot() && hasSystemd() {

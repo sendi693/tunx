@@ -89,7 +89,9 @@ TUNX_REPO="sendi693/tunx" vlpt=443 hypt=8443 sub=y bash tunx.sh
 | `--tls-key` | `--tls-key /etc/letsencrypt/live/example.com/privkey.pem` | Custom PEM TLS private key matching `--tls-cert` (or `off` to use the self-signed certificate) |
 | `--sub` / `--sub-off` | `--sub 18080` | Enable/disable built-in HTTP subscription server |
 | `--hy2-ports` | `--hy2-ports "20000:30000"` | Hysteria2 port hopping range (enabled by default as `20000:30000` with `60s` hop interval; pass `off` to disable) |
-| `--hy2-obfs` | `--hy2-obfs auto` | Enable Hysteria2 Salamander UDP obfuscation (`auto` or custom password) |
+| `--hy2-obfs` | `--hy2-obfs auto` | Enable Hysteria2 Salamander UDP obfuscation (`auto` generates and persists an independent random secret; custom passwords are kept verbatim) |
+| `--hy2-block-private` | `--hy2-block-private=false` | Reject private/CGNAT/link-local destinations in Hysteria2 (default enabled for new deployments; legacy configs preserve their stored setting) |
+| `--block-private` | `--block-private=false` | Reject private/CGNAT/link-local destinations in Xray and sing-box server routing (default enabled for new deployments; legacy configs preserve their stored setting) |
 | `--warp` | `--warp s4x6` | WARP routing policy (`s`/`x`/`4`/`6` combinations; auto-registers free WARP if credentials omitted) |
 | `--argo` | `--argo vless-ws` | Start Cloudflare Argo tunnel (`vless-ws`, `vmess-ws`, `vless-xhttp`, or `off`) and export 443 TLS nodes |
 | `--argo-domain` / `--argo-token` | `--argo-domain ws.example.com` | Fixed Cloudflare Tunnel domain & token (omit token for automatic quick tunnel) |

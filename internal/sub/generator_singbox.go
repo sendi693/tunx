@@ -145,23 +145,25 @@ func (out *nodeOutputs) addSingboxHysteria2(
 		)
 		mport = "&mport=" + url.QueryEscape(normalizedPorts)
 	}
-	tlsParam := "pinSHA256=" + hexPin
-	obfsQuery := ""
+	query := make([]string, 0, 5)
+	if hexPin != "" {
+		query = append(query, "pinSHA256="+hexPin)
+	}
+	if tlsSNI != "" {
+		query = append(query, "sni="+url.QueryEscape(tlsSNI))
+	}
+	if mport != "" {
+		query = append(query, strings.TrimPrefix(mport, "&"))
+	}
 	if cfg.HY2Obfs != "" {
-		obfsQuery = "&obfs=salamander&obfs-password=" + url.QueryEscape(
-			cfg.HY2Obfs,
-		)
+		query = append(query, "obfs=salamander", "obfs-password="+url.QueryEscape(cfg.HY2Obfs))
 	}
 	link := fmt.Sprintf(
-		"hysteria2://%s@%s:%d?%s&sni=%s%s%s#%s",
-		url.User(pass).
-			String(),
+		"hysteria2://%s@%s:%d/?%s#%s",
+		url.User(pass).String(),
 		host,
 		p,
-		tlsParam,
-		url.QueryEscape(tlsSNI),
-		mport,
-		obfsQuery,
+		strings.Join(query, "&"),
 		url.PathEscape(name),
 	)
 	out.allLinks = append(out.allLinks, link)

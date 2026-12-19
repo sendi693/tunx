@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -136,7 +137,7 @@ func BuildConfig(cfg *config.Config, keys *Keys, certFile, keyFile string) *Conf
 
 	if p := cfg.Ports[config.ProtoVLPT]; p > 0 {
 		addVLESS("reality-vision", "::", p, "xtls-rprx-vision", keys.Decryption, &StreamSettings{
-			Network: "tcp", Security: "reality", RealitySettings: newRealitySettings(cfg.RealitySNI, keys),
+			Network: "raw", Security: "reality", RealitySettings: newRealitySettings(cfg.RealitySNI, keys),
 		})
 	}
 	if p := cfg.Ports[config.ProtoXHPT]; p > 0 {
@@ -201,7 +202,7 @@ func BuildConfig(cfg *config.Config, keys *Keys, certFile, keyFile string) *Conf
 			Tag: "trojan-reality", Listen: "::", Port: p, Protocol: "trojan",
 			Settings: &InboundSettings{Clients: []InboundClient{{Password: pass}}},
 			StreamSettings: &StreamSettings{
-				Network: "tcp", Security: "reality", RealitySettings: newRealitySettings(cfg.RealitySNI, keys),
+				Network: "raw", Security: "reality", RealitySettings: newRealitySettings(cfg.RealitySNI, keys),
 			},
 			Sniffing: newDefaultSniffing(),
 		})
@@ -215,10 +216,17 @@ func BuildConfig(cfg *config.Config, keys *Keys, certFile, keyFile string) *Conf
 		{Tag: "block", Protocol: "blackhole"},
 	}
 
+	blockedIPs := []string{"127.0.0.0/8", "::1/128", "169.254.0.0/16", "fe80::/10"}
+	if cfg.BlockPrivate {
+		blockedIPs = append(blockedIPs,
+			"0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10",
+			"172.16.0.0/12", "192.168.0.0/16", "fc00::/7",
+		)
+	}
 	rules := []Rule{
 		{
 			Type:        "field",
-			IP:          []string{"127.0.0.0/8", "::1/128", "169.254.0.0/16", "fe80::/10"},
+			IP:          blockedIPs,
 			OutboundTag: "block",
 		},
 	}
@@ -276,7 +284,7 @@ func newDefaultSniffing() *Sniffing {
 func newRealitySettings(sni string, keys *Keys) *RealitySettings {
 	limit := &FallbackLimit{AfterBytes: 0, BytesPerSec: 65536, BurstBytesPerSec: 131072}
 	return &RealitySettings{
-		Target:                sni + ":443",
+		Target:                net.JoinHostPort(sni, "443"),
 		ServerNames:           []string{sni},
 		PrivateKey:            keys.PrivateKey,
 		ShortIDs:              []string{keys.ShortID},
@@ -296,7 +304,7 @@ func readTrim(path string) string {
 }
 
 func generateShortID() (string, error) {
-	var shortID [4]byte
+	var shortID [8]byte
 	if _, err := rand.Read(shortID[:]); err != nil {
 		return "", fmt.Errorf("generate Reality short ID: %w", err)
 	}

@@ -279,7 +279,9 @@ func planTLSReload(c *config.Config) (func() error, error) {
 			if !c.HasHysteria2() {
 				continue
 			}
-			start = func() error { return startHysteria2(c.BaseDir, c.HY2Realtime) }
+			start = func() error {
+				return startHysteria2(c.BaseDir, c.HY2Realtime, c.Ports[config.ProtoHYPT], config.EffectiveHY2JumpPorts(c))
+			}
 		case "xray", "singbox":
 			cfg := filepath.Join(c.BaseDir, svc.Unit+".json")
 			b, err := os.ReadFile(cfg)

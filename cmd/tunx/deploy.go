@@ -261,7 +261,7 @@ func deployConfig(ctx context.Context, cfg *config.Config) error {
 		if err := config.WriteFileAtomic(hyPath, hyDoc, 0o600); err != nil {
 			return err
 		}
-		if err := startHysteria2(cfg.BaseDir, cfg.HY2Realtime); err != nil {
+		if err := startHysteria2(cfg.BaseDir, cfg.HY2Realtime, cfg.Ports[config.ProtoHYPT], config.EffectiveHY2JumpPorts(cfg)); err != nil {
 			return err
 		}
 		fmt.Println("[OK] Hysteria2 started:", hyPath)
@@ -357,8 +357,14 @@ func deployConfig(ctx context.Context, cfg *config.Config) error {
 	return nil
 }
 
-func startHysteria2(dir string, realtime bool) error {
-	return core.StartHysteria2Service(filepath.Join(dir, "hysteria2"), hysteria.Args(filepath.Join(dir, "hy2.yaml")), realtime)
+func startHysteria2(dir string, realtime bool, hy2Port int, hopRanges string) error {
+	return core.StartHysteria2Service(
+		filepath.Join(dir, "hysteria2"),
+		hysteria.Args(filepath.Join(dir, "hy2.yaml")),
+		realtime,
+		hy2Port,
+		hopRanges,
+	)
 }
 
 func applyOrClearHY2Hopping(cfg *config.Config) {

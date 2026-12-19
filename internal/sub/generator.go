@@ -72,6 +72,11 @@ func Generate(
 		break
 	}
 	tlsSNI := CertificateServerName(cert, cfg.RealitySNI)
+	if hexPin != "" && core.CertificateTrustedBySystem(certPath, tlsSNI) {
+		// Publicly trusted certificates renew without changing client trust;
+		// PINNING ACME leaves would break cached subscriptions on every renewal.
+		hexPin, b64Pin = "", ""
+	}
 	if cfg.Ports[config.ProtoNVPT] > 0 {
 		if err := ValidateNaiveTLS(cert, cfg.RealitySNI); err != nil {
 			return "", err

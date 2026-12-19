@@ -431,3 +431,43 @@ func TestHysteriaRealtimeUnit(t *testing.T) {
 		}
 	}
 }
+
+func TestRenderServicePreStartHook(t *testing.T) {
+	pre := []string{"/usr/local/bin/tunx", "hy2-hop-sync", "8443", "20000:30000"}
+	unit, err := renderSystemdUnit(serviceSpec{
+		Name:     "tunx-hy2",
+		BinPath:  "/opt/hysteria2",
+		Args:     []string{"server", "-c", "/root/.tunx/hy2.yaml"},
+		PreStart: pre,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(unit, "ExecStartPre=-/usr/local/bin/tunx hy2-hop-sync 8443 20000:30000\n") {
+		t.Fatalf("systemd unit missing pre-start hook:\n%s", unit)
+	}
+	rc, err := renderOpenRCScript(serviceSpec{
+		Name:     "tunx-hy2",
+		BinPath:  "/opt/hysteria2",
+		Args:     []string{"server", "-c", "/root/.tunx/hy2.yaml"},
+		PreStart: pre,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(rc, "pre_start() {") ||
+		!strings.Contains(rc, "hy2-hop-sync 8443 20000:30000 || true") {
+		t.Fatalf("openrc script missing pre_start hook:\n%s", rc)
+	}
+}
+
+func TestCertificateTrustedBySystemRejectsSelfSigned(t *testing.T) {
+	dir := t.TempDir()
+	cert, _, err := EnsureSelfSignedCert(dir, "example.org")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if CertificateTrustedBySystem(cert, "example.org") {
+		t.Fatal("self-signed certificate must not be system trusted")
+	}
+}

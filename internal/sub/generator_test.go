@@ -3,6 +3,7 @@ package sub
 import (
 	"encoding/base64"
 	"encoding/json"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -136,6 +137,9 @@ func TestGenerateAllFormats(t *testing.T) {
 			}
 			if !strings.Contains(line, "pinSHA256=") {
 				t.Fatalf("hysteria2 link should contain pinSHA256=: %s", line)
+			}
+			if !strings.Contains(line, "/?") {
+				t.Fatalf("hysteria2 link should use the spec /? separator: %s", line)
 			}
 			if !strings.Contains(line, "mport=20000-30000") {
 				t.Fatalf(
@@ -766,5 +770,53 @@ func TestTLSRequiresCertificate(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(dir, "jh.txt")); !os.IsNotExist(err) {
 			t.Fatal("unexpected subscription file")
 		}
+	}
+}
+
+func TestVLESSEncryptionSkipsUnsupportedSingboxOutbound(t *testing.T) {
+	tmp := t.TempDir()
+	if _, _, err := core.EnsureSelfSignedCert(tmp, "example.org"); err != nil {
+		t.Fatal(err)
+	}
+	u, err := config.GenerateUUIDv4()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.Config{
+		BaseDir:    tmp,
+		SubDir:     filepath.Join(tmp, "sub"),
+		UUID:       u,
+		RealitySNI: "example.org",
+		SubEnabled: true,
+		SubID:      "enc-sub",
+		SubPort:    18080,
+		Ports:      map[config.ProtoKey]int{config.ProtoVLPT: 443},
+	}
+	enc := "mlkem768x25519plus.native.0rtt.clientkey"
+	summary, err := Generate(cfg, &xray.Keys{
+		PublicKey:  "pub",
+		ShortID:    "12345678",
+		Encryption: enc,
+		Decryption: "none",
+	}, nil, "1.2.3.4")
+	if err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+	if !strings.Contains(summary, "encryption="+url.QueryEscape(enc)) {
+		t.Fatalf("raw VLESS link missing encryption parameter:\n%s", summary)
+	}
+	sbJSON, err := os.ReadFile(filepath.Join(cfg.SubDir, "enc-sub", "singbox.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(sbJSON), `"type": "vless"`) {
+		t.Fatalf("sing-box profile must omit VLESS Encryption nodes:\n%s", string(sbJSON))
+	}
+	clashYAML, err := os.ReadFile(filepath.Join(cfg.SubDir, "enc-sub", "clash.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(clashYAML), "encryption: "+enc) {
+		t.Fatalf("clash profile missing VLESS encryption:\n%s", string(clashYAML))
 	}
 }

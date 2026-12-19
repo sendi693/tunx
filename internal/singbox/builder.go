@@ -50,7 +50,7 @@ func EnsureKeys(cfg *config.Config, _ string) (*Keys, error) {
 			}
 		}
 		if k.ShortID == "" {
-			var sid [4]byte
+			var sid [8]byte
 			if _, err := rand.Read(sid[:]); err != nil {
 				return nil, fmt.Errorf("generate sing-box short ID: %w", err)
 			}
@@ -196,6 +196,15 @@ func BuildConfig(cfg *config.Config, keys *Keys, certFile, keyFile string) *Conf
 		{Action: "sniff"},
 		{Action: "resolve", Strategy: cfg.WarpPolicy.SingboxStrat},
 		{IPCIDR: []string{"127.0.0.0/8", "::1/128", "169.254.0.0/16", "fe80::/10"}, Action: "reject"},
+	}
+	if cfg.BlockPrivate {
+		rules = append(rules, Rule{
+			IPCIDR: []string{
+				"0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10",
+				"172.16.0.0/12", "192.168.0.0/16", "fc00::/7",
+			},
+			Action: "reject",
+		})
 	}
 	doc := &Config{
 		Log:       &Log{Disabled: false, Level: "info", Timestamp: true},
