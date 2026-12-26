@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"context"
 	"errors"
-	"flag"
 	"fmt"
 	"os"
 	"os/signal"
@@ -32,123 +31,17 @@ func signalContext() (context.Context, context.CancelFunc) {
 }
 
 func main() {
-	if len(os.Args) < 2 {
-		// If already configured or env vars are set, show help or run init
-		if hasProtocolEnv() {
-			runUp(nil)
-			return
-		}
-		runInit()
-		return
-	}
-
-	cmd := os.Args[1]
-	args := os.Args[2:]
-
-	switch cmd {
-	case "-h", "--help", "help":
-		printHelp()
-	case "version", "-v", "--version":
-		fmt.Println("tunx", version)
-	case "init":
-		runInit()
-	case "up", "apply", "install", "rep":
-		runUp(args)
-	case "status", "list":
-		runStatus(args)
-	case "renew", "renew-daemon":
-		ctx, stop := signalContext()
-		defer stop()
-		fatalIf(runRenewal(ctx, cmd == "renew-daemon"))
-	case "down":
-		runDown()
-	case "restart", "res":
-		runRestart()
-	case "upgrade":
-		runUpgrade(args)
-	case "firewall":
-		fatalIf(runFirewall(args))
-	case "hy2-hop-sync":
-		runHY2HopSync(args)
-	case "rollback":
-		if len(args) != 1 {
-			fatalIf(fmt.Errorf("usage: tunx rollback <xray|sing-box|hysteria2|snell|caddy>"))
-		}
-		baseDir, err := config.BaseDir()
-		fatalIf(err)
-		fatalIf(core.RestorePreviousCore(baseDir, args[0]))
-		fmt.Printf(
-			"[OK] Restored %s on disk. Restart to activate it.\n",
-			args[0],
-		)
-	case "self-update":
-		runSelfUpdate()
-	case "self-rollback":
-		runSelfRollback()
-	case "backup":
-		runBackup(args)
-	case "upx":
-		mustUpgrade("xray")
-	case "ups":
-		mustUpgrade("sing-box")
-	case "upa":
-		mustUpgrade("cloudflared")
-	case "uninstall", "del":
-		runUninstall(args, cmd == "del")
-	case "serve-sub":
-		runServeSub()
-	case "scan-sni":
-		runScanSNI(args)
-	case "ui":
-		runUI(args)
-	case "completion":
-		runCompletion(args)
-	case "__complete":
-		runDynamicComplete(args, os.Stdout)
-	default:
-		fmt.Fprintf(os.Stderr, "Unknown command: %s\n\n", cmd)
-		printHelp()
+	if err := newRootCmd().Execute(); err != nil {
+		fmt.Fprintln(os.Stderr, "Error:", err)
 		os.Exit(1)
 	}
 }
 
-func printHelp() {
-	fmt.Print(
-		`tunx - Minimalist multi-core proxy manager (Xray-core + Sing-box + Hysteria2 + Snell + Caddy NaiveProxy + Cloudflared)
-
-Usage:
-  tunx                          Interactive setup wizard (if no env vars set)
-  tunx init                     Interactive configuration wizard (~/.tunx/tunx.json)
-  tunx up [flags]               Apply ~/.tunx/tunx.json (or flags) and start services
-  tunx status [--qr]            Show running services, node links, and optional QR codes
-  tunx restart                  Restart all deployed services
-  tunx renew                    Renew managed certificates or sync external changes
-  tunx down                     Stop all running services (keep configs)
-  tunx upgrade [core]           Upgrade xray, sing-box, hysteria2, snell, caddy, cloudflared (or installed cores if omitted)
-  tunx firewall <action> <port> Manage a per-IP TCP connection rate limit (add, status, remove)
-  tunx rollback <core>          Restore previous xray, sing-box, hysteria2, snell, or caddy binary
-  tunx self-update              Download and atomically update the tunx binary
-  tunx self-rollback            Restore previous tunx binary
-  tunx backup [out-dir]         Archive ~/.tunx deployment to a .tar.gz snapshot
-  tunx uninstall [--yes]        Stop services and remove ~/.tunx
-  tunx scan-sni                 Scan local /24 subnet for Reality SNI candidates
-  tunx ui [--listen addr]       Start embedded Web Console (default 127.0.0.1:18081)
-  tunx completion <shell|install> Generate or install shell completion (bash, zsh, fish)
-  tunx version                  Print version
-
-Examples:
-  tunx init
-  tunx up --vless-reality 443 --hy2 8443 --sub 18080
-  tunx up --tuic 9443 --anytls 10443 --sni www.apple.com
-  tunx status
-  tunx upgrade
-`,
-	)
-}
-
-func runInit() {
+func runInit() error {
 	cfg, err := config.InitializeFromEnv()
-	fatalIf(err)
+	if err != nil {
+		return err
+	}
 
 	reader := bufio.NewReader(os.Stdin)
 	fmt.Println("=== tunx Interactive Setup Wizard ===")
@@ -237,16 +130,22 @@ func runInit() {
 		}
 	}
 
-	fatalIf(config.EnsureCredentials(cfg))
-	fatalIf(config.ValidateConfig(cfg))
-	fatalIf(config.SaveToFile(cfg))
+	if err := config.EnsureCredentials(cfg); err != nil {
+		return err
+	}
+	if err := config.ValidateConfig(cfg); err != nil {
+		return err
+	}
+	if err := config.SaveToFile(cfg); err != nil {
+		return err
+	}
 	fmt.Println("\nSaved config to:", config.ConfigFilePath(cfg.BaseDir))
 
 	if !cfg.HasXray() && !cfg.HasSingbox() && !cfg.HasHysteria2() && !cfg.HasSnell() && !cfg.HasNaive() {
 		fmt.Println(
 			"No protocols enabled, exiting. Run 'tunx init' anytime to reconfigure.",
 		)
-		return
+		return nil
 	}
 
 	goAns := prompt(reader, "Deploy and start services now? [Y/n]: ")
@@ -254,392 +153,12 @@ func runInit() {
 		strings.EqualFold(goAns, "yes") {
 		ctx, stop := signalContext()
 		defer stop()
-		fatalIf(deployConfig(ctx, cfg))
+		return deployConfig(ctx, cfg)
 	}
+	return nil
 }
 
-type upFlags struct {
-	protoFlags                         map[config.ProtoKey]*int
-	snellMode                          *string
-	snellDNSPref                       *string
-	subPort                            *int
-	subOff                             *bool
-	sni                                *string
-	tlsCert                            *string
-	tlsKey                             *string
-	acmeDomain, acmeEmail, acmeWebroot *string
-	agreeTOS, autoRenew                *bool
-	warp                               *string
-	name                               *string
-	hyPorts                            *string
-	hyObfs                             *string
-	ipExp                              *string
-	vlessEnc                           *bool
-	noVlessEnc                         *bool
-	blockPrivate                       *bool
-	hy2BlockPrivate                    *bool
-	hy2Realtime                        *bool
-	argo                               *string
-	argoDomain                         *string
-	argoToken                          *string
-	argoUDP                            *bool
-	cfip                               *string
-	showQR                             *bool
-}
-
-func newUpFlagSet(cfg *config.Config) (*flag.FlagSet, *upFlags) {
-	fs := flag.NewFlagSet("up", flag.ExitOnError)
-	f := &upFlags{
-		protoFlags: make(map[config.ProtoKey]*int, len(config.AllProtocolSpecs)),
-	}
-	for _, spec := range config.AllProtocolSpecs {
-		f.protoFlags[spec.Key] = fs.Int(spec.CLIFlag, 0, spec.Description)
-	}
-	f.snellMode = fs.String(
-		"snell-mode",
-		"",
-		"Snell v6 transport mode (default, unshaped, unsafe-raw)",
-	)
-	f.snellDNSPref = fs.String(
-		"snell-dns-ip-pref",
-		"",
-		"Snell v6 DNS IP preference (default, prefer-ipv4, prefer-ipv6, ipv4-only, ipv6-only)",
-	)
-	f.subPort = fs.Int("sub", 0, "Enable HTTP subscription server on port")
-	f.subOff = fs.Bool("sub-off", false, "Disable HTTP subscription server")
-	f.sni = fs.String("sni", "", "Reality SNI domain")
-	f.tlsCert = fs.String("tls-cert", "", "Custom PEM TLS certificate chain path (or 'off' to revert to self-signed)")
-	f.acmeDomain = fs.String("acme-domain", "", "Let's Encrypt DNS name or off")
-	f.acmeEmail = fs.String("acme-email", "", "ACME contact email")
-	f.acmeWebroot = fs.String("acme-webroot", "", "Existing HTTP webroot (default standalone HTTP-01)")
-	f.agreeTOS = fs.Bool("acme-agree-tos", false, "Accept Let's Encrypt terms for this ACME account")
-	f.autoRenew = fs.Bool("auto-renew", !cfg.DisableRenewal, "Check managed certificates daily and external files every 5 minutes")
-	f.tlsKey = fs.String("tls-key", "", "Custom PEM TLS private key path (or 'off' to revert to self-signed)")
-	f.warp = fs.String("warp", "", "WARP routing mode (e.g. s, x, sx, s4x6)")
-	f.name = fs.String("name", "", "Node name prefix")
-	f.hyPorts = fs.String(
-		"hy2-ports",
-		"",
-		"Hysteria2 port hopping range (default '20000:30000', 'off' to disable)",
-	)
-	f.hyObfs = fs.String(
-		"hy2-obfs",
-		"",
-		"Hysteria2 salamander obfs password (or 'auto')",
-	)
-	f.ipExp = fs.String("ip", "", "Export IP stack (4 or 6)")
-	f.vlessEnc = fs.Bool(
-		"vless-enc",
-		false,
-		"Enable Xray VLESS Encryption (disabled by default for client compatibility)",
-	)
-	f.noVlessEnc = fs.Bool(
-		"no-vless-enc",
-		false,
-		"Disable Xray VLESS Encryption",
-	)
-	f.hy2Realtime = fs.Bool("hy2-realtime", cfg.HY2Realtime, "Use real-time RR priority 99 for Hysteria2 (may delay other services)")
-	f.hy2BlockPrivate = fs.Bool(
-		"hy2-block-private",
-		cfg.HY2BlockPrivate,
-		"Reject private Hysteria2 destinations",
-	)
-	f.blockPrivate = fs.Bool(
-		"block-private",
-		cfg.BlockPrivate,
-		"Reject private Xray destinations",
-	)
-	f.argo = fs.String(
-		"argo",
-		"",
-		"Cloudflare Argo target (vless-ws, vmess-ws, vless-xhttp, or off)",
-	)
-	f.argoDomain = fs.String(
-		"argo-domain",
-		"",
-		"Cloudflare Argo fixed tunnel domain",
-	)
-	f.argoToken = fs.String(
-		"argo-token",
-		"",
-		"Cloudflare Argo fixed tunnel token",
-	)
-	f.argoUDP = fs.Bool(
-		"argo-udp",
-		cfg.ArgoUDP,
-		"Use QUIC transport for cloudflared tunnel",
-	)
-	f.cfip = fs.String(
-		"cfip",
-		"",
-		"Cloudflare preferred IPs/hosts for Argo export (comma/space separated, or 'off')",
-	)
-	f.showQR = fs.Bool(
-		"qr",
-		false,
-		"Print terminal QR codes for generated node links",
-	)
-	return fs, f
-}
-
-func runUp(args []string) {
-	cfg, err := config.InitializeFromEnv()
-	fatalIf(err)
-
-	// Load existing ~/.tunx/tunx.json as base if present
-	prevBytes, prevErr := os.ReadFile(config.ConfigFilePath(cfg.BaseDir))
-	if fc, err := config.LoadFileConfig(cfg.BaseDir); err == nil {
-		fatalIf(config.ApplyFileConfig(cfg, fc))
-	} else if !errors.Is(err, os.ErrNotExist) {
-		fatalIf(fmt.Errorf("parse %s: %w", config.ConfigFilePath(cfg.BaseDir), err))
-	}
-
-	fs, fl := newUpFlagSet(cfg)
-	protoFlags := fl.protoFlags
-	snellMode := fl.snellMode
-	snellDNSPref := fl.snellDNSPref
-	subPort := fl.subPort
-	subOff := fl.subOff
-	sni := fl.sni
-	warp := fl.warp
-	name := fl.name
-	hyPorts := fl.hyPorts
-	hyObfs := fl.hyObfs
-	ipExp := fl.ipExp
-	vlessEnc := fl.vlessEnc
-	noVlessEnc := fl.noVlessEnc
-	blockPrivate := fl.blockPrivate
-	hy2BlockPrivate := fl.hy2BlockPrivate
-	argo := fl.argo
-	argoDomain := fl.argoDomain
-	argoToken := fl.argoToken
-	argoUDP := fl.argoUDP
-	cfip := fl.cfip
-	showQR := fl.showQR
-
-	if len(args) > 0 {
-		_ = fs.Parse(args)
-		if fs.NArg() > 0 {
-			fatalIf(fmt.Errorf("unexpected arguments: %s", strings.Join(fs.Args(), " ")))
-		}
-	}
-	visited := make(map[string]bool)
-	fs.Visit(func(f *flag.Flag) { visited[f.Name] = true })
-	cfg.DisableRenewal = !*fl.autoRenew
-	if visited["acme-domain"] && isClearOption(*fl.acmeDomain) {
-		cfg.ACME = nil
-	} else if visited["acme-domain"] || visited["acme-email"] || visited["acme-webroot"] || visited["acme-agree-tos"] {
-		if cfg.ACME == nil {
-			cfg.ACME = &config.ACMEConfig{}
-		}
-		if visited["acme-domain"] {
-			cfg.ACME.Domain = strings.ToLower(strings.TrimSpace(*fl.acmeDomain))
-		}
-		if visited["acme-email"] {
-			cfg.ACME.Email = strings.TrimSpace(*fl.acmeEmail)
-		}
-		if visited["acme-webroot"] {
-			cfg.ACME.Webroot = *fl.acmeWebroot
-		}
-		if visited["acme-agree-tos"] {
-			cfg.ACME.AgreeTOS = *fl.agreeTOS
-		}
-	}
-
-	for _, spec := range config.AllProtocolSpecs {
-		if !visited[spec.CLIFlag] {
-			continue
-		}
-		val := *protoFlags[spec.Key]
-		if val == 0 {
-			delete(cfg.Ports, spec.Key)
-		} else if val > 0 && val <= 65535 {
-			cfg.Ports[spec.Key] = val
-		} else {
-			fatalIf(fmt.Errorf("invalid port %d for --%s", val, spec.CLIFlag))
-		}
-	}
-	if *snellMode != "" {
-		mode, err := config.NormalizeSnellMode(*snellMode)
-		fatalIf(err)
-		cfg.SnellMode = mode
-	}
-	if *snellDNSPref != "" {
-		pref, err := config.NormalizeSnellDNSIPPref(*snellDNSPref)
-		fatalIf(err)
-		cfg.SnellDNSIPPref = pref
-	}
-
-	if *subPort > 0 && *subPort <= 65535 {
-		cfg.SubEnabled = true
-		cfg.SubPort = *subPort
-	}
-	if *subOff {
-		cfg.SubEnabled = false
-	}
-	if *sni != "" {
-		if strings.EqualFold(*sni, "auto") {
-			best, err := autoSelectSNI()
-			fatalIf(err)
-			cfg.RealitySNI = best
-		} else {
-			cfg.RealitySNI = *sni
-		}
-	}
-	if *fl.tlsCert != "" {
-		raw := strings.TrimSpace(*fl.tlsCert)
-		if isClearOption(raw) {
-			cfg.TLSCert = ""
-			if !visited["tls-key"] {
-				cfg.TLSKey = ""
-			}
-		} else {
-			abs, err := filepath.Abs(raw)
-			fatalIf(err)
-			cfg.TLSCert = abs
-		}
-	}
-	if *fl.tlsKey != "" {
-		raw := strings.TrimSpace(*fl.tlsKey)
-		if isClearOption(raw) {
-			cfg.TLSKey = ""
-			if !visited["tls-cert"] {
-				cfg.TLSCert = ""
-			}
-		} else {
-			abs, err := filepath.Abs(raw)
-			fatalIf(err)
-			cfg.TLSKey = abs
-		}
-	}
-	if *warp != "" {
-		cfg.WarpRaw = strings.TrimSpace(*warp)
-		cfg.WarpPolicy = config.ParseWarpPolicy(cfg.WarpRaw)
-		if !cfg.WarpPolicy.SingboxEnabled && !cfg.WarpPolicy.XrayEnabled {
-			fatalIf(fmt.Errorf("unsupported warp mode %q", *warp))
-		}
-	}
-	if *name != "" {
-		cfg.NamePrefix = *name
-	}
-	if *hyPorts != "" {
-		cfg.HYJumpPort = *hyPorts
-	} else if cfg.Ports[config.ProtoHYPT] > 0 && cfg.HYJumpPort == "" {
-		cfg.HYJumpPort = config.DefaultHY2JumpPorts
-	}
-	if *hyObfs != "" {
-		cfg.HY2Obfs = strings.TrimSpace(*hyObfs)
-	}
-	if *sni == "" && needsAutoSNI(cfg) &&
-		(cfg.RealitySNI == "apple.com" || strings.EqualFold(cfg.RealitySNI, "auto")) {
-		if best, err := autoSelectSNI(); err == nil {
-			cfg.RealitySNI = best
-		} else {
-			fmt.Fprintf(os.Stderr, "[WARN] Auto-scan skipped (%v), keeping %s\n", err, cfg.RealitySNI)
-		}
-	}
-	if *ipExp != "" {
-		cfg.IPExport = *ipExp
-	}
-	if *vlessEnc {
-		cfg.VLESSEnc = true
-	}
-	if *noVlessEnc {
-		cfg.VLESSEnc = false
-	}
-	cfg.BlockPrivate = *blockPrivate
-	cfg.HY2BlockPrivate = *hy2BlockPrivate
-	cfg.HY2Realtime = *fl.hy2Realtime
-	if *argo != "" {
-		norm, err := config.NormalizeArgoProto(*argo)
-		fatalIf(err)
-		cfg.ArgoProto = norm
-		if norm == "" {
-			cfg.ArgoDomain = ""
-			cfg.ArgoToken = ""
-			cfg.ArgoUDP = false
-		}
-	} else if cfg.ArgoProto != "" {
-		norm, err := config.NormalizeArgoProto(cfg.ArgoProto)
-		fatalIf(err)
-		cfg.ArgoProto = norm
-	}
-	if cfg.ArgoProto != "" {
-		k := config.ProtoKey(cfg.ArgoProto)
-		if cfg.Ports[k] == 0 {
-			switch k {
-			case config.ProtoVWPT:
-				cfg.Ports[k] = 2086
-			case config.ProtoVMPT:
-				cfg.Ports[k] = 2095
-			case config.ProtoVXPT:
-				cfg.Ports[k] = 2082
-			}
-		}
-	}
-	if *argoDomain != "" {
-		cfg.ArgoDomain = strings.TrimSpace(*argoDomain)
-	}
-	if *argoToken != "" {
-		cfg.ArgoToken = strings.TrimSpace(*argoToken)
-	}
-	if visited["argo-udp"] {
-		cfg.ArgoUDP = *argoUDP
-	}
-	if *cfip != "" {
-		if isClearOption(*cfip) {
-			cfg.CFIPs = nil
-		} else {
-			cfg.CFIPs = strings.Fields(strings.ReplaceAll(*cfip, ",", " "))
-		}
-	}
-
-	if !cfg.HasXray() && !cfg.HasSingbox() && !cfg.HasHysteria2() && !cfg.HasSnell() && !cfg.HasNaive() {
-		fmt.Fprintln(
-			os.Stderr,
-			"Error: no protocols enabled. Run 'tunx init' or pass flags like 'tunx up --vless-reality 443 --hy2 8443 --sub 18080'.",
-		)
-		os.Exit(1)
-	}
-
-	fatalIf(cfg.ResolveHY2Obfs())
-	fatalIf(config.ValidateConfig(cfg))
-	fatalIf(config.EnsureCredentials(cfg))
-	fatalIf(config.SaveToFile(cfg))
-	ctx, stop := signalContext()
-	defer stop()
-	if err := deployConfig(ctx, cfg); err != nil {
-		if prevErr == nil {
-			_ = config.WriteFileAtomic(config.ConfigFilePath(cfg.BaseDir), prevBytes, 0o600)
-		}
-		fatalIf(err)
-	}
-	if *showQR && platform.InteractiveOutput(os.Stdout) {
-		if b, err := os.ReadFile(filepath.Join(cfg.BaseDir, "jh.txt")); err == nil {
-			printSummaryQRContent(string(b))
-		}
-	}
-}
-
-func needsAutoSNI(cfg *config.Config) bool {
-	return cfg.NeedsSNI()
-}
-
-func isClearOption(raw string) bool {
-	s := strings.TrimSpace(raw)
-	return strings.EqualFold(s, "off") || strings.EqualFold(s, "none") || s == "-"
-}
-
-func runStatus(args []string) {
-	fs := flag.NewFlagSet("status", flag.ExitOnError)
-	showQR := fs.Bool("qr", false, "Print terminal QR codes for node links")
-	if len(args) > 0 {
-		_ = fs.Parse(args)
-		if fs.NArg() > 0 {
-			fatalIf(fmt.Errorf("unexpected arguments: %s", strings.Join(fs.Args(), " ")))
-		}
-	}
-
+func runStatus(showQR bool) {
 	baseDir, err := config.BaseDir()
 	fatalIf(err)
 
@@ -668,7 +187,7 @@ func runStatus(args []string) {
 	}
 	content := string(b)
 	fmt.Print(content)
-	if *showQR {
+	if showQR {
 		printSummaryQRContent(content)
 	}
 }
@@ -704,22 +223,32 @@ func printSummaryQRContent(content string) {
 	}
 }
 
-func runDown() {
+func runDown() error {
 	baseDir, err := config.BaseDir()
-	fatalIf(err)
+	if err != nil {
+		return err
+	}
 	lock, err := lockDeployment(baseDir)
-	fatalIf(err)
+	if err != nil {
+		return err
+	}
 	defer lock.Close()
 	core.ClearHY2PortHopping()
 	core.StopAll(baseDir)
 	fmt.Println("[OK] All tunx services stopped.")
+	return nil
 }
 
-func runRestart() {
+func runRestart() error {
 	baseDir, err := config.BaseDir()
-	fatalIf(err)
-	fatalIf(restartServices(baseDir))
+	if err != nil {
+		return err
+	}
+	if err := restartServices(baseDir); err != nil {
+		return err
+	}
 	fmt.Println("[OK] Services restarted.")
+	return nil
 }
 
 func restartServices(baseDir string) error {
@@ -811,26 +340,30 @@ func restartServices(baseDir string) error {
 	return nil
 }
 
-func runUpgrade(args []string) {
-	targets := args
+func runUpgrade(targets []string) error {
+	return upgradeTargets(targets)
+}
+
+func upgradeTargets(targets []string) error {
 	if len(targets) == 0 {
 		baseDir, err := config.BaseDir()
-		fatalIf(err)
+		if err != nil {
+			return err
+		}
 		for _, name := range []string{"xray", "sing-box", "hysteria2", "snell-server", "caddy", "cloudflared"} {
 			if _, err := os.Stat(filepath.Join(baseDir, name)); err == nil {
 				targets = append(targets, name)
 			} else if !os.IsNotExist(err) {
-				fatalIf(err)
+				return err
 			}
 		}
 		if len(targets) == 0 {
 			fmt.Println("No installed cores to upgrade.")
-			return
+			return nil
 		}
 	}
 	if len(targets) == 1 {
-		mustUpgrade(targets[0])
-		return
+		return upgradeCore(targets[0])
 	}
 	var (
 		wg    sync.WaitGroup
@@ -849,9 +382,7 @@ func runUpgrade(args []string) {
 		}(t)
 	}
 	wg.Wait()
-	if len(errs) > 0 {
-		fatalIf(errors.Join(errs...))
-	}
+	return errors.Join(errs...)
 }
 
 func resolveSelfBin(baseDir string) string {
@@ -861,77 +392,74 @@ func resolveSelfBin(baseDir string) string {
 	return filepath.Join(baseDir, "tunx")
 }
 
-func runSelfUpdate() {
+func runSelfUpdate() error {
 	baseDir, err := config.BaseDir()
-	fatalIf(err)
+	if err != nil {
+		return err
+	}
 	targetBin := resolveSelfBin(baseDir)
 	updated, err := core.SelfUpdate(baseDir, targetBin)
-	fatalIf(err)
+	if err != nil {
+		return err
+	}
 	if updated {
 		fmt.Println("[OK] Updated tunx binary:", targetBin)
 	} else {
 		fmt.Println("tunx is already up to date.")
 	}
+	return nil
 }
 
-func runSelfRollback() {
+func runSelfRollback() error {
 	baseDir, err := config.BaseDir()
-	fatalIf(err)
-	targetBin := resolveSelfBin(baseDir)
-	fatalIf(core.SelfRollback(baseDir, targetBin))
-	fmt.Println("[OK] Restored previous tunx binary")
-}
-
-func runBackup(args []string) {
-	if len(args) > 1 {
-		fatalIf(fmt.Errorf("usage: tunx backup [out-dir]"))
+	if err != nil {
+		return err
 	}
+	targetBin := resolveSelfBin(baseDir)
+	if err := core.SelfRollback(baseDir, targetBin); err != nil {
+		return err
+	}
+	fmt.Println("[OK] Restored previous tunx binary")
+	return nil
+}
+
+func runBackup(outDir string) error {
 	baseDir, err := config.BaseDir()
-	fatalIf(err)
-	outDir := ""
-	if len(args) == 1 {
-		outDir = args[0]
+	if err != nil {
+		return err
 	}
 	archivePath, err := core.BackupDeployment(baseDir, outDir)
-	fatalIf(err)
+	if err != nil {
+		return err
+	}
 	fmt.Printf("Deployment backup: %s\n", archivePath)
+	return nil
 }
 
-func runFirewall(args []string) error {
-	if len(args) != 2 {
-		return fmt.Errorf("usage: tunx firewall <add|status|remove> <tcp-port>")
-	}
-	port, err := strconv.Atoi(args[1])
+func runFirewall(action, portArg string) error {
+	port, err := strconv.Atoi(portArg)
 	if err != nil || port < 1 || port > 65535 {
-		return fmt.Errorf("invalid TCP port %q", args[1])
+		return fmt.Errorf("invalid TCP port %q", portArg)
 	}
-	return core.ManageTCPRateLimit(args[0], port)
+	return core.ManageTCPRateLimit(action, port)
 }
 
 // runHY2HopSync restores tunx-managed Hysteria2 port-hopping rules. It is
 // invoked as a privilege-bearing ExecStartPre/pre_start hook on every service
 // start so the rules survive reboots.
-func runHY2HopSync(args []string) {
-	if len(args) != 2 {
-		fatalIf(fmt.Errorf("usage: tunx hy2-hop-sync <port> <ranges>"))
-	}
-	port, err := strconv.Atoi(args[0])
+func runHY2HopSync(portArg, ranges string) error {
+	port, err := strconv.Atoi(portArg)
 	if err != nil || port < 1 || port > 65535 {
-		fatalIf(fmt.Errorf("invalid Hysteria2 port %q", args[0]))
+		return fmt.Errorf("invalid Hysteria2 port %q", portArg)
 	}
-	if err := core.ApplyHY2PortHopping(port, args[1]); err != nil {
-		fatalIf(err)
-	}
+	return core.ApplyHY2PortHopping(port, ranges)
 }
 
-func runUninstall(args []string, force bool) {
-	for _, a := range args {
-		if a == "--yes" || a == "-y" {
-			force = true
-		}
-	}
+func runUninstall(force bool) error {
 	baseDir, err := config.BaseDir()
-	fatalIf(err)
+	if err != nil {
+		return err
+	}
 
 	if !force {
 		reader := bufio.NewReader(os.Stdin)
@@ -941,20 +469,21 @@ func runUninstall(args []string, force bool) {
 		)
 		if !strings.EqualFold(ans, "y") && !strings.EqualFold(ans, "yes") {
 			fmt.Println("Cancelled.")
-			return
+			return nil
 		}
 	}
 	lock, err := lockDeployment(baseDir)
-	fatalIf(err)
+	if err != nil {
+		return err
+	}
 	defer lock.Close()
 	core.ClearHY2PortHopping()
 	core.StopAll(baseDir)
-	fatalIf(os.RemoveAll(baseDir))
+	if err := os.RemoveAll(baseDir); err != nil {
+		return err
+	}
 	fmt.Println("[OK] Uninstalled tunx and removed", baseDir)
-}
-
-func mustUpgrade(kind string) {
-	fatalIf(upgradeCore(kind))
+	return nil
 }
 
 func upgradeCore(kind string) error {
@@ -1005,32 +534,29 @@ func upgradeCore(kind string) error {
 	return nil
 }
 
-func runServeSub() {
+func runServeSub() error {
 	baseDir, err := config.BaseDir()
-	fatalIf(err)
+	if err != nil {
+		return err
+	}
 	port, err := config.ReadSubscriptionPort(baseDir)
-	fatalIf(err)
+	if err != nil {
+		return err
+	}
 	ctx, stop := signalContext()
 	defer stop()
-	fatalIf(sub.ServeContext(ctx, port, filepath.Join(baseDir, "sub")))
+	return sub.ServeContext(ctx, port, filepath.Join(baseDir, "sub"))
 }
 
-func runUI(args []string) {
-	fs := flag.NewFlagSet("ui", flag.ExitOnError)
-	listen := fs.String("listen", "127.0.0.1:18081", "Web UI listen address")
-	if len(args) > 0 {
-		_ = fs.Parse(args)
-		if fs.NArg() > 0 {
-			fatalIf(fmt.Errorf("unexpected arguments: %s", strings.Join(fs.Args(), " ")))
-		}
-	}
-
+func runUI(listen string) error {
 	baseDir, err := config.BaseDir()
-	fatalIf(err)
+	if err != nil {
+		return err
+	}
 
 	ctx, stop := signalContext()
 	defer stop()
-	fatalIf(ui.ServeContext(ctx, *listen, baseDir, ui.Hooks{
+	return ui.ServeContext(ctx, listen, baseDir, ui.Hooks{
 		Deploy: func(ctx context.Context, c *config.Config) error {
 			return deployConfig(ctx, c)
 		},
@@ -1047,7 +573,7 @@ func runUI(args []string) {
 			core.StopAll(baseDir)
 			return nil
 		},
-	}))
+	})
 }
 
 func autoSelectSNI() (string, error) {
@@ -1072,26 +598,7 @@ func autoSelectSNI() (string, error) {
 	return best.Domain, nil
 }
 
-func runScanSNI(args []string) {
-	fs := flag.NewFlagSet("scan-sni", flag.ExitOnError)
-	ipFlag := fs.String(
-		"ip",
-		"",
-		"Public IPv4 address (auto-detected if omitted)",
-	)
-	conc := fs.Int(
-		"concurrency",
-		64,
-		"Max concurrent TLS probes (capped at 128)",
-	)
-	top := fs.Int("top", 10, "Max candidates to display")
-	if len(args) > 0 {
-		_ = fs.Parse(args)
-		if fs.NArg() > 0 {
-			fatalIf(fmt.Errorf("unexpected arguments: %s", strings.Join(fs.Args(), " ")))
-		}
-	}
-
+func runScanSNI(publicIP string, concurrency, top int) error {
 	fmt.Println("Scanning local /24 subnet for Reality SNI candidates...")
 	sigCtx, stop := signalContext()
 	defer stop()
@@ -1099,21 +606,23 @@ func runScanSNI(args []string) {
 	defer cancel()
 
 	candidates, err := reality.ScanSubnet(ctx, reality.ScanOptions{
-		PublicIP:    *ipFlag,
-		Concurrency: *conc,
+		PublicIP:    publicIP,
+		Concurrency: concurrency,
 	})
-	fatalIf(err)
+	if err != nil {
+		return err
+	}
 
 	if len(candidates) == 0 {
 		fmt.Println(
 			"No suitable TLS 1.3 + h2 non-CDN candidates found in local /24.",
 		)
-		return
+		return nil
 	}
 
 	limit := len(candidates)
-	if *top > 0 && *top < limit {
-		limit = *top
+	if top > 0 && top < limit {
+		limit = top
 	}
 	fmt.Printf(
 		"%-16s %-30s %-10s %-6s %s\n",
@@ -1133,6 +642,7 @@ func runScanSNI(args []string) {
 			c.Issuer,
 		)
 	}
+	return nil
 }
 
 func hasProtocolEnv() bool {

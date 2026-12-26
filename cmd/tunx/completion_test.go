@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -9,119 +8,100 @@ import (
 	"testing"
 )
 
-func TestComputeCompletionsTopLevel(t *testing.T) {
-	got := computeCompletions([]string{"u"})
-	want := []string{"up", "upgrade", "uninstall", "ui"}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("computeCompletions([u]) = %v, want %v", got, want)
-	}
-
-	all := computeCompletions([]string{""})
-	if len(all) != len(topLevelCommands) {
-		t.Fatalf("got %d top-level commands, want %d", len(all), len(topLevelCommands))
-	}
-}
-
-func TestComputeCompletionsSubcommandsAndFlags(t *testing.T) {
-	cases := []struct {
-		name  string
-		words []string
-		want  []string
-	}{
-		{
-			name:  "upgrade cores",
-			words: []string{"upgrade", ""},
-			want:  []string{"xray", "sing-box", "hysteria2", "snell", "caddy", "cloudflared"},
-		},
-		{
-			name:  "upgrade prefix",
-			words: []string{"upgrade", "s"},
-			want:  []string{"sing-box", "snell"},
-		},
-		{
-			name:  "rollback cores",
-			words: []string{"rollback", ""},
-			want:  []string{"xray", "sing-box", "hysteria2", "snell", "caddy"},
-		},
-		{
-			name:  "firewall actions",
-			words: []string{"firewall", ""},
-			want:  []string{"add", "status", "remove"},
-		},
-		{
-			name:  "completion shells",
-			words: []string{"completion", ""},
-			want:  []string{"bash", "zsh", "fish", "install"},
-		},
-		{
-			name:  "completion install shells",
-			words: []string{"completion", "install", "b"},
-			want:  []string{"bash"},
-		},
-		{
-			name:  "up snell-mode enum",
-			words: []string{"up", "--snell-mode", "u"},
-			want:  []string{"unshaped", "unsafe-raw"},
-		},
-		{
-			name:  "up alias argo enum",
-			words: []string{"apply", "--argo", "v"},
-			want:  []string{"vless-ws", "vmess-ws", "vless-xhttp"},
-		},
-		{
-			name:  "status qr flag",
-			words: []string{"status", "--"},
-			want:  []string{"--qr"},
-		},
-		{
-			name:  "ui listen flag",
-			words: []string{"ui", "--l"},
-			want:  []string{"--listen"},
-		},
-		{
-			name:  "scan-sni flags",
-			words: []string{"scan-sni", "--"},
-			want:  []string{"--ip", "--concurrency", "--top"},
-		},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			got := computeCompletions(tc.words)
-			if !reflect.DeepEqual(got, tc.want) {
-				t.Fatalf("computeCompletions(%v) = %v, want %v", tc.words, got, tc.want)
-			}
-		})
-	}
-}
-
-func TestUpFlagsIncludesProtocolFlags(t *testing.T) {
-	got := computeCompletions([]string{"up", "--vless-"})
-	has := make(map[string]bool, len(got))
-	for _, f := range got {
-		has[f] = true
-	}
-	for _, want := range []string{"--vless-reality", "--vless-ws", "--vless-enc"} {
-		if !has[want] {
-			t.Fatalf("up completion missing %q in %v", want, got)
+func TestRootCommandsRegistered(t *testing.T) {
+	root := newRootCmd()
+	for _, name := range []string{
+		"init", "up", "status", "restart", "renew", "down", "upgrade",
+		"firewall", "rollback", "self-update", "self-rollback", "backup",
+		"uninstall", "scan-sni", "ui", "completion", "version",
+	} {
+		cmd, _, err := root.Find([]string{name})
+		if err != nil || cmd == nil || cmd.Name() != name {
+			t.Fatalf("command %q not registered: %v", name, err)
 		}
 	}
 }
 
-func TestRunDynamicCompleteOutput(t *testing.T) {
-	var buf bytes.Buffer
-	runDynamicComplete([]string{"firewall", "r"}, &buf)
-	if buf.String() != "remove\n" {
-		t.Fatalf("runDynamicComplete output = %q, want %q", buf.String(), "remove\n")
+func TestRootCommandAliases(t *testing.T) {
+	root := newRootCmd()
+	cases := map[string]string{
+		"apply":   "up",
+		"install": "up",
+		"rep":     "up",
+		"list":    "status",
+		"res":     "restart",
+		"del":     "uninstall",
+	}
+	for alias, want := range cases {
+		cmd, _, err := root.Find([]string{alias})
+		if err != nil || cmd == nil || cmd.Name() != want {
+			t.Fatalf("alias %q resolved to %v, want %q (err=%v)", alias, cmd, want, err)
+		}
+	}
+}
+
+func TestUpCommandFlags(t *testing.T) {
+	root := newRootCmd()
+	up, _, err := root.Find([]string{"up"})
+	if err != nil {
+		t.Fatalf("find up: %v", err)
+	}
+	for _, want := range []string{
+		"vless-reality", "vless-ws", "vless-enc", "hy2", "sni",
+		"sub", "tls-cert", "acme-domain", "auto-renew", "qr",
+	} {
+		if up.Flags().Lookup(want) == nil {
+			t.Fatalf("up flag --%s missing", want)
+		}
+	}
+}
+
+func TestValidArgsFunctions(t *testing.T) {
+	root := newRootCmd()
+
+	fw, _, err := root.Find([]string{"firewall"})
+	if err != nil || fw == nil {
+		t.Fatalf("find firewall: %v", err)
+	}
+	got, _ := fw.ValidArgsFunction(fw, nil, "")
+	want := []string{"add", "status", "remove"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("firewall completions = %v, want %v", got, want)
+	}
+
+	up, _, err := root.Find([]string{"upgrade"})
+	if err != nil || up == nil {
+		t.Fatalf("find upgrade: %v", err)
+	}
+	got, _ = up.ValidArgsFunction(up, nil, "")
+	if !reflect.DeepEqual(got, upgradeCores) {
+		t.Fatalf("upgrade completions = %v, want %v", got, upgradeCores)
+	}
+}
+
+func TestCompletionScriptsGenerated(t *testing.T) {
+	root := newRootCmd()
+	for _, shell := range []string{"bash", "zsh", "fish"} {
+		script, err := completionScript(root, shell)
+		if err != nil {
+			t.Fatalf("completionScript(%s): %v", shell, err)
+		}
+		if len(script) == 0 || !strings.Contains(script, "tunx") {
+			t.Fatalf("%s completion script looks invalid", shell)
+		}
+	}
+	if _, err := completionScript(root, "powershell"); err == nil {
+		t.Fatal("expected error for unsupported shell")
 	}
 }
 
 func TestInstallCompletionBashIdempotent(t *testing.T) {
+	root := newRootCmd()
 	tmp := t.TempDir()
 	baseDir := filepath.Join(tmp, ".tunx")
 	homeDir := tmp
 
-	rcPath, scriptPath, err := installCompletion("bash", baseDir, homeDir)
+	rcPath, scriptPath, err := installCompletion(root, "bash", baseDir, homeDir)
 	if err != nil {
 		t.Fatalf("installCompletion #1 failed: %v", err)
 	}
@@ -135,12 +115,12 @@ func TestInstallCompletionBashIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read %s: %v", scriptPath, err)
 	}
-	if !strings.Contains(string(scriptBytes), "_tunx_completions") {
-		t.Fatalf("completion script missing _tunx_completions")
+	if !strings.Contains(string(scriptBytes), "tunx") {
+		t.Fatalf("completion script missing tunx reference")
 	}
 
 	// Second call must not duplicate the hook line in .bashrc.
-	if _, _, err := installCompletion("bash", baseDir, homeDir); err != nil {
+	if _, _, err := installCompletion(root, "bash", baseDir, homeDir); err != nil {
 		t.Fatalf("installCompletion #2 failed: %v", err)
 	}
 	rcBytes, err := os.ReadFile(rcPath)
