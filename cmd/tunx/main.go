@@ -14,6 +14,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/spf13/cobra"
+
 	"tunx/internal/config"
 	"tunx/internal/core"
 	"tunx/internal/naive"
@@ -37,7 +39,7 @@ func main() {
 	}
 }
 
-func runInit() error {
+func runInit(root *cobra.Command) error {
 	cfg, err := config.InitializeFromEnv()
 	if err != nil {
 		return err
@@ -140,6 +142,7 @@ func runInit() error {
 		return err
 	}
 	fmt.Println("\nSaved config to:", config.ConfigFilePath(cfg.BaseDir))
+	autoInstallCompletion(root)
 
 	if !cfg.HasXray() && !cfg.HasSingbox() && !cfg.HasHysteria2() && !cfg.HasSnell() && !cfg.HasNaive() {
 		fmt.Println(

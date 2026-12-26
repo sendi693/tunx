@@ -89,6 +89,19 @@ func newUpCmd() (*cobra.Command, *upOptions) {
 	f.BoolVar(&opts.argoUDP, "argo-udp", false, "Use QUIC transport for cloudflared tunnel")
 	f.StringVar(&opts.cfip, "cfip", "", "Cloudflare preferred IPs/hosts for Argo export (comma/space separated, or 'off')")
 	f.BoolVar(&opts.showQR, "qr", false, "Print terminal QR codes for generated node links")
+
+	flagCompletions := map[string][]string{
+		"snell-mode":        {"default", "unshaped", "unsafe-raw"},
+		"snell-dns-ip-pref": {"default", "prefer-ipv4", "prefer-ipv6", "ipv4-only", "ipv6-only"},
+		"ip":                {"4", "6"},
+		"argo":              {"vless-ws", "vmess-ws", "vless-xhttp", "off"},
+		"hy2-ports":         {"20000:30000", "off"},
+		"hy2-obfs":          {"auto"},
+		"warp":              {"s", "x", "sx", "s4", "s6", "x4", "x6", "s4x6", "off"},
+	}
+	for name, values := range flagCompletions {
+		_ = cmd.RegisterFlagCompletionFunc(name, fixedCompletions(values...))
+	}
 	return cmd, opts
 }
 
@@ -330,6 +343,7 @@ func runUp(cmd *cobra.Command, fl *upOptions) error {
 			printSummaryQRContent(string(b))
 		}
 	}
+	autoInstallCompletion(cmd.Root())
 	return nil
 }
 

@@ -48,4 +48,5 @@ Other common flags: `--sni auto`, `--tls-cert`/`--tls-key`, `--sub`/`--sub-off`,
 - NaiveProxy uses Caddy (`~/.tunx/caddy`, cover site in `~/.tunx/naive-www`); Clash/Mihomo omits Naive.
 - Hysteria2 uses the standalone core; port hopping needs UDP redirection (`--hy2-ports off` to disable).
 - Clash/Mihomo listens on loopback; share links never disable certificate verification.
+- Shell completion is installed automatically for `bash`/`zsh`/`fish` on `tunx up`, `tunx init`, and `tunx self-update`; manual: `tunx completion install`.
 - Keep `~/.tunx/jh.txt` and backups private — they contain credentials.

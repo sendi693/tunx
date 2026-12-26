@@ -2,12 +2,25 @@ package main
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/spf13/cobra"
 
 	"tunx/internal/config"
 	"tunx/internal/core"
 )
+
+func fixedCompletions(values ...string) cobra.CompletionFunc {
+	return func(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+		out := make([]string, 0, len(values))
+		for _, v := range values {
+			if strings.HasPrefix(v, toComplete) {
+				out = append(out, v)
+			}
+		}
+		return out, cobra.ShellCompDirectiveNoFileComp
+	}
+}
 
 func newRootCmd() *cobra.Command {
 	upCmd, upOpts := newUpCmd()
@@ -25,7 +38,7 @@ func newRootCmd() *cobra.Command {
 			if hasProtocolEnv() {
 				return runUp(upCmd, upOpts)
 			}
-			return runInit()
+			return runInit(cmd.Root())
 		},
 	}
 	root.SetVersionTemplate("tunx {{.Version}}\n")
@@ -86,7 +99,7 @@ func newInitCmd() *cobra.Command {
 		Short: "Interactive configuration wizard (~/.tunx/tunx.json)",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runInit()
+			return runInit(cmd.Root())
 		},
 	}
 }
@@ -155,7 +168,7 @@ func newUpgradeCmd() *cobra.Command {
 			if len(args) > 0 {
 				return nil, cobra.ShellCompDirectiveNoFileComp
 			}
-			return upgradeCores, cobra.ShellCompDirectiveNoFileComp
+			return fixedCompletions(upgradeCores...)(cmd, args, toComplete)
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runUpgrade(args)
@@ -188,7 +201,7 @@ func newRollbackCmd() *cobra.Command {
 			if len(args) > 0 {
 				return nil, cobra.ShellCompDirectiveNoFileComp
 			}
-			return rollbackCores, cobra.ShellCompDirectiveNoFileComp
+			return fixedCompletions(rollbackCores...)(cmd, args, toComplete)
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			baseDir, err := config.BaseDir()
@@ -213,7 +226,11 @@ func newSelfUpdateCmd() *cobra.Command {
 		Short: "Download and atomically update the tunx binary",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runSelfUpdate()
+			if err := runSelfUpdate(); err != nil {
+				return err
+			}
+			autoInstallCompletion(cmd.Root())
+			return nil
 		},
 	}
 }
@@ -224,7 +241,11 @@ func newSelfRollbackCmd() *cobra.Command {
 		Short: "Restore previous tunx binary",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runSelfRollback()
+			if err := runSelfRollback(); err != nil {
+				return err
+			}
+			autoInstallCompletion(cmd.Root())
+			return nil
 		},
 	}
 }
@@ -256,7 +277,7 @@ func newFirewallCmd() *cobra.Command {
 		},
 		ValidArgsFunction: func(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
 			if len(args) == 0 {
-				return []string{"add", "status", "remove"}, cobra.ShellCompDirectiveNoFileComp
+				return fixedCompletions("add", "status", "remove")(cmd, args, toComplete)
 			}
 			return nil, cobra.ShellCompDirectiveNoFileComp
 		},
