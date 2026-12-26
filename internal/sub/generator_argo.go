@@ -87,7 +87,10 @@ func (out *nodeOutputs) argoVLESSWS(
 		url.PathEscape(name),
 	)
 	out.allLinks = append(out.allLinks, link)
-	out.srLinks = append(out.srLinks, link)
+	out.srLinks = append(
+		out.srLinks,
+		argoVLESSWSShadowrocket(cfg.UUID, encVal, epHost, argoDomain, path, name),
+	)
 	out.clashProxies = append(out.clashProxies, clashProxy{
 		Name:              name,
 		Type:              "vless",
@@ -125,6 +128,31 @@ func (out *nodeOutputs) argoVLESSWS(
 		},
 	})
 	out.sbTags = append(out.sbTags, name)
+}
+
+// argoVLESSWSShadowrocket renders an Argo VLESS-WS node in Shadowrocket's
+// native share-link form. Argo endpoints (preferred CF IPs/domains) differ
+// from the WebSocket Host and TLS SNI, and Shadowrocket maps these fields most
+// reliably through its own obfs/obfsParam/peer parameters rather than the
+// standard URI host=/sni= keys.
+func argoVLESSWSShadowrocket(
+	uuid, encVal, epHost, argoDomain, path, name string,
+) string {
+	auth := base64.StdEncoding.EncodeToString(
+		[]byte("auto:" + uuid + "@" + epHost + ":443"),
+	)
+	q := url.Values{}
+	q.Set("remark", name)
+	q.Set("tls", "1")
+	q.Set("peer", argoDomain)
+	q.Set("fp", "chrome")
+	q.Set("obfs", "websocket")
+	q.Set("obfsParam", argoDomain)
+	q.Set("path", path)
+	if v := vlessEncryptionValue(encVal); v != "" {
+		q.Set("encryption", v)
+	}
+	return "vless://" + auth + "?" + q.Encode() + "#" + url.PathEscape(name)
 }
 
 // argoVMessWS exports a VMess-WS node over the Argo tunnel.

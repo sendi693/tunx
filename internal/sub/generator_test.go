@@ -645,6 +645,47 @@ func TestGenerateArgoNodes(t *testing.T) {
 		)
 	}
 
+	srRaw, err := os.ReadFile(filepath.Join(cfg.SubDir, "argo-sub", "sr"))
+	if err != nil {
+		t.Fatalf("read argo sr: %v", err)
+	}
+	srDecoded, err := base64.StdEncoding.DecodeString(string(srRaw))
+	if err != nil {
+		t.Fatalf("decode argo sr: %v", err)
+	}
+	srLines := strings.Split(strings.TrimSpace(string(srDecoded)), "\n")
+	if len(srLines) != 2 {
+		t.Fatalf("expected 2 argo sr lines, got %d:\n%s", len(srLines), string(srDecoded))
+	}
+	for _, line := range srLines {
+		rest, ok := strings.CutPrefix(line, "vless://")
+		if !ok {
+			t.Fatalf("argo sr line is not vless://: %s", line)
+		}
+		auth, _, _ := strings.Cut(rest, "?")
+		if strings.Contains(auth, "@") {
+			t.Fatalf("argo sr line should use Shadowrocket base64 authority: %s", line)
+		}
+		rawAuthority, err := base64.StdEncoding.DecodeString(auth)
+		if err != nil {
+			t.Fatalf("decode Shadowrocket authority %q: %v", auth, err)
+		}
+		if !strings.HasPrefix(string(rawAuthority), "auto:"+u+"@") {
+			t.Fatalf("unexpected Shadowrocket authority: %q", string(rawAuthority))
+		}
+		for _, want := range []string{
+			"obfs=websocket",
+			"obfsParam=ws.example.com",
+			"peer=ws.example.com",
+			"path=%2F" + u + "-vw",
+			"tls=1",
+		} {
+			if !strings.Contains(line, want) {
+				t.Fatalf("argo sr line missing %q:\n%s", want, line)
+			}
+		}
+	}
+
 	clashYAML, err := os.ReadFile(
 		filepath.Join(cfg.SubDir, "argo-sub", "clash.yaml"),
 	)
