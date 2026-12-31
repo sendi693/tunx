@@ -10,9 +10,6 @@ type sbClientConfig struct {
 	Route        sbRoute        `json:"route"`
 }
 
-// sbExperimental carries runtime state tuning. cache_file persists the
-// downloaded rule-sets (geosite-cn, geoip-cn, geosite-apple) so every client
-// start does not re-download them from GitHub.
 type sbExperimental struct {
 	CacheFile sbCacheFile `json:"cache_file"`
 }

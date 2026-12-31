@@ -12,7 +12,17 @@ import (
 
 const hy2HopComment = "tunx-hy2-hop"
 
-// ManageTCPRateLimit manages a dedicated runtime-only nftables table.
+var (
+	firewallIsRoot   = platform.IsRoot
+	firewallLookPath = exec.LookPath
+	firewallCombined = func(name string, args ...string) ([]byte, error) {
+		return exec.Command(name, args...).CombinedOutput()
+	}
+	firewallOutput = func(name string, args ...string) ([]byte, error) {
+		return exec.Command(name, args...).Output()
+	}
+)
+
 func ManageTCPRateLimit(action string, port int) error {
 	table := fmt.Sprintf("tunx_tcp_%d", port)
 	var cmd *exec.Cmd
@@ -55,8 +65,6 @@ add rule inet %[1]s input tcp dport %[2]d tcp flags & (fin | syn | rst | ack) ==
 	return nil
 }
 
-// ParsePortHoppingSpecs parses space/comma-separated port or port-range specs
-// (e.g. "20000:30000 35000" or "20000-30000,35000") into iptables dport strings ("start:end" or "port").
 func ParsePortHoppingSpecs(raw string) ([]string, error) {
 	cleaned := strings.ReplaceAll(strings.TrimSpace(raw), ",", " ")
 	fields := strings.Fields(cleaned)
@@ -90,18 +98,17 @@ func ParsePortHoppingSpecs(raw string) ([]string, error) {
 	return specs, nil
 }
 
-// ApplyHY2PortHopping configures idempotent UDP PREROUTING REDIRECT rules for Hysteria2 port hopping.
 func ApplyHY2PortHopping(hy2Port int, rawSpecs string) error {
 	specs, err := ParsePortHoppingSpecs(rawSpecs)
 	if err != nil || len(specs) == 0 || hy2Port <= 0 {
 		return err
 	}
-	if !platform.IsRoot() {
+	if !firewallIsRoot() {
 		return fmt.Errorf(
 			"root privileges required to configure iptables port hopping",
 		)
 	}
-	if _, err := exec.LookPath("iptables"); err != nil {
+	if _, err := firewallLookPath("iptables"); err != nil {
 		return fmt.Errorf("iptables not found in PATH")
 	}
 
@@ -109,20 +116,21 @@ func ApplyHY2PortHopping(hy2Port int, rawSpecs string) error {
 
 	toPort := strconv.Itoa(hy2Port)
 	for _, bin := range []string{"iptables", "ip6tables"} {
-		if _, err := exec.LookPath(bin); err != nil {
+		if _, err := firewallLookPath(bin); err != nil {
 			if bin == "ip6tables" {
 				fmt.Fprintln(os.Stderr, "[WARN] ip6tables not found; IPv6 Hysteria2 port hopping is not configured")
 			}
 			continue
 		}
 		for _, spec := range specs {
-			cmd := exec.Command(bin, "-t", "nat", "-A", "PREROUTING",
+			out, err := firewallCombined(bin, "-t", "nat", "-A", "PREROUTING",
 				"-p", "udp", "--dport", spec,
 				"-m", "addrtype", "--dst-type", "LOCAL",
 				"-m", "comment", "--comment", hy2HopComment,
 				"-j", "REDIRECT", "--to-ports", toPort)
-			if out, err := cmd.CombinedOutput(); err != nil {
+			if err != nil {
 				if bin == "iptables" {
+					ClearHY2PortHopping()
 					return fmt.Errorf(
 						"%s failed for %s -> %s: %w (%s)",
 						bin,
@@ -140,16 +148,15 @@ func ApplyHY2PortHopping(hy2Port int, rawSpecs string) error {
 	return nil
 }
 
-// ClearHY2PortHopping removes any existing tunx-managed Hysteria2 port-hopping NAT rules.
 func ClearHY2PortHopping() {
-	if !platform.IsRoot() {
+	if !firewallIsRoot() {
 		return
 	}
 	for _, bin := range []string{"iptables", "ip6tables"} {
-		if _, err := exec.LookPath(bin); err != nil {
+		if _, err := firewallLookPath(bin); err != nil {
 			continue
 		}
-		out, err := exec.Command(bin, "-t", "nat", "-S", "PREROUTING").Output()
+		out, err := firewallOutput(bin, "-t", "nat", "-S", "PREROUTING")
 		if err != nil {
 			continue
 		}
@@ -158,13 +165,12 @@ func ClearHY2PortHopping() {
 				!strings.HasPrefix(line, "-A PREROUTING ") {
 				continue
 			}
-			// iptables -S may quote the comment token; our comment has no
-			// whitespace, so stripping quotes keeps -D arguments exact.
+
 			clean := strings.ReplaceAll(line, `"`, "")
 			delArgs := append(
 				[]string{"-t", "nat", "-D"},
 				strings.Fields(strings.TrimPrefix(clean, "-A "))...)
-			_ = exec.Command(bin, delArgs...).Run()
+			_, _ = firewallCombined(bin, delArgs...)
 		}
 	}
 }

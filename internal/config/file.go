@@ -8,7 +8,6 @@ import (
 	"strings"
 )
 
-// ArgoConfig represents Cloudflare Argo tunnel settings in ~/.tunx/tunx.json.
 type ArgoConfig struct {
 	Protocol string `json:"protocol,omitempty"`
 	UDP      bool   `json:"udp,omitempty"`
@@ -16,7 +15,6 @@ type ArgoConfig struct {
 	Token    string `json:"token,omitempty"`
 }
 
-// FileConfig represents ~/.tunx/tunx.json.
 type FileConfig struct {
 	Protocols    map[string]int `json:"protocols"`
 	Subscription struct {
@@ -46,15 +44,10 @@ type FileConfig struct {
 	Argo            *ArgoConfig `json:"argo,omitempty"`
 }
 
-// WriteFileAtomic writes data to path atomically by writing to a temporary file
-// in the same directory, syncing it to disk, and renaming it into place.
 func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
 	return WriteFileAtomicWithValidate(path, data, perm, nil)
 }
 
-// WriteFileAtomicWithValidate writes data to a temporary file in path's directory
-// (preserving the file extension), runs an optional validator on the temp path,
-// and atomically renames it into place.
 func WriteFileAtomicWithValidate(
 	path string,
 	data []byte,
@@ -103,12 +96,10 @@ func WriteFileAtomicWithValidate(
 	return nil
 }
 
-// ConfigFilePath returns ~/.tunx/tunx.json.
 func ConfigFilePath(baseDir string) string {
 	return filepath.Join(baseDir, "tunx.json")
 }
 
-// LoadFileConfig reads ~/.tunx/tunx.json if present.
 func LoadFileConfig(baseDir string) (*FileConfig, error) {
 	b, err := os.ReadFile(ConfigFilePath(baseDir))
 	if err != nil {
@@ -124,7 +115,6 @@ func LoadFileConfig(baseDir string) (*FileConfig, error) {
 	return &fc, nil
 }
 
-// SaveToFile writes the current Config to ~/.tunx/tunx.json.
 func SaveToFile(c *Config) error {
 	fc := FileConfig{
 		Protocols:       make(map[string]int),
@@ -181,7 +171,6 @@ func SaveToFile(c *Config) error {
 	return WriteFileAtomic(ConfigFilePath(c.BaseDir), data, 0o600)
 }
 
-// ApplyFileConfig merges ~/.tunx/tunx.json into Config for fields not overridden by env.
 func ApplyFileConfig(c *Config, fc *FileConfig) error {
 	if fc == nil {
 		return nil
@@ -206,15 +195,21 @@ func ApplyFileConfig(c *Config, fc *FileConfig) error {
 			}
 			c.SubPort = fc.Subscription.Port
 		} else if c.SubPort == 0 {
-			p, err := ensurePort(c.BaseDir, "subport.log", "")
+			usedPorts := make(map[int]bool, len(c.Ports))
+			for _, p := range c.Ports {
+				if p > 0 {
+					usedPorts[p] = true
+				}
+			}
+			p, err := ensurePortAvoiding(c.BaseDir, "subport.log", "", usedPorts)
 			if err != nil {
 				return err
 			}
 			c.SubPort = p
 		}
-		if fc.Subscription.Token != "" && os.Getenv("subid") == "" {
-			c.SubID = fc.Subscription.Token
-		}
+	}
+	if fc.Subscription.Token != "" && (c.SubID == "" || strings.TrimSpace(os.Getenv("subid")) == "") {
+		c.SubID = fc.Subscription.Token
 	}
 	if os.Getenv("reym") == "" && fc.RealitySNI != "" {
 		c.RealitySNI = fc.RealitySNI
@@ -231,6 +226,19 @@ func ApplyFileConfig(c *Config, fc *FileConfig) error {
 		c.WarpPolicy = ParseWarpPolicy(c.WarpRaw)
 		if !c.WarpPolicy.SingboxEnabled && !c.WarpPolicy.XrayEnabled {
 			return fmt.Errorf("unsupported warp mode %q", fc.Warp)
+		}
+		if c.WarpPriv != "" && len(c.WarpRes) == 0 {
+			rawRes := firstNonEmpty(
+				os.Getenv("warp_res"),
+				readFileTrim(filepath.Join(c.BaseDir, "warp_res")),
+			)
+			if rawRes != "" {
+				res, err := parseWarpReserved(rawRes)
+				if err != nil {
+					return err
+				}
+				c.WarpRes = res
+			}
 		}
 	}
 	if os.Getenv("alns") == "" && fc.ALNS {
@@ -254,8 +262,7 @@ func ApplyFileConfig(c *Config, fc *FileConfig) error {
 	if os.Getenv("vless_enc") == "" && fc.VLESSEnc {
 		c.VLESSEnc = true
 	}
-	// Legacy tunx.json files lack these keys and were deployed with private
-	// blocking disabled; preserve that behavior unless the field is explicit.
+
 	if fc.BlockPrivate != nil {
 		c.BlockPrivate = *fc.BlockPrivate
 	} else {
@@ -285,8 +292,12 @@ func ApplyFileConfig(c *Config, fc *FileConfig) error {
 		c.CFIPs = append([]string(nil), fc.CFIPs...)
 	}
 	if fc.Argo != nil {
-		if os.Getenv("argo") == "" && fc.Argo.Protocol != "" {
-			c.ArgoProto = fc.Argo.Protocol
+		if strings.TrimSpace(os.Getenv("argo")) == "" && fc.Argo.Protocol != "" {
+			argoProto, err := NormalizeArgoProto(fc.Argo.Protocol)
+			if err != nil {
+				return err
+			}
+			c.ArgoProto = argoProto
 		}
 		if os.Getenv("agqc") == "" && fc.Argo.UDP {
 			c.ArgoUDP = true
@@ -307,7 +318,6 @@ func ApplyFileConfig(c *Config, fc *FileConfig) error {
 	return nil
 }
 
-// EnsureCredentials allocates or loads independent passwords/usernames for enabled protocols.
 func EnsureCredentials(c *Config) error {
 	for _, s := range AllProtocolSpecs {
 		if c.Ports[s.Key] == 0 {

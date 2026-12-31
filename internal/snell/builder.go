@@ -7,7 +7,6 @@ import (
 	"tunx/internal/config"
 )
 
-// BuildConfig renders a Snell v6 server configuration (snell.conf) from cfg.
 func BuildConfig(cfg *config.Config) (string, error) {
 	if cfg == nil {
 		return "", fmt.Errorf("snell config is nil")

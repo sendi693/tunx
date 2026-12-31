@@ -35,7 +35,8 @@ type shadowTLSPluginOpts struct {
 	Version  string `json:"version"`
 }
 
-// Generate creates jh.txt and subscription files (Base64, Shadowrocket, Clash/Mihomo YAML, Sing-box JSON).
+var certificateTrustedBySystem = core.CertificateTrustedBySystem
+
 func Generate(
 	cfg *config.Config,
 	xrKeys *xray.Keys,
@@ -72,17 +73,18 @@ func Generate(
 		break
 	}
 	tlsSNI := CertificateServerName(cert, cfg.RealitySNI)
-	if hexPin != "" && core.CertificateTrustedBySystem(certPath, tlsSNI) {
-		// Publicly trusted certificates renew without changing client trust;
-		// PINNING ACME leaves would break cached subscriptions on every renewal.
+	if hexPin != "" && certificateTrustedBySystem(certPath, tlsSNI) {
+
 		hexPin, b64Pin = "", ""
 	}
 	if cfg.Ports[config.ProtoNVPT] > 0 {
 		if err := ValidateNaiveTLS(cert, cfg.RealitySNI); err != nil {
 			return "", err
 		}
-		// Never embed the source file: it may also contain a private key.
-		naiveCert = string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Raw}))
+		if hexPin != "" {
+
+			naiveCert = string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Raw}))
+		}
 	}
 	argoProto, _ := config.NormalizeArgoProto(cfg.ArgoProto)
 
@@ -120,9 +122,6 @@ func Generate(
 	)
 }
 
-// buildParams bundles the derived values shared by every per-protocol builder.
-// The builder functions take the individual fields they need instead of the
-// struct so the code that emits a config reads the same as the config itself.
 type buildParams struct {
 	cfg       *config.Config
 	xrKeys    *xray.Keys
@@ -160,7 +159,6 @@ func sbTLS(sni, b64Pin string, alpn []string) *sbTLSConfig {
 	return t
 }
 
-// ValidateNaiveTLS checks the same identity before service startup and subscription export.
 func ValidateNaiveTLS(cert *x509.Certificate, fallback string) error {
 	if cert == nil {
 		return fmt.Errorf("missing Naive TLS certificate")
@@ -175,13 +173,10 @@ func ValidateNaiveTLS(cert *x509.Certificate, fallback string) error {
 	return nil
 }
 
-// CertificateServerName selects the server identity exported to TLS clients.
 func CertificateServerName(cert *x509.Certificate, fallback string) string {
 	fallback = strings.TrimSpace(fallback)
 	if cert != nil {
-		// Prefer an explicitly configured concrete name that the certificate
-		// actually covers. This keeps wildcard certificates usable when --sni
-		// selects one of the hosts they protect.
+
 		if fallback != "" && !strings.Contains(fallback, "*") &&
 			cert.VerifyHostname(fallback) == nil {
 			return fallback

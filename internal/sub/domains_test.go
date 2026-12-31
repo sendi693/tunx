@@ -6,8 +6,6 @@ import (
 	"testing"
 )
 
-// domainLists names every hand-maintained routing list so failures point at
-// the list that needs editing.
 func domainLists() map[string][]string {
 	return map[string][]string{
 		"appleDirectDomainSuffixes":    appleDirectDomainSuffixes,
@@ -49,9 +47,6 @@ func TestDomainListsAreClean(t *testing.T) {
 	}
 }
 
-// TestDirectAndProxyListsDoNotOverlap guards the rule order in the generated
-// profiles: proxy rules are emitted first, so any domain that also appears in
-// a direct list would silently stay proxied.
 func TestDirectAndProxyListsDoNotOverlap(t *testing.T) {
 	for _, direct := range directDomainSuffixes() {
 		for _, proxy := range aiProxyDomainSuffixes {
@@ -62,8 +57,7 @@ func TestDirectAndProxyListsDoNotOverlap(t *testing.T) {
 				)
 				continue
 			}
-			// A suffix nested under a rule of the other list would be shadowed
-			// by whichever rule is emitted first.
+
 			if strings.HasSuffix(direct, "."+proxy) ||
 				strings.HasSuffix(proxy, "."+direct) {
 				t.Errorf(
@@ -90,9 +84,6 @@ func TestOverseasDomainsStayOffTheDirectSplit(t *testing.T) {
 	}
 }
 
-// TestSingboxCoversEveryDirectSuffix keeps the sing-box profile in lockstep
-// with the direct lists: each suffix needs a domestic DNS rule and a direct
-// route rule, or traffic resolves/proxies through the remote leg.
 func TestSingboxCoversEveryDirectSuffix(t *testing.T) {
 	raw, err := buildSingboxClientJSON(nil, nil, singboxInboundTUN)
 	if err != nil {
@@ -128,8 +119,6 @@ func TestSingboxCoversEveryDirectSuffix(t *testing.T) {
 	}
 }
 
-// collectDomainSuffixes returns the domain suffixes of the rules whose target
-// field ("outbound"/"server") equals want.
 func collectDomainSuffixes(
 	t *testing.T,
 	rules []any,

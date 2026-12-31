@@ -55,7 +55,6 @@ type clashNameserverPolicyEntry struct {
 	Values []string
 }
 
-// clashNameserverPolicy marshals as a YAML mapping with deterministic key order.
 type clashNameserverPolicy []clashNameserverPolicyEntry
 
 func (p clashNameserverPolicy) MarshalYAML() (any, error) {
@@ -200,19 +199,41 @@ func buildClashYAML(proxies []clashProxy, names []string) ([]byte, error) {
 		},
 	}
 
+	finalTarget := "DIRECT"
+	proxyGroups := []clashProxyGroup{}
+	if len(names) > 0 {
+		finalTarget = "PROXY"
+		proxyGroups = []clashProxyGroup{
+			{
+				Name:    "PROXY",
+				Type:    "select",
+				Proxies: append([]string{"AUTO"}, names...),
+			},
+			{
+				Name:      "AUTO",
+				Type:      "url-test",
+				URL:       "https://www.gstatic.com/generate_204",
+				Interval:  600,
+				Tolerance: 80,
+				Lazy:      true,
+				Proxies:   names,
+			},
+		}
+	}
+
 	rules := []string{
 		"RULE-SET,geoip-private,DIRECT,no-resolve",
 		"IP-CIDR,223.5.5.5/32,DIRECT,no-resolve",
 		"IP-CIDR,119.29.29.29/32,DIRECT,no-resolve",
-		"IP-CIDR,1.1.1.1/32,PROXY,no-resolve",
-		"IP-CIDR,8.8.8.8/32,PROXY,no-resolve",
-		"IP-CIDR,8.8.4.4/32,PROXY,no-resolve",
+		"IP-CIDR,1.1.1.1/32," + finalTarget + ",no-resolve",
+		"IP-CIDR,8.8.8.8/32," + finalTarget + ",no-resolve",
+		"IP-CIDR,8.8.4.4/32," + finalTarget + ",no-resolve",
 		"DOMAIN-SUFFIX,cn,DIRECT",
 		"RULE-SET,geosite-cn,DIRECT",
 		"RULE-SET,geosite-apple-cn,DIRECT",
 		"RULE-SET,geosite-icloud,DIRECT",
 		"RULE-SET,geoip-cn,DIRECT",
-		"MATCH,PROXY",
+		"MATCH," + finalTarget,
 	}
 
 	cfg := clashConfig{
@@ -259,23 +280,8 @@ func buildClashYAML(proxies []clashProxy, names []string) ([]byte, error) {
 			},
 			NameserverPolicy: policies,
 		},
-		Proxies: proxies,
-		ProxyGroups: []clashProxyGroup{
-			{
-				Name:    "PROXY",
-				Type:    "select",
-				Proxies: append([]string{"AUTO"}, names...),
-			},
-			{
-				Name:      "AUTO",
-				Type:      "url-test",
-				URL:       "https://www.gstatic.com/generate_204",
-				Interval:  600,
-				Tolerance: 80,
-				Lazy:      true,
-				Proxies:   names,
-			},
-		},
+		Proxies:     proxies,
+		ProxyGroups: proxyGroups,
 		RuleProviders: map[string]clashRuleProvider{
 			"geosite-icloud": {
 				Type: "http", Behavior: "domain", Format: "mrs",

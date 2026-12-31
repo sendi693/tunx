@@ -12,9 +12,6 @@ import (
 	"tunx/internal/singbox"
 )
 
-// addSingbox emits the sing-box-native protocols (and the VMess/Trojan nodes
-// that also run through sing-box). The call order defines node order in the
-// generated profiles and must not be shuffled.
 func (out *nodeOutputs) addSingbox(p buildParams) {
 	out.addSingboxVMessWS(p.cfg, p.serverIP, p.prefix, p.argoProto)
 	out.addSingboxHysteria2(
@@ -70,8 +67,6 @@ func (out *nodeOutputs) addSingbox(p buildParams) {
 	out.addSingboxHTTP(p.cfg, p.serverIP, p.host, p.prefix, p.hexPin, p.tlsSNI)
 }
 
-// addSingboxVMessWS covers VMess-WS (the Argo tunnel target), skipped when the
-// same transport is exported through Argo.
 func (out *nodeOutputs) addSingboxVMessWS(
 	cfg *config.Config,
 	serverIP, prefix, argoProto string,
@@ -124,8 +119,6 @@ func (out *nodeOutputs) addSingboxVMessWS(
 	out.sbTags = append(out.sbTags, name)
 }
 
-// addSingboxHysteria2 covers Hysteria2 including port hopping and Salamander
-// obfuscation.
 func (out *nodeOutputs) addSingboxHysteria2(
 	cfg *config.Config,
 	serverIP, host, prefix, hexPin, b64Pin, tlsSNI string,
@@ -210,7 +203,6 @@ func (out *nodeOutputs) addSingboxHysteria2(
 	out.sbTags = append(out.sbTags, name)
 }
 
-// addSingboxTUIC covers TUIC v5.
 func (out *nodeOutputs) addSingboxTUIC(
 	cfg *config.Config,
 	serverIP, host, prefix, hexPin, b64Pin, tlsSNI string,
@@ -259,7 +251,6 @@ func (out *nodeOutputs) addSingboxTUIC(
 	out.sbTags = append(out.sbTags, name)
 }
 
-// addSingboxAnyTLS covers AnyTLS and Any-Reality.
 func (out *nodeOutputs) addSingboxAnyTLS(
 	cfg *config.Config,
 	sbKeys *singbox.Keys,
@@ -340,7 +331,6 @@ func (out *nodeOutputs) addSingboxAnyTLS(
 	}
 }
 
-// Naive uses a distinct HTTP/2 link format in Shadowrocket.
 func (out *nodeOutputs) addSingboxNaive(p buildParams) {
 	port := p.cfg.Ports[config.ProtoNVPT]
 	if port <= 0 {
@@ -354,7 +344,7 @@ func (out *nodeOutputs) addSingboxNaive(p buildParams) {
 	out.allLinks = append(out.allLinks, link.String())
 	auth := base64.RawStdEncoding.EncodeToString([]byte(user + ":" + pass + "@" + address))
 	out.srLinks = append(out.srLinks, "http2://"+auth+"?peer="+url.QueryEscape(p.tlsSNI)+"&uot=1#"+url.PathEscape(name))
-	// Cronet accepts trusted PEM certificates but not the generic SPKI pin field.
+
 	out.sbOutbounds = append(out.sbOutbounds, sbOutbound{
 		Type: "naive", Tag: name, Server: p.serverIP, ServerPort: port,
 		Username: user, Password: pass, UDPOverTCP: true,
@@ -363,7 +353,6 @@ func (out *nodeOutputs) addSingboxNaive(p buildParams) {
 	out.sbTags = append(out.sbTags, name)
 }
 
-// addSingboxSS2022 covers Shadowsocks-2022.
 func (out *nodeOutputs) addSingboxSS2022(
 	cfg *config.Config,
 	sbKeys *singbox.Keys,
@@ -401,7 +390,6 @@ func (out *nodeOutputs) addSingboxSS2022(
 	out.sbTags = append(out.sbTags, name)
 }
 
-// addSingboxSOCKS5 covers the standalone SOCKS5 node.
 func (out *nodeOutputs) addSingboxSOCKS5(
 	cfg *config.Config,
 	serverIP, host, prefix string,
@@ -444,7 +432,6 @@ func (out *nodeOutputs) addSingboxSOCKS5(
 	out.sbTags = append(out.sbTags, name)
 }
 
-// addSingboxVMessWSTLS covers VMess-WS-TLS.
 func (out *nodeOutputs) addSingboxVMessWSTLS(
 	cfg *config.Config,
 	serverIP, prefix, hexPin, b64Pin, tlsSNI string,
@@ -503,7 +490,6 @@ func (out *nodeOutputs) addSingboxVMessWSTLS(
 	out.sbTags = append(out.sbTags, name)
 }
 
-// addSingboxTrojan covers Trojan-TCP-TLS.
 func (out *nodeOutputs) addSingboxTrojan(
 	cfg *config.Config,
 	serverIP, host, prefix, hexPin, b64Pin, tlsSNI string,
@@ -548,7 +534,6 @@ func (out *nodeOutputs) addSingboxTrojan(
 	out.sbTags = append(out.sbTags, name)
 }
 
-// addSingboxShadowTLS covers ShadowTLS v3 + Shadowsocks-2022.
 func (out *nodeOutputs) addSingboxShadowTLS(
 	cfg *config.Config,
 	sbKeys *singbox.Keys,
@@ -612,7 +597,6 @@ func (out *nodeOutputs) addSingboxShadowTLS(
 	out.sbTags = append(out.sbTags, name)
 }
 
-// addSingboxMixed covers the Mixed (SOCKS5 + HTTP) node.
 func (out *nodeOutputs) addSingboxMixed(
 	cfg *config.Config,
 	host, prefix string,
@@ -636,7 +620,6 @@ func (out *nodeOutputs) addSingboxMixed(
 	out.srLinks = append(out.srLinks, link)
 }
 
-// addSingboxHTTP covers the HTTP(S) proxy node.
 func (out *nodeOutputs) addSingboxHTTP(
 	cfg *config.Config,
 	serverIP, host, prefix, hexPin, tlsSNI string,

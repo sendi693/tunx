@@ -7,8 +7,6 @@ import (
 	"tunx/internal/config"
 )
 
-// addSnell emits Snell v6 node links, Surge proxy lines, and Mihomo/Clash entries.
-// Sing-box does not support Snell outbounds, so no sing-box outbound is emitted.
 func (out *nodeOutputs) addSnell(p buildParams) {
 	port := p.cfg.Ports[config.ProtoSNPT]
 	if port <= 0 {

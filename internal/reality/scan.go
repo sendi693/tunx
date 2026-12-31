@@ -28,7 +28,6 @@ var excludedKeywords = []string{
 	"v2ray", "xray", "sing-box", "traefik",
 }
 
-// Candidate represents a validated Reality masquerade target in the local /24 subnet.
 type Candidate struct {
 	IP         string
 	Domain     string
@@ -37,17 +36,14 @@ type Candidate struct {
 	Issuer     string
 }
 
-// ScanOptions configures the /24 Reality SNI probe.
 type ScanOptions struct {
 	PublicIP    string
 	Concurrency int
 	Timeout     time.Duration
-	Port        int // defaults to 443
-	MaxResults  int // stop scanning early once this many valid candidates are found (0 = scan all)
+	Port        int
+	MaxResults  int
 }
 
-// SelectBestSNI scans the local /24 subnet and returns the lowest-latency valid candidate,
-// stopping early once the fastest valid neighbors are found.
 func SelectBestSNI(ctx context.Context, opts ScanOptions) (Candidate, error) {
 	if opts.MaxResults <= 0 {
 		opts.MaxResults = 3
@@ -64,8 +60,6 @@ func SelectBestSNI(ctx context.Context, opts ScanOptions) (Candidate, error) {
 	return candidates[0], nil
 }
 
-// ScanSubnet probes TCP/443 (or opts.Port) across the VPS's /24 IPv4 subnet using
-// rate-limited TLS 1.3 + ALPN h2 handshakes and returns valid candidates sorted by latency.
 func ScanSubnet(ctx context.Context, opts ScanOptions) ([]Candidate, error) {
 	pubIP := strings.TrimSpace(opts.PublicIP)
 	if pubIP == "" {
@@ -76,7 +70,13 @@ func ScanSubnet(ctx context.Context, opts ScanOptions) ([]Candidate, error) {
 		}
 	}
 	parsed := net.ParseIP(pubIP).To4()
-	if parsed == nil || parsed.IsLoopback() || parsed.IsPrivate() {
+	if parsed == nil ||
+		parsed.IsLoopback() ||
+		parsed.IsPrivate() ||
+		parsed.IsUnspecified() ||
+		parsed.IsLinkLocalUnicast() ||
+		parsed.IsLinkLocalMulticast() ||
+		parsed.IsMulticast() {
 		return nil, fmt.Errorf("invalid or non-public IPv4 address: %q", pubIP)
 	}
 

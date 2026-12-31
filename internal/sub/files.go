@@ -26,6 +26,9 @@ func renderAndSave(
 ) (string, error) {
 	var files []subscriptionFile
 	if cfg.SubEnabled {
+		if err := config.ValidateSubID(cfg.SubID); err != nil {
+			return "", err
+		}
 		var err error
 		files, err = renderSubscriptions(
 			allLinks,

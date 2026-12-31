@@ -9,10 +9,12 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"runtime"
 	"sort"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestCertPinSHA256(t *testing.T) {
@@ -94,7 +96,6 @@ func TestEnsureSelfSignedCertRegeneratesOnCNChange(t *testing.T) {
 		t.Fatalf("read first cert: %v", err)
 	}
 
-	// Same CN should reuse the existing certificate without rewriting it.
 	if _, _, err := EnsureSelfSignedCert(dir, "apple.com"); err != nil {
 		t.Fatalf("reuse EnsureSelfSignedCert: %v", err)
 	}
@@ -108,7 +109,6 @@ func TestEnsureSelfSignedCertRegeneratesOnCNChange(t *testing.T) {
 		)
 	}
 
-	// Empty CN should also preserve the existing valid certificate.
 	if _, _, err := EnsureSelfSignedCert(dir); err != nil {
 		t.Fatalf("empty CN EnsureSelfSignedCert: %v", err)
 	}
@@ -122,7 +122,6 @@ func TestEnsureSelfSignedCertRegeneratesOnCNChange(t *testing.T) {
 		)
 	}
 
-	// Changing CN should regenerate cert.crt with the new domain.
 	if _, _, err := EnsureSelfSignedCert(dir, "updated.example.org"); err != nil {
 		t.Fatalf("updated CN EnsureSelfSignedCert: %v", err)
 	}
@@ -181,7 +180,7 @@ func TestStopAllProcessMatchingExcludesSelfAndTunx(t *testing.T) {
 	writeProc(
 		"107",
 		baseDir+"/xray\x00run\x00-c\x00"+baseDir+"/xr.json\x00",
-	) // selfPID
+	)
 	writeProc(
 		"108",
 		baseDir+"/snell-server\x00-c\x00"+baseDir+"/snell.conf\x00",
@@ -234,7 +233,6 @@ func TestRenderSystemdUnit(t *testing.T) {
 		}
 	}
 
-	// Default HomeDir and empty Args (no trailing space on ExecStart).
 	noArgsUnit, err := renderSystemdUnit(serviceSpec{
 		Name:    "tunx-sub",
 		BinPath: "/usr/local/bin/tunx",
@@ -323,9 +321,12 @@ func TestRenderOpenRCScriptQuoting(t *testing.T) {
 	if !strings.Contains(rc, wantCmd) {
 		t.Errorf("expected escaped command %q in:\n%s", wantCmd, rc)
 	}
-	wantArgs := `command_args="tunnel --token 'a\$(id)\` + "`whoami\\`" + `\$HOME'\\''\"\\b' --path '/tmp/with space/argo.log' ''"` + "\n"
+	wantArgs := `command_args="tunnel --token a\$(id)\` + "`whoami\\`" + `\$HOME'\"\\b --path /tmp/with space/argo.log "` + "\n"
 	if !strings.Contains(rc, wantArgs) {
 		t.Errorf("expected escaped command_args %q in:\n%s", wantArgs, rc)
+	}
+	if strings.Contains(rc, `'\''`) || strings.Contains(rc, `'/tmp/with space/argo.log'`) {
+		t.Errorf("command_args must not wrap arguments in literal single quotes:\n%s", rc)
 	}
 }
 
@@ -469,5 +470,173 @@ func TestCertificateTrustedBySystemRejectsSelfSigned(t *testing.T) {
 	}
 	if CertificateTrustedBySystem(cert, "example.org") {
 		t.Fatal("self-signed certificate must not be system trusted")
+	}
+}
+
+func TestDetachedStopPatternCoversAllManagedServices(t *testing.T) {
+	baseDir := "/home/user/.tunx"
+	cases := []struct {
+		name    string
+		binPath string
+		args    []string
+		want    string
+	}{
+		{"tunx-renew", "/usr/local/bin/tunx", []string{"renew-daemon", baseDir}, "tunx renew-daemon " + baseDir},
+		{"xr", baseDir + "/xray", []string{"run", "-c", baseDir + "/xr.json"}, baseDir + "/xray run -c "},
+		{"sb", baseDir + "/sing-box", []string{"run", "-c", baseDir + "/sb.json"}, baseDir + "/sing-box run -c "},
+		{"tunx-hy2", baseDir + "/hysteria2", []string{"server", "-c", baseDir + "/hy2.yaml"}, baseDir + "/hysteria2 server "},
+		{"snell", baseDir + "/snell-server", []string{"-c", baseDir + "/snell.conf"}, baseDir + "/snell-server -c "},
+		{"tunx-naive", baseDir + "/caddy", []string{"run", "--config", baseDir + "/naive.caddyfile"}, baseDir + "/caddy run --config "},
+		{"argo", baseDir + "/cloudflared", []string{"tunnel", "run"}, baseDir + "/cloudflared tunnel "},
+		{"tunx-sub", "/usr/local/bin/tunx", []string{"serve-sub"}, "tunx serve-sub"},
+	}
+	for _, tc := range cases {
+		got, err := detachedStopPattern(tc.name, tc.binPath, tc.args)
+		if err != nil {
+			t.Fatalf("detachedStopPattern(%q): unexpected err %v", tc.name, err)
+		}
+		if got != tc.want {
+			t.Errorf("detachedStopPattern(%q) = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+	if _, err := detachedStopPattern("tunx-renew", "/usr/local/bin/tunx", []string{"renew-daemon"}); err == nil {
+		t.Fatal("expected error for tunx-renew without directory arg")
+	}
+}
+
+func TestWaitPIDsExitTreatsZombieAsExited(t *testing.T) {
+	procRoot := t.TempDir()
+	zombieDir := filepath.Join(procRoot, "4242")
+	if err := os.MkdirAll(zombieDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(filepath.Join(zombieDir, "stat"), []byte("4242 (tunx (sub)) Z 1 4242 4242 0 -1 4194304\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	start := time.Now()
+	waitPIDsExit(procRoot, []int{4242}, 2*time.Second)
+	if elapsed := time.Since(start); elapsed >= 500*time.Millisecond {
+		t.Fatalf("waitPIDsExit stalled %v on zombie process", elapsed)
+	}
+
+	aliveDir := filepath.Join(procRoot, "4243")
+	if err := os.MkdirAll(aliveDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(aliveDir, "stat"), []byte("4243 (xray) S 1 4243 4243 0 -1 4194304\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !isProcPIDAlive(procRoot, 4243) {
+		t.Fatal("expected sleeping process state 'S' to be considered alive")
+	}
+	if isProcPIDAlive(procRoot, 4242) {
+		t.Fatal("expected zombie process state 'Z' to be considered exited")
+	}
+	if isProcPIDAlive(procRoot, 99999) {
+		t.Fatal("expected missing /proc/<pid> to be considered exited")
+	}
+}
+
+func TestAnchoredProcessMatchingAndPgrepArgs(t *testing.T) {
+	baseDir := "/home/user/.tunx"
+	procRoot := t.TempDir()
+	writeProc := func(pid, cmdline string) {
+		t.Helper()
+		pdir := filepath.Join(procRoot, pid)
+		if err := os.MkdirAll(pdir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(pdir, "cmdline"), []byte(cmdline), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	writeProc("201", baseDir+"/tunx\x00serve-sub\x00")
+	writeProc("202", "/usr/local/bin/tunx\x00serve-sub\x00")
+	writeProc("203", "tunx\x00serve-sub\x00")
+	writeProc("204", "/usr/bin/vim\x00serve-sub\x00")
+	writeProc("205", "/bin/sh\x00-c\x00"+baseDir+"/tunx serve-sub\x00")
+	writeProc("206", baseDir+"/tunx\x00serve-sub\x00--extra\x00")
+	writeProc("207", baseDir+"/tunx\x00renew-daemon\x00"+baseDir+"\x00")
+	writeProc("208", "/usr/local/bin/tunx\x00renew-daemon\x00"+baseDir+"\x00")
+	writeProc("209", baseDir+"/tunx\x00renew-daemon\x00"+baseDir+"-other\x00")
+	writeProc("210", baseDir+"/tunx\x00renew-daemon\x00"+baseDir+"/sub\x00")
+	writeProc("211", "/usr/bin/grep\x00renew-daemon\x00"+baseDir+"\x00")
+
+	for _, pat := range []string{serveSubPattern(), "serve-sub"} {
+		got, err := findMatchingPIDs(procRoot, pat, 1)
+		if err != nil {
+			t.Fatalf("findMatchingPIDs(%q): %v", pat, err)
+		}
+		sort.Ints(got)
+		if want := []int{201, 202, 203}; !reflect.DeepEqual(got, want) {
+			t.Errorf("findMatchingPIDs(%q) = %v, want %v", pat, got, want)
+		}
+	}
+
+	for _, pat := range []string{renewDaemonPattern(baseDir), " renew-daemon " + baseDir} {
+		got, err := findMatchingPIDs(procRoot, pat, 1)
+		if err != nil {
+			t.Fatalf("findMatchingPIDs(%q): %v", pat, err)
+		}
+		sort.Ints(got)
+		if want := []int{207, 208}; !reflect.DeepEqual(got, want) {
+			t.Errorf("findMatchingPIDs(%q) = %v, want %v", pat, got, want)
+		}
+	}
+
+	args := pgrepArgs(renewDaemonPattern(baseDir))
+	if len(args) != 3 || args[0] != "-f" || args[1] != "--" {
+		t.Fatalf("unexpected pgrepArgs prefix: %v", args)
+	}
+	renewRe := regexp.MustCompile(args[2])
+	for _, match := range []string{
+		baseDir + "/tunx renew-daemon " + baseDir,
+		"tunx renew-daemon " + baseDir,
+	} {
+		if !renewRe.MatchString(match) {
+			t.Errorf("renew pgrep regex %q failed to match %q", args[2], match)
+		}
+	}
+	for _, noMatch := range []string{
+		baseDir + "/tunx renew-daemon /home/user/Xtunx",
+		baseDir + "/tunx renew-daemon " + baseDir + "-other",
+		"bash -c " + baseDir + "/tunx renew-daemon " + baseDir,
+	} {
+		if renewRe.MatchString(noMatch) {
+			t.Errorf("renew pgrep regex %q unexpectedly matched %q", args[2], noMatch)
+		}
+	}
+
+	subArgs := pgrepArgs(serveSubPattern())
+	if len(subArgs) != 3 || subArgs[0] != "-f" || subArgs[1] != "--" {
+		t.Fatalf("unexpected serve-sub pgrepArgs: %v", subArgs)
+	}
+	subRe := regexp.MustCompile(subArgs[2])
+	if !subRe.MatchString(baseDir+"/tunx serve-sub") || !subRe.MatchString("tunx serve-sub") {
+		t.Errorf("serve-sub pgrep regex %q failed to match valid cmdlines", subArgs[2])
+	}
+	for _, noMatch := range []string{
+		"vim serve-sub",
+		"bash -c " + baseDir + "/tunx serve-sub",
+		baseDir + "/tunx serve-sub --extra",
+	} {
+		if subRe.MatchString(noMatch) {
+			t.Errorf("serve-sub pgrep regex %q unexpectedly matched %q", subArgs[2], noMatch)
+		}
+	}
+
+	pathArgs := pgrepArgs("/home/user/.tunx+1/xray")
+	if pathArgs[0] != "-f" || pathArgs[1] != "--" {
+		t.Fatalf("unexpected path pgrepArgs: %v", pathArgs)
+	}
+	pathRe := regexp.MustCompile(pathArgs[2])
+	if !pathRe.MatchString("/home/user/.tunx+1/xray run -c /home/user/.tunx+1/xr.json") {
+		t.Errorf("path pgrep regex %q failed to match literal path", pathArgs[2])
+	}
+	if pathRe.MatchString("/home/user/Xtunx1/xray run -c x") {
+		t.Errorf("path pgrep regex %q failed to escape regex metacharacters", pathArgs[2])
 	}
 }

@@ -55,7 +55,64 @@ func TestNative(t *testing.T) {
 	}
 }
 
-// TestOfficialHandshake uses loopback only and never forwards external traffic.
+func TestMasqueradeAvoidsSelfProxyForACMEAndCustomTLS(t *testing.T) {
+	dir := t.TempDir()
+	certPath, keyPath, err := core.EnsureSelfSignedCert(dir, "vpn.example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	getProxyURL := func(t *testing.T, cfg *config.Config) string {
+		t.Helper()
+		raw, err := BuildConfig(cfg, certPath, keyPath, nil)
+		if err != nil {
+			t.Fatalf("BuildConfig: %v", err)
+		}
+		var doc map[string]any
+		if err := yaml.Unmarshal(raw, &doc); err != nil {
+			t.Fatalf("yaml.Unmarshal: %v", err)
+		}
+		masq, _ := doc["masquerade"].(map[string]any)
+		proxy, _ := masq["proxy"].(map[string]any)
+		url, _ := proxy["url"].(string)
+		return url
+	}
+
+	selfSigned := fixture()
+	selfSigned.RealitySNI = "www.microsoft.com"
+	if got := getProxyURL(t, selfSigned); got != "https://vpn.example.com" {
+		t.Fatalf("self-signed masquerade url = %q, want https://vpn.example.com", got)
+	}
+
+	acmeCfg := fixture()
+	acmeCfg.ACME = &config.ACMEConfig{Domain: "vpn.example.com", Email: "a@example.com", AgreeTOS: true}
+	acmeCfg.RealitySNI = "www.microsoft.com"
+	if got := getProxyURL(t, acmeCfg); got != "https://www.microsoft.com" {
+		t.Fatalf("ACME masquerade url = %q, want https://www.microsoft.com", got)
+	}
+
+	acmeCfg.RealitySNI = ""
+	if got := getProxyURL(t, acmeCfg); got != "https://apple.com" {
+		t.Fatalf("ACME empty SNI masquerade url = %q, want https://apple.com", got)
+	}
+	acmeCfg.RealitySNI = "vpn.example.com"
+	if got := getProxyURL(t, acmeCfg); got != "https://apple.com" {
+		t.Fatalf("ACME self-domain SNI masquerade url = %q, want https://apple.com", got)
+	}
+
+	customCfg := fixture()
+	customCfg.TLSCert = certPath
+	customCfg.TLSKey = keyPath
+	customCfg.RealitySNI = "www.microsoft.com"
+	if got := getProxyURL(t, customCfg); got != "https://www.microsoft.com" {
+		t.Fatalf("custom TLS masquerade url = %q, want https://www.microsoft.com", got)
+	}
+	customCfg.RealitySNI = ""
+	if got := getProxyURL(t, customCfg); got != "https://apple.com" {
+		t.Fatalf("custom TLS empty SNI masquerade url = %q, want https://apple.com", got)
+	}
+}
+
 func TestOfficialHandshake(t *testing.T) {
 	bin := os.Getenv("TUNX_TEST_HYSTERIA2")
 	if bin == "" {

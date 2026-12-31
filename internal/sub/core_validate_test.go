@@ -283,7 +283,6 @@ func TestCoreValidationFixtureGeneration(t *testing.T) {
 		)
 	}
 
-	// Verify sb.json
 	sbRaw, err := os.ReadFile(f.sbServerCfg)
 	if err != nil {
 		t.Fatalf("read sb.json: %v", err)
@@ -314,7 +313,6 @@ func TestCoreValidationFixtureGeneration(t *testing.T) {
 		}
 	}
 
-	// Verify xr.json
 	xrRaw, err := os.ReadFile(f.xrServerCfg)
 	if err != nil {
 		t.Fatalf("read xr.json: %v", err)
@@ -328,7 +326,6 @@ func TestCoreValidationFixtureGeneration(t *testing.T) {
 		t.Fatalf("xr.json missing inbounds")
 	}
 
-	// Verify singbox.json
 	sbClientRaw, err := os.ReadFile(f.sbClientCfg)
 	if err != nil {
 		t.Fatalf("read singbox.json: %v", err)
@@ -367,7 +364,6 @@ func TestCoreValidationFixtureGeneration(t *testing.T) {
 		t.Fatalf("singbox.json missing naive outbound")
 	}
 
-	// Verify clash.yaml
 	clashRaw, err := os.ReadFile(f.clashCfg)
 	if err != nil {
 		t.Fatalf("read clash.yaml: %v", err)

@@ -1,52 +1,39 @@
 # tunx
 
-Go CLI for deploying and managing multi-protocol proxy nodes (`Xray`, `sing-box`, `Hysteria2`, `Snell v6`, `Caddy NaiveProxy`, `Cloudflared`) on Linux (`amd64`/`arm64`). All data lives in `~/.tunx/`.
+Go CLI and Web Console for deploying multi-protocol proxy nodes (`Xray`, `sing-box`, `Hysteria2`, `Snell v6`, `Caddy NaiveProxy`, `Cloudflared`) on Linux (`amd64`/`arm64`). Runtime state lives in `~/.tunx/`.
 
-## Quick Start
+## Quick start
 
 ```bash
-tunx init                                        # interactive setup
+CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o tunx ./cmd/tunx
+tunx init
 tunx up --vless-reality 443 --sni auto --sub 18080
-TUNX_REPO="sendi693/tunx" vlpt=443 sub=y bash tunx.sh   # bootstrap
 ```
-
-Build: `CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o tunx ./cmd/tunx`
 
 ## Commands
 
-| Command | Description |
+| Command | Action |
 | :--- | :--- |
-| `tunx init` / `tunx up [flags]` | Configure / apply and start services |
-| `tunx status [--qr]` | Show services, links, subscription URLs |
-| `tunx restart` / `tunx down` | Restart / stop services |
-| `tunx renew` | Immediate certificate check |
-| `tunx scan-sni` | Scan `/24` for Reality SNI candidates |
-| `tunx ui` | Web Console (`127.0.0.1:18081`) |
-| `tunx upgrade [core]` / `tunx rollback [core]` | Manage core versions |
+| `tunx init` | Run the interactive setup wizard |
+| `tunx up [flags]` | Apply config and start services |
+| `tunx status [--qr]` | Show service status, node links, and subscription URLs |
+| `tunx restart` / `tunx down` | Restart or stop services |
+| `tunx renew` | Check and renew certificates |
+| `tunx scan-sni` | Scan local `/24` for Reality SNI candidates |
+| `tunx ui` | Start the Web Console (`127.0.0.1:18081`) |
+| `tunx upgrade [core]` / `tunx rollback [core]` | Upgrade or restore core binaries |
 | `tunx uninstall [--yes]` | Stop services and remove `~/.tunx` |
-| `tunx completion <shell\|install>` | Shell completion |
-| `tunx version` | Print version |
+| `tunx completion <shell\|install>` | Generate or install shell completion |
+| `tunx version` | Print CLI version |
 
-## Protocols
-
-Enable with `tunx up --<flag> <port>`, e.g. `--vless-reality 443 --hy2 8443 --naive 11444`.
-
-`vless-reality`, `vless-xhttp-reality`, `vless-xhttp`, `vless-ws`, `vless-ws-tls`, `vless-grpc-reality`, `vless-httpupgrade`, `trojan-reality`, `trojan`, `vmess-ws`, `vmess-ws-tls`, `hy2`, `tuic`, `anytls`, `any-reality`, `naive`, `shadowtls`, `ss2022`, `socks5`, `mixed`, `http`, `snell`.
-
-Other common flags: `--sni auto`, `--tls-cert`/`--tls-key`, `--sub`/`--sub-off`, `--warp`, `--argo`, `--block-private`, `--snell-mode`, `--hy2-ports`, `--qr`, `--name`. Run `tunx up --help` for the full list.
+Run `tunx up --help` for protocol and tunnel flags (`vless-reality`, `hy2`, `tuic`, `anytls`, `naive`, `snell`, `--sub`, `--warp`, `--argo`, `--acme-domain`).
 
 ## Subscriptions
 
-`--sub <port>` serves `/<sub-id>/` endpoints: `sub` (Base64), `sr` (Shadowrocket), `clash.yaml`, `singbox.json` (TUN), `singbox-proxy.json` (mixed). sing-box profiles need core 1.14+.
-
-## Certificates
-
-`tunx up` runs a background renewal worker; self-signed certs rotate automatically. For ACME use `--acme-domain`, `--acme-email`, `--acme-agree-tos` (optional `--acme-webroot`).
+`--sub <port>` serves `/<sub-id>/` endpoints: `sub`, `sr`, `clash.yaml`, `singbox.json`, and `singbox-proxy.json`. `sing-box` profiles require core 1.14+.
 
 ## Notes
 
-- NaiveProxy uses Caddy (`~/.tunx/caddy`, cover site in `~/.tunx/naive-www`); Clash/Mihomo omits Naive.
-- Hysteria2 uses the standalone core; port hopping needs UDP redirection (`--hy2-ports off` to disable).
-- Clash/Mihomo listens on loopback; share links never disable certificate verification.
-- Shell completion is installed automatically for `bash`/`zsh`/`fish` on `tunx up`, `tunx init`, and `tunx self-update`; manual: `tunx completion install`.
-- Keep `~/.tunx/jh.txt` and backups private — they contain credentials.
+- Keep `~/.tunx/jh.txt` and backup archives private because they contain credentials.
+- Clash/Mihomo profiles omit NaiveProxy and `any-reality`.
+- Hysteria2 port hopping redirects UDP ports (`--hy2-ports off` disables it).

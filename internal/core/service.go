@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"text/template"
@@ -26,8 +27,6 @@ import (
 	"tunx/internal/platform"
 )
 
-// EnsureSelfSignedCert generates a local ECDSA self-signed certificate using Go crypto/x509
-// (eliminating external openssl dependency), regenerating when missing, expiring, or mismatched.
 func EnsureSelfSignedCert(
 	baseDir string,
 	commonName ...string,
@@ -133,8 +132,6 @@ func certValidForCN(certPath, wantCN string, now time.Time) bool {
 	return false
 }
 
-// ResolveTLSCert validates and returns custom TLS certificate/key paths when configured,
-// or falls back to EnsureSelfSignedCert using realitySNI.
 func ResolveTLSCert(
 	baseDir, customCert, customKey, realitySNI string,
 ) (certPath, keyPath string, err error) {
@@ -162,7 +159,6 @@ func ResolveTLSCert(
 	return customCert, customKey, nil
 }
 
-// LoadCertificate reads and validates the public leaf certificate.
 func LoadCertificate(certPath string) (*x509.Certificate, error) {
 	raw, err := os.ReadFile(certPath)
 	if err != nil {
@@ -183,9 +179,6 @@ func LoadCertificate(certPath string) (*x509.Certificate, error) {
 	return cert, nil
 }
 
-// CertPinSHA256 computes the leaf certificate's SHA-256 fingerprint as lowercase hex
-// (for Hysteria2 pinSHA256 / Mihomo fingerprint) and the leaf certificate's SPKI
-// SHA-256 as standard base64 (for sing-box certificate_public_key_sha256).
 func CertPinSHA256(certPath string) (hexPin, b64Pin string, err error) {
 	cert, err := LoadCertificate(certPath)
 	if err != nil {
@@ -195,10 +188,6 @@ func CertPinSHA256(certPath string) (hexPin, b64Pin string, err error) {
 	return hexPin, b64Pin, nil
 }
 
-// CertificateTrustedBySystem reports whether the leaf certificate at certPath
-// chains to a system-trusted root for serverName. Publicly trusted certificates
-// can use normal CA verification in subscriptions; self-signed or private-CA
-// certificates still require an explicit leaf pin.
 func CertificateTrustedBySystem(certPath, serverName string) bool {
 	raw, err := os.ReadFile(certPath)
 	if err != nil {
@@ -235,7 +224,6 @@ func CertificateTrustedBySystem(certPath, serverName string) bool {
 	return err == nil
 }
 
-// CertificatePins computes both pins from the same leaf used for subscription TLS.
 func CertificatePins(cert *x509.Certificate) (string, string) {
 	certSum := sha256.Sum256(cert.Raw)
 	spkiSum := sha256.Sum256(cert.RawSubjectPublicKeyInfo)
@@ -246,7 +234,6 @@ func CertificatePins(cert *x509.Certificate) (string, string) {
 		)
 }
 
-// ValidateConfig checks xray / sing-box configs before launching services.
 func ValidateConfig(binPath, cfgPath, kind string) error {
 	var cmd *exec.Cmd
 	switch kind {
@@ -259,7 +246,7 @@ func ValidateConfig(binPath, cfgPath, kind string) error {
 	default:
 		return fmt.Errorf("unknown core kind: %s", kind)
 	}
-	// Core diagnostics can echo credentials from the generated configuration.
+
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("%s config check failed: %w", kind, err)
 	}
@@ -466,9 +453,9 @@ func renderOpenRCScript(spec serviceSpec) (string, error) {
 	if err := validateServiceSpec(spec); err != nil {
 		return "", err
 	}
-	quotedArgs := make([]string, 0, len(spec.Args))
+	escapedArgs := make([]string, 0, len(spec.Args))
 	for _, a := range spec.Args {
-		quotedArgs = append(quotedArgs, quoteShellArg(a))
+		escapedArgs = append(escapedArgs, escapeDoubleQuotedShell(a))
 	}
 	extraEnvs := make([]string, 0, len(spec.ExtraEnv))
 	for _, e := range spec.ExtraEnv {
@@ -492,7 +479,7 @@ func renderOpenRCScript(spec serviceSpec) (string, error) {
 		Name:        spec.Name,
 		Description: escapeDoubleQuotedShell(spec.Name + " service"),
 		Command:     escapeDoubleQuotedShell(spec.BinPath),
-		CommandArgs: escapeDoubleQuotedShell(strings.Join(quotedArgs, " ")),
+		CommandArgs: strings.Join(escapedArgs, " "),
 		PreStart:    strings.Join(preStart, " "),
 		ExtraEnvs:   extraEnvs,
 	}
@@ -518,22 +505,22 @@ func startDetached(binPath string, args, extraEnv []string) error {
 	cmd.Stdout = devNull
 	cmd.Stderr = devNull
 	cmd.SysProcAttr = platform.DetachedProcAttr()
-	return cmd.Start()
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+
+	go func() { _ = cmd.Wait() }()
+	return nil
 }
 
-// StartService starts a core daemon via systemd (root), OpenRC (root), or detached background process.
 func StartService(name, binPath string, args []string) error {
 	return StartServiceWithEnv(name, binPath, args, nil)
 }
 
-// StartServiceWithEnv starts a core daemon with additional environment variables (e.g. secrets).
 func StartServiceWithEnv(name, binPath string, args, extraEnv []string) error {
 	return startService(name, binPath, args, extraEnv, false, nil)
 }
 
-// StartHysteria2Service starts the Hysteria2 daemon. When hopRanges is non-empty,
-// a pre-start hook restores the port-hopping NAT rules on every service start
-// (including after reboot) by invoking "tunx hy2-hop-sync".
 func StartHysteria2Service(binPath string, args []string, realtime bool, hy2Port int, hopRanges string) error {
 	var preStart []string
 	if hy2Port > 0 && strings.TrimSpace(hopRanges) != "" {
@@ -594,27 +581,42 @@ func startService(name, binPath string, args, extraEnv []string, realtime bool, 
 		return exec.Command("rc-service", name, "restart").Run()
 	}
 
-	// Detached services lack a service manager to release the old UDP listener
-	// during a sing-box to native Hysteria2 migration or a repeated deploy.
-	switch name {
-	case "tunx-renew":
-		if len(args) != 2 || args[1] == "" {
-			return fmt.Errorf("missing renewal directory")
-		}
-		killProcessesByPattern(" renew-daemon "+args[1], os.Getpid())
-	case "sb", "xr":
-		killProcessesByPattern(binPath+" run -c ", os.Getpid())
-	case "tunx-hy2":
-		killProcessesByPattern(binPath+" server ", os.Getpid())
-	case "tunx-naive":
-		killProcessesByPattern(binPath+" run --config ", os.Getpid())
+	stopPattern, err := detachedStopPattern(name, binPath, args)
+	if err != nil {
+		return err
+	}
+	if stopPattern != "" {
+		killProcessesByPattern(stopPattern, os.Getpid())
 	}
 	return startDetached(spec.BinPath, spec.Args, extraEnv)
 }
 
+func detachedStopPattern(name, binPath string, args []string) (string, error) {
+	switch name {
+	case "tunx-renew":
+		if len(args) != 2 || args[1] == "" {
+			return "", fmt.Errorf("missing renewal directory")
+		}
+		return renewDaemonPattern(args[1]), nil
+	case "sb", "xr":
+		return binPath + " run -c ", nil
+	case "tunx-hy2":
+		return binPath + " server ", nil
+	case "snell":
+		return binPath + " -c ", nil
+	case "tunx-naive":
+		return binPath + " run --config ", nil
+	case "argo":
+		return binPath + " tunnel ", nil
+	case "tunx-sub":
+		return serveSubPattern(), nil
+	default:
+		return "", nil
+	}
+}
+
 var managedServices = []string{"tunx-renew", "xr", "sb", "tunx-hy2", "snell", "tunx-naive", "argo", "tunx-sub"}
 
-// StopService stops a single managed service across systemd, OpenRC, and background processes.
 func StopService(svcName, procPattern string) {
 	if svcName != "" {
 		stopSystemdUnit(svcName)
@@ -626,7 +628,6 @@ func StopService(svcName, procPattern string) {
 	}
 }
 
-// StopAll stops running tunx services and background processes without self-killing tunx.
 func StopAll(baseDir string) {
 	for _, svc := range managedServices {
 		stopSystemdUnit(svc)
@@ -653,16 +654,79 @@ func stopOpenRCService(svc string) {
 	_ = os.Remove(fmt.Sprintf("/etc/init.d/%s", svc))
 }
 
+func renewDaemonPattern(baseDir string) string {
+	return "tunx renew-daemon " + baseDir
+}
+
+func serveSubPattern() string {
+	return "tunx serve-sub"
+}
+
+func parseRenewDaemonPattern(pattern string) (string, bool) {
+	if dir, ok := strings.CutPrefix(pattern, "tunx renew-daemon "); ok && dir != "" {
+		return dir, true
+	}
+	if dir, ok := strings.CutPrefix(pattern, " renew-daemon "); ok && dir != "" {
+		return dir, true
+	}
+	return "", false
+}
+
+func isServeSubPattern(pattern string) bool {
+	return pattern == "serve-sub" || pattern == "tunx serve-sub"
+}
+
+func isTunxBinary(arg0 string) bool {
+	base := filepath.Base(arg0)
+	return base == "tunx" || base == "tunx.exe"
+}
+
+func parseProcArgv(raw []byte) []string {
+	trimmed := bytes.TrimRight(raw, "\x00")
+	if len(trimmed) == 0 {
+		return nil
+	}
+	return strings.Split(string(trimmed), "\x00")
+}
+
+func matchProcArgv(argv []string, pattern string) bool {
+	if len(argv) == 0 || pattern == "" {
+		return false
+	}
+	if dir, ok := parseRenewDaemonPattern(pattern); ok {
+		return len(argv) == 3 && isTunxBinary(argv[0]) && argv[1] == "renew-daemon" && argv[2] == dir
+	}
+	if isServeSubPattern(pattern) {
+		return len(argv) == 2 && isTunxBinary(argv[0]) && argv[1] == "serve-sub"
+	}
+	cmdline := strings.TrimSpace(strings.Join(argv, " "))
+	return strings.Contains(cmdline, pattern)
+}
+
+func pgrepPattern(pattern string) string {
+	if dir, ok := parseRenewDaemonPattern(pattern); ok {
+		return `^([^ ]*/)?tunx renew-daemon ` + regexp.QuoteMeta(dir) + `$`
+	}
+	if isServeSubPattern(pattern) {
+		return `^([^ ]*/)?tunx serve-sub$`
+	}
+	return regexp.QuoteMeta(pattern)
+}
+
+func pgrepArgs(pattern string) []string {
+	return []string{"-f", "--", pgrepPattern(pattern)}
+}
+
 func stopProcessPatterns(baseDir string) []string {
 	return []string{
-		" renew-daemon " + baseDir,
+		renewDaemonPattern(baseDir),
 		filepath.Join(baseDir, "xray"),
 		filepath.Join(baseDir, "sing-box"),
 		filepath.Join(baseDir, "hysteria2"),
 		filepath.Join(baseDir, "snell-server"),
 		filepath.Join(baseDir, "caddy"),
 		filepath.Join(baseDir, "cloudflared"),
-		"serve-sub",
+		serveSubPattern(),
 	}
 }
 
@@ -691,7 +755,7 @@ func waitPIDsExit(procRoot string, pids []int, timeout time.Duration) {
 	for time.Now().Before(deadline) {
 		alive := false
 		for _, pid := range pids {
-			if _, err := os.Stat(filepath.Join(procRoot, strconv.Itoa(pid))); err == nil {
+			if isProcPIDAlive(procRoot, pid) {
 				alive = true
 				break
 			}
@@ -701,6 +765,34 @@ func waitPIDsExit(procRoot string, pids []int, timeout time.Duration) {
 		}
 		time.Sleep(25 * time.Millisecond)
 	}
+}
+
+func isProcPIDAlive(procRoot string, pid int) bool {
+	pidDir := filepath.Join(procRoot, strconv.Itoa(pid))
+	if _, err := os.Stat(pidDir); err != nil {
+		return false
+	}
+	statBytes, err := os.ReadFile(filepath.Join(pidDir, "stat"))
+	if err != nil {
+		_, statErr := os.Stat(pidDir)
+		return statErr == nil
+	}
+	if state, ok := parseProcStatState(string(statBytes)); ok && (state == 'Z' || state == 'X' || state == 'x') {
+		return false
+	}
+	return true
+}
+
+func parseProcStatState(stat string) (byte, bool) {
+	idx := strings.LastIndexByte(stat, ')')
+	if idx < 0 || idx+1 >= len(stat) {
+		return 0, false
+	}
+	rest := strings.TrimSpace(stat[idx+1:])
+	if len(rest) == 0 {
+		return 0, false
+	}
+	return rest[0], true
 }
 
 func findMatchingPIDs(procRoot, pattern string, selfPID int) ([]int, error) {
@@ -723,10 +815,7 @@ func findMatchingPIDs(procRoot, pattern string, selfPID int) ([]int, error) {
 		if err != nil || len(raw) == 0 {
 			continue
 		}
-		cmdline := strings.TrimSpace(
-			strings.ReplaceAll(string(raw), "\x00", " "),
-		)
-		if strings.Contains(cmdline, pattern) {
+		if matchProcArgv(parseProcArgv(raw), pattern) {
 			pids = append(pids, pid)
 		}
 	}
@@ -734,7 +823,10 @@ func findMatchingPIDs(procRoot, pattern string, selfPID int) ([]int, error) {
 }
 
 func findMatchingPIDsViaPgrep(pattern string, selfPID int) []int {
-	out, err := exec.Command("pgrep", "-f", pattern).Output()
+	if pattern == "" {
+		return nil
+	}
+	out, err := exec.Command("pgrep", pgrepArgs(pattern)...).Output()
 	if err != nil {
 		return nil
 	}
@@ -749,41 +841,38 @@ func findMatchingPIDsViaPgrep(pattern string, selfPID int) []int {
 	return pids
 }
 
-// ServiceDescriptor defines a tunx-managed background service.
 type ServiceDescriptor struct {
-	Key     string // short UI/status key (e.g. "xray", "singbox", "snell", "cloudflared", "sub")
-	Label   string // display label for CLI status
-	Unit    string // systemd/openrc service name
-	Pattern string // process cmdline pattern
+	Key     string
+	Label   string
+	Unit    string
+	Pattern string
 }
 
-// ManagedServiceDescriptors returns the canonical list of tunx services for baseDir.
 func ManagedServiceDescriptors(baseDir string) []ServiceDescriptor {
 	return []ServiceDescriptor{
-		{Key: "renew", Label: "cert-renew", Unit: "tunx-renew", Pattern: " renew-daemon " + baseDir},
+		{Key: "renew", Label: "cert-renew", Unit: "tunx-renew", Pattern: renewDaemonPattern(baseDir)},
 		{Key: "xray", Label: "xray", Unit: "xr", Pattern: filepath.Join(baseDir, "xray")},
 		{Key: "singbox", Label: "sing-box", Unit: "sb", Pattern: filepath.Join(baseDir, "sing-box")},
 		{Key: "hysteria2", Label: "hysteria2", Unit: "tunx-hy2", Pattern: filepath.Join(baseDir, "hysteria2")},
 		{Key: "snell", Label: "snell", Unit: "snell", Pattern: filepath.Join(baseDir, "snell-server")},
 		{Key: "naive", Label: "naive", Unit: "tunx-naive", Pattern: filepath.Join(baseDir, "caddy")},
 		{Key: "cloudflared", Label: "cloudflared", Unit: "argo", Pattern: filepath.Join(baseDir, "cloudflared")},
-		{Key: "sub", Label: "sub-server", Unit: "tunx-sub", Pattern: "serve-sub"},
+		{Key: "sub", Label: "sub-server", Unit: "tunx-sub", Pattern: serveSubPattern()},
 	}
 }
 
-// ServiceStatuses checks all managed services in a single /proc pass (0 forks when /proc is available).
 func ServiceStatuses(baseDir string) map[string]bool {
 	descs := ManagedServiceDescriptors(baseDir)
 	statuses := make(map[string]bool, len(descs))
 
 	selfPID := os.Getpid()
-	cmdlines, procErr := readAllProcCmdlines("/proc", selfPID)
+	argvs, procErr := readAllProcArgvs("/proc", selfPID)
 	useSystemd := platform.IsRoot() && hasSystemd()
 
 	for _, d := range descs {
 		if procErr == nil {
-			for _, cmd := range cmdlines {
-				if strings.Contains(cmd, d.Pattern) {
+			for _, argv := range argvs {
+				if matchProcArgv(argv, d.Pattern) {
 					statuses[d.Key] = true
 					break
 				}
@@ -807,12 +896,12 @@ func ServiceStatuses(baseDir string) map[string]bool {
 	return statuses
 }
 
-func readAllProcCmdlines(procRoot string, selfPID int) ([]string, error) {
+func readAllProcArgvs(procRoot string, selfPID int) ([][]string, error) {
 	entries, err := os.ReadDir(procRoot)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]string, 0, len(entries)/4)
+	out := make([][]string, 0, len(entries)/4)
 	for _, entry := range entries {
 		if !entry.IsDir() {
 			continue
@@ -825,12 +914,13 @@ func readAllProcCmdlines(procRoot string, selfPID int) ([]string, error) {
 		if err != nil || len(raw) == 0 {
 			continue
 		}
-		out = append(out, strings.TrimSpace(strings.ReplaceAll(string(raw), "\x00", " ")))
+		if argv := parseProcArgv(raw); len(argv) > 0 {
+			out = append(out, argv)
+		}
 	}
 	return out, nil
 }
 
-// IsServiceRunning checks whether a service or process is currently active.
 func IsServiceRunning(svcName, procPattern string) bool {
 	if procPattern != "" {
 		if pids, err := findMatchingPIDs("/proc", procPattern, os.Getpid()); err == nil {

@@ -41,7 +41,7 @@ func TestSelfUpdateAndRollback(t *testing.T) {
 	var currentSHA string
 	var serveSHA bool
 
-	srv := httptest.NewServer(
+	srv := httptest.NewTLSServer(
 		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			switch r.URL.Path {
 			case "/tunx-linux":
@@ -58,8 +58,8 @@ func TestSelfUpdateAndRollback(t *testing.T) {
 		}),
 	)
 	defer srv.Close()
+	useTestDLClient(t, srv)
 
-	// 1. Missing TUNX_REPO and TUNX_BIN_URL must fail clearly.
 	t.Setenv("TUNX_BIN_URL", "")
 	t.Setenv("TUNX_REPO", "")
 	t.Setenv("TUNX_BIN_SHA256", "")
@@ -70,7 +70,6 @@ func TestSelfUpdateAndRollback(t *testing.T) {
 
 	t.Setenv("TUNX_BIN_URL", srv.URL+"/tunx-linux")
 
-	// 2. Checksum mismatch rejected without modifying targetBin.
 	currentPayload = newBin
 	currentSHA = strings.Repeat("0", 64)
 	serveSHA = true
@@ -85,7 +84,6 @@ func TestSelfUpdateAndRollback(t *testing.T) {
 		t.Fatalf("targetBin modified on checksum mismatch")
 	}
 
-	// 3. Bad binary (fails `version` smoke check) rejected even with valid checksum.
 	currentPayload = badBin
 	currentSHA = sha256Hex(badBin)
 	if updated, err := SelfUpdate(baseDir, targetBin); err == nil || updated {
@@ -99,7 +97,6 @@ func TestSelfUpdateAndRollback(t *testing.T) {
 		t.Fatalf("targetBin modified on smoke check failure")
 	}
 
-	// 4. Valid update via .sha256 sidecar succeeds and saves .previous.
 	currentPayload = newBin
 	currentSHA = sha256Hex(newBin)
 	updated, err := SelfUpdate(baseDir, targetBin)
@@ -120,7 +117,6 @@ func TestSelfUpdateAndRollback(t *testing.T) {
 		t.Fatalf("targetBin.previous = %q, want %q", got, oldBin)
 	}
 
-	// 5. Re-running with identical binary is a no-op and preserves .previous.
 	updated, err = SelfUpdate(baseDir, targetBin)
 	if err != nil {
 		t.Fatalf("second SelfUpdate failed: %v", err)
@@ -136,7 +132,6 @@ func TestSelfUpdateAndRollback(t *testing.T) {
 		t.Fatalf("targetBin.previous overwritten on no-op update")
 	}
 
-	// 6. SelfRollback restores oldBin.
 	if err := SelfRollback(baseDir, targetBin); err != nil {
 		t.Fatalf("SelfRollback failed: %v", err)
 	}
@@ -144,12 +139,10 @@ func TestSelfUpdateAndRollback(t *testing.T) {
 		t.Fatalf("after rollback targetBin = %q, want %q", got, oldBin)
 	}
 
-	// 7. SelfRollback fails when .previous no longer exists.
 	if err := SelfRollback(baseDir, targetBin); err == nil {
 		t.Fatal("expected SelfRollback to fail when .previous is missing")
 	}
 
-	// 8. SelfRollback rejects a broken .previous binary without clobbering targetBin.
 	if err := os.WriteFile(targetBin+".previous", badBin, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -168,7 +161,6 @@ func TestBackupDeployment(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Files that should be included.
 	mustWrite := func(rel, content string) {
 		t.Helper()
 		p := filepath.Join(baseDir, rel)
@@ -182,7 +174,6 @@ func TestBackupDeployment(t *testing.T) {
 	mustWrite("tunx.json", `{"ok":true}`)
 	mustWrite("sub/nodes.txt", "vless://example")
 
-	// Transient files and directories that must be excluded.
 	mustWrite("ui-login-123.txt", "temporary token")
 	mustWrite("xr.pid", "12345")
 	mustWrite(".tunx.lock", "")
@@ -206,13 +197,11 @@ func TestBackupDeployment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Windows does not model POSIX permission bits; the mode is only
-	// meaningful on the Unix hosts tunx deploys to.
+
 	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
 		t.Fatalf("archive mode = %o, want 0600", info.Mode().Perm())
 	}
 
-	// Inspect tar.gz entries.
 	f, err := os.Open(archivePath)
 	if err != nil {
 		t.Fatal(err)

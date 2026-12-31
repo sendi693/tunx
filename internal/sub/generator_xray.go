@@ -8,8 +8,6 @@ import (
 	"tunx/internal/xray"
 )
 
-// addXray emits the Xray-core protocols. The call order is the node order in
-// every generated profile, so it must stay in sync with the release notes.
 func (out *nodeOutputs) addXray(p buildParams) {
 	out.addXrayReality(p.cfg, p.xrKeys, p.serverIP, p.host, p.prefix, p.encVal)
 	out.addXrayArgoCandidates(
@@ -41,7 +39,6 @@ func (out *nodeOutputs) addXray(p buildParams) {
 	out.addXrayTrojanReality(p.cfg, p.xrKeys, p.serverIP, p.host, p.prefix)
 }
 
-// addXrayReality covers VLESS-TCP-Reality and VLESS-XHTTP-Reality.
 func (out *nodeOutputs) addXrayReality(
 	cfg *config.Config,
 	xrKeys *xray.Keys,
@@ -83,9 +80,8 @@ func (out *nodeOutputs) addXrayReality(
 			},
 		})
 		out.clashNames = append(out.clashNames, name)
-		// sing-box 1.14 has no VLESS Encryption option; exporting a plaintext
-		// outbound against an encrypted inbound produces a broken node.
-		if vlessEncryptionValue(encVal) == "" {
+
+		if !cfg.VLESSEnc && vlessEncryptionValue(encVal) == "" {
 			out.sbOutbounds = append(out.sbOutbounds, sbOutbound{
 				Type:       "vless",
 				Tag:        name,
@@ -129,9 +125,6 @@ func (out *nodeOutputs) addXrayReality(
 	}
 }
 
-// addXrayArgoCandidates covers the transports Argo can tunnel: VLESS-XHTTP and
-// VLESS-WS. Their direct node is skipped when the same transport is exported
-// through Argo, because the tunnel node replaces it.
 func (out *nodeOutputs) addXrayArgoCandidates(
 	cfg *config.Config,
 	serverIP, host, prefix, encVal, argoProto string,
@@ -183,7 +176,6 @@ func (out *nodeOutputs) addXrayArgoCandidates(
 	}
 }
 
-// addXrayTLS covers the self-signed TLS variants (XHTTP h3/h2, WS-TLS).
 func (out *nodeOutputs) addXrayTLS(
 	cfg *config.Config,
 	serverIP, host, prefix, encVal, hexPin, tlsSNI string,
@@ -276,7 +268,6 @@ func xrayTLSQuery(hexPin, tlsSNI string) string {
 	return query
 }
 
-// addXrayGRPCReality covers VLESS-gRPC-Reality.
 func (out *nodeOutputs) addXrayGRPCReality(
 	cfg *config.Config,
 	xrKeys *xray.Keys,
@@ -324,7 +315,6 @@ func (out *nodeOutputs) addXrayGRPCReality(
 	out.clashNames = append(out.clashNames, name)
 }
 
-// addXrayHTTPUpgrade covers VLESS-HTTPUpgrade.
 func (out *nodeOutputs) addXrayHTTPUpgrade(
 	cfg *config.Config,
 	host, prefix, encVal string,
@@ -348,7 +338,6 @@ func (out *nodeOutputs) addXrayHTTPUpgrade(
 	out.srLinks = append(out.srLinks, link)
 }
 
-// addXrayTrojanReality covers Trojan-TCP-Reality.
 func (out *nodeOutputs) addXrayTrojanReality(
 	cfg *config.Config,
 	xrKeys *xray.Keys,

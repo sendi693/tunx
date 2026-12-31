@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -11,6 +12,8 @@ import (
 
 	"tunx/internal/config"
 )
+
+var systemBashCompletionPath = "/etc/bash_completion.d/tunx"
 
 func newCompletionCmd(root *cobra.Command) *cobra.Command {
 	cmd := &cobra.Command{
@@ -116,9 +119,7 @@ func completionScript(root *cobra.Command, shell string) (string, error) {
 	case "bash":
 		err = root.GenBashCompletionV2(&buf, true)
 		if err == nil {
-			// Cobra's fallback init hook still depends on bash-completion's
-			// _get_comp_words_by_ref. Replace it with a self-contained version
-			// so completion also works on minimal shells (e.g. Git Bash).
+
 			script := strings.Replace(buf.String(), bashInitFunc, bashInitFallback, 1)
 			buf.Reset()
 			buf.WriteString(script)
@@ -157,7 +158,7 @@ func installCompletion(root *cobra.Command, shell, baseDir, homeDir string) (rcP
 		if err := config.WriteFileAtomic(scriptPath, []byte(script), 0o644); err != nil {
 			return "", "", false, fmt.Errorf("write %s: %w", scriptPath, err)
 		}
-		// Also install to /etc/bash_completion.d/tunx when writable (e.g. root).
+
 		if info, statErr := os.Stat("/etc/bash_completion.d"); statErr == nil && info.IsDir() {
 			_ = os.WriteFile("/etc/bash_completion.d/tunx", []byte(script), 0o644)
 		}
@@ -206,9 +207,6 @@ func installCompletion(root *cobra.Command, shell, baseDir, homeDir string) (rcP
 	}
 }
 
-// autoInstallCompletion best-effort syncs shell completion for the current
-// shell without failing the calling command. Nothing is printed when the
-// installed script and rc hook are already up to date.
 func autoInstallCompletion(root *cobra.Command) {
 	shell := filepath.Base(strings.TrimSpace(os.Getenv("SHELL")))
 	if shell != "bash" && shell != "zsh" && shell != "fish" {
@@ -253,4 +251,68 @@ func ensureLineInFile(path, line string) error {
 	b.WriteString(line)
 	b.WriteByte('\n')
 	return os.WriteFile(path, []byte(b.String()), 0o644)
+}
+
+func removeCompletions(homeDir, systemBashPath string) {
+	if systemBashPath != "" {
+		if err := os.Remove(systemBashPath); err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, os.ErrPermission) {
+			fmt.Fprintf(os.Stderr, "[WARN] Failed to remove %s: %v\n", systemBashPath, err)
+		}
+	}
+	if homeDir == "" {
+		return
+	}
+	fishPath := filepath.Join(homeDir, ".config", "fish", "completions", "tunx.fish")
+	if err := os.Remove(fishPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		fmt.Fprintf(os.Stderr, "[WARN] Failed to remove %s: %v\n", fishPath, err)
+	}
+	for _, rcName := range []string{".bashrc", ".zshrc"} {
+		rcPath := filepath.Join(homeDir, rcName)
+		if err := removeCompletionBlockFromFile(rcPath); err != nil {
+			fmt.Fprintf(os.Stderr, "[WARN] Failed to clean %s: %v\n", rcPath, err)
+		}
+	}
+}
+
+func removeCompletionBlockFromFile(path string) error {
+	info, err := os.Stat(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	existing, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	updated, changed := stripCompletionBlock(string(existing))
+	if !changed {
+		return nil
+	}
+	return os.WriteFile(path, []byte(updated), info.Mode().Perm())
+}
+
+func stripCompletionBlock(content string) (string, bool) {
+	lines := strings.SplitAfter(content, "\n")
+	var out strings.Builder
+	changed := false
+	for i := 0; i < len(lines); i++ {
+		if strings.TrimSpace(lines[i]) == "# tunx shell completion" {
+			changed = true
+			if i+1 < len(lines) && isTunxCompletionHookLine(lines[i+1]) {
+				i++
+			}
+			continue
+		}
+		out.WriteString(lines[i])
+	}
+	return out.String(), changed
+}
+
+func isTunxCompletionHookLine(line string) bool {
+	s := strings.TrimSpace(line)
+	return strings.Contains(s, "completion.bash") ||
+		strings.Contains(s, "completion.zsh") ||
+		(strings.Contains(s, "source") && strings.Contains(s, "tunx"))
 }

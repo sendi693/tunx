@@ -16,7 +16,6 @@ import (
 
 const defaultRegURL = "https://api.cloudflareclient.com/v0a2158/reg"
 
-// Credentials holds the WireGuard credentials returned by Cloudflare WARP registration.
 type Credentials struct {
 	PrivateKey string
 	IPv6       string
@@ -45,7 +44,6 @@ type regResponse struct {
 	} `json:"config"`
 }
 
-// Register creates a free Cloudflare WARP WireGuard account using a fresh X25519 keypair.
 func Register(ctx context.Context) (*Credentials, error) {
 	return registerWithEndpoint(
 		ctx,

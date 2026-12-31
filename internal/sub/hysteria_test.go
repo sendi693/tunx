@@ -17,8 +17,6 @@ import (
 	"tunx/internal/hysteria"
 )
 
-// Exercise the generated proxy with only loopback sockets. The destination
-// is deliberately rejected by the server ACL after QUIC authentication.
 func TestMihomoNativeHY2(t *testing.T) {
 	hy, mihomo := os.Getenv("TUNX_TEST_HYSTERIA2"), os.Getenv("TUNX_TEST_MIHOMO")
 	if hy == "" || mihomo == "" {

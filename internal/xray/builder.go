@@ -24,7 +24,6 @@ type Keys struct {
 	Encryption string
 }
 
-// EnsureKeys generates or loads X25519 Reality keys (pure Go) and VLESS encryption keys.
 func EnsureKeys(cfg *config.Config, xrayBin string) (*Keys, error) {
 	kdir := filepath.Join(cfg.BaseDir, "xrk")
 	if err := os.MkdirAll(kdir, 0o700); err != nil {
@@ -104,7 +103,6 @@ func EnsureKeys(cfg *config.Config, xrayBin string) (*Keys, error) {
 	return k, nil
 }
 
-// BuildConfig constructs a spec-compliant Xray-core configuration.
 func BuildConfig(cfg *config.Config, keys *Keys, certFile, keyFile string) *Config {
 	inbounds := []Inbound{}
 	argoProto, _ := config.NormalizeArgoProto(cfg.ArgoProto)
@@ -267,7 +265,6 @@ func BuildConfig(cfg *config.Config, keys *Keys, certFile, keyFile string) *Conf
 	}
 }
 
-// WriteConfig serializes xr.json cleanly with indentation.
 func WriteConfig(cfg *config.Config, keys *Keys, certFile, keyFile string) (string, error) {
 	data, err := json.MarshalIndent(BuildConfig(cfg, keys, certFile, keyFile), "", "  ")
 	if err != nil {

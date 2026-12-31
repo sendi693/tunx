@@ -182,7 +182,6 @@ func TestBuildConfigAllProtocolsAndWarp(t *testing.T) {
 		)
 	}
 
-	// Verify VMess alterId=0 is present in JSON while non-VMess users omit alterId.
 	var rawDoc map[string]any
 	if err := json.Unmarshal(raw, &rawDoc); err != nil {
 		t.Fatalf("unmarshal raw map failed: %v", err)
@@ -201,7 +200,6 @@ func TestBuildConfigAllProtocolsAndWarp(t *testing.T) {
 		}
 	}
 
-	// Verify ShadowTLS without standalone SSPT emits internal ss-2022-st detour without listen/listen_port.
 	cfg.Ports = map[config.ProtoKey]int{config.ProtoSTPT: 10011}
 	stDoc := BuildConfig(cfg, keys, "/tmp/cert.crt", "/tmp/private.key")
 	if len(stDoc.Inbounds) != 2 {

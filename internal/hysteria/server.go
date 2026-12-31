@@ -1,4 +1,3 @@
-// Package hysteria builds server profiles for the official Hysteria 2 CLI.
 package hysteria
 
 import (
@@ -14,7 +13,6 @@ import (
 	"tunx/internal/config"
 )
 
-// Bridge is only used when the existing sing-box WARP policy is enabled.
 type Bridge struct {
 	Port     int
 	Password string
@@ -62,7 +60,7 @@ func BuildConfig(cfg *config.Config, cert, key string, bridge *Bridge) ([]byte, 
 		"tls":                   map[string]string{"cert": cert, "key": key},
 		"auth":                  map[string]string{"type": "password", "password": pass},
 		"ignoreClientBandwidth": true,
-		// Keep stream and connection credit at the upstream 2:5 ratio.
+
 		"quic": map[string]int{
 			"initStreamReceiveWindow": 26843545,
 			"maxStreamReceiveWindow":  26843545,
@@ -75,7 +73,15 @@ func BuildConfig(cfg *config.Config, cert, key string, bridge *Bridge) ([]byte, 
 	if cfg.HY2Obfs != "" {
 		doc["obfs"] = map[string]any{"type": "salamander", "salamander": map[string]string{"password": cfg.HY2Obfs}}
 	}
-	host := certificateServerName(cert, cfg.RealitySNI)
+	var host string
+	if cfg.ACME != nil || strings.TrimSpace(cfg.TLSCert) != "" {
+		host = strings.TrimSpace(cfg.RealitySNI)
+		if host == "" || (cfg.ACME != nil && strings.EqualFold(host, strings.TrimSpace(cfg.ACME.Domain))) {
+			host = "apple.com"
+		}
+	} else {
+		host = certificateServerName(cert, cfg.RealitySNI)
+	}
 	if host != "" {
 		doc["masquerade"] = map[string]any{"type": "proxy", "proxy": map[string]any{"url": "https://" + host, "rewriteHost": true}}
 	} else {
@@ -98,8 +104,6 @@ func BuildConfig(cfg *config.Config, cert, key string, bridge *Bridge) ([]byte, 
 	return yaml.Marshal(doc)
 }
 
-// certificateServerName picks a concrete hostname covered by the served TLS
-// certificate so the HTTP/3 masquerade matches the certificate identity.
 func certificateServerName(certPath, fallback string) string {
 	fallback = strings.TrimSpace(fallback)
 	raw, err := os.ReadFile(certPath)

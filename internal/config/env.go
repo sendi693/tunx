@@ -14,35 +14,34 @@ import (
 	"tunx/internal/platform"
 )
 
-// ProtoKey identifies a supported protocol environment variable.
 type ProtoKey string
 
 const (
-	ProtoVLPT ProtoKey = "vlpt" // VLESS-TCP-Reality-ENC
-	ProtoXHPT ProtoKey = "xhpt" // VLESS-XHTTP-Reality-ENC
-	ProtoVXPT ProtoKey = "vxpt" // VLESS-XHTTP-ENC
-	ProtoVWPT ProtoKey = "vwpt" // VLESS-WS-ENC
-	ProtoXUPT ProtoKey = "xupt" // VLESS-XHTTP-TLS-UDP
-	ProtoXCPT ProtoKey = "xcpt" // VLESS-XHTTP-TLS-TCP/UDP
-	ProtoVWST ProtoKey = "vwst" // VLESS-WS-TLS
-	ProtoVGRT ProtoKey = "vgrt" // VLESS-gRPC-Reality
-	ProtoVHPT ProtoKey = "vhpt" // VLESS-HTTPUpgrade
-	ProtoTRRP ProtoKey = "trrp" // Trojan-TCP-Reality
+	ProtoVLPT ProtoKey = "vlpt"
+	ProtoXHPT ProtoKey = "xhpt"
+	ProtoVXPT ProtoKey = "vxpt"
+	ProtoVWPT ProtoKey = "vwpt"
+	ProtoXUPT ProtoKey = "xupt"
+	ProtoXCPT ProtoKey = "xcpt"
+	ProtoVWST ProtoKey = "vwst"
+	ProtoVGRT ProtoKey = "vgrt"
+	ProtoVHPT ProtoKey = "vhpt"
+	ProtoTRRP ProtoKey = "trrp"
 
-	ProtoVMPT ProtoKey = "vmpt" // VMess-WS
-	ProtoVMST ProtoKey = "vmst" // VMess-WS-TLS
-	ProtoTRPT ProtoKey = "trpt" // Trojan-TCP-TLS
-	ProtoHYPT ProtoKey = "hypt" // Hysteria2
-	ProtoTUPT ProtoKey = "tupt" // TUIC
-	ProtoANPT ProtoKey = "anpt" // AnyTLS
-	ProtoARPT ProtoKey = "arpt" // Any-Reality
-	ProtoNVPT ProtoKey = "nvpt" // NaiveProxy
-	ProtoSTPT ProtoKey = "stpt" // ShadowTLS v3 + SS2022
-	ProtoSSPT ProtoKey = "sspt" // Shadowsocks-2022
-	ProtoSOPT ProtoKey = "sopt" // SOCKS5
-	ProtoMXPT ProtoKey = "mxpt" // Mixed (SOCKS5 + HTTP)
-	ProtoHTPT ProtoKey = "htpt" // HTTP Proxy
-	ProtoSNPT ProtoKey = "snpt" // Snell v6
+	ProtoVMPT ProtoKey = "vmpt"
+	ProtoVMST ProtoKey = "vmst"
+	ProtoTRPT ProtoKey = "trpt"
+	ProtoHYPT ProtoKey = "hypt"
+	ProtoTUPT ProtoKey = "tupt"
+	ProtoANPT ProtoKey = "anpt"
+	ProtoARPT ProtoKey = "arpt"
+	ProtoNVPT ProtoKey = "nvpt"
+	ProtoSTPT ProtoKey = "stpt"
+	ProtoSSPT ProtoKey = "sspt"
+	ProtoSOPT ProtoKey = "sopt"
+	ProtoMXPT ProtoKey = "mxpt"
+	ProtoHTPT ProtoKey = "htpt"
+	ProtoSNPT ProtoKey = "snpt"
 
 	DefaultSnellMode      = "default"
 	DefaultSnellDNSIPPref = "default"
@@ -51,17 +50,15 @@ const (
 	DefaultHY2HopSeconds  = 60
 )
 
-// WarpPolicy describes how Sing-box and Xray route outbound traffic.
 type WarpPolicy struct {
 	SingboxEnabled bool
-	SingboxIPs     []string // e.g. ["0.0.0.0/0", "::/0"]
-	SingboxStrat   string   // prefer_ipv4 | prefer_ipv6 | ipv4_only | ipv6_only
+	SingboxIPs     []string
+	SingboxStrat   string
 	XrayEnabled    bool
 	XrayIPs        []string
-	XrayStrat      string // ForceIPv4 | ForceIPv6 | ForceIPv6v4
+	XrayStrat      string
 }
 
-// Config holds all parsed and persisted runtime settings for tunx.
 type Config struct {
 	BaseDir string
 	SubDir  string
@@ -78,43 +75,36 @@ type Config struct {
 	HYJumpPort      string
 	HY2Obfs         string
 	NamePrefix      string
-	IPExport        string // "", "4", "6"
+	IPExport        string
 	OpenPorts       bool
 	VLESSEnc        bool
 	BlockPrivate    bool
 	HY2BlockPrivate bool
 	HY2Realtime     bool
 
-	// Subscription server
 	SubEnabled bool
 	SubID      string
 	SubPort    int
 
-	// Argo tunnel
-	ArgoProto  string // vmpt | vwpt | vxpt
+	ArgoProto  string
 	ArgoUDP    bool
 	ArgoDomain string
 	ArgoToken  string
 
-	// WARP
 	WarpRaw    string
 	WarpPolicy WarpPolicy
 	WarpPriv   string
 	WarpV6     string
 	WarpRes    []int
 
-	// Snell v6
-	SnellMode      string // default | unshaped | unsafe-raw
-	SnellDNSIPPref string // default | prefer-ipv4 | prefer-ipv6 | ipv4-only | ipv6-only
+	SnellMode      string
+	SnellDNSIPPref string
 
-	// Enabled protocol ports (0 means disabled; allocated if enabled with empty value)
 	Ports     map[ProtoKey]int
 	Passwords map[ProtoKey]string
 	Usernames map[ProtoKey]string
 }
 
-// CertPath returns the configured custom TLS certificate path, or the default
-// self-signed certificate path under BaseDir.
 func (c *Config) CertPath() string {
 	if c != nil && c.ACME != nil {
 		return filepath.Join(c.BaseDir, "managed-"+c.ACME.Domain+".crt")
@@ -128,8 +118,6 @@ func (c *Config) CertPath() string {
 	return filepath.Join(c.BaseDir, "cert.crt")
 }
 
-// KeyPath returns the configured custom TLS private key path, or the default
-// self-signed key path under BaseDir.
 func (c *Config) KeyPath() string {
 	if c != nil && c.ACME != nil {
 		return filepath.Join(c.BaseDir, "managed-"+c.ACME.Domain+".key")
@@ -143,9 +131,6 @@ func (c *Config) KeyPath() string {
 	return filepath.Join(c.BaseDir, "private.key")
 }
 
-// EffectiveHY2JumpPorts returns the active Hysteria2 port-hopping specification.
-// When Hysteria2 is enabled and no explicit range or opt-out ("off"/"none"/"-")
-// is set, it defaults to DefaultHY2JumpPorts ("20000:30000").
 func EffectiveHY2JumpPorts(c *Config) string {
 	if c == nil || c.Ports[ProtoHYPT] <= 0 {
 		return ""
@@ -171,18 +156,14 @@ func formatPortRanges(raw, oldSep, newSep string) []string {
 	return out
 }
 
-// FormatSingboxPortRanges converts a tunx port-hopping spec into sing-box server_ports entries.
 func FormatSingboxPortRanges(raw string) []string {
 	return formatPortRanges(raw, "-", ":")
 }
 
-// FormatDashPortRanges converts a tunx port-hopping spec into dash-delimited port range entries.
 func FormatDashPortRanges(raw string) []string {
 	return formatPortRanges(raw, ":", "-")
 }
 
-// NormalizeArgoProto maps CLI/env Argo target names to internal ProtoKey values ("vwpt", "vmpt", "vxpt"),
-// returning "" when disabled ("off", "none", "-") or empty, or an error for unsupported targets.
 func NormalizeArgoProto(raw string) (string, error) {
 	v := strings.ToLower(strings.TrimSpace(raw))
 	switch v {
@@ -202,8 +183,6 @@ func NormalizeArgoProto(raw string) (string, error) {
 	}
 }
 
-// NormalizeSnellMode validates and normalizes the Snell v6 transport mode.
-// Empty input defaults to "default".
 func NormalizeSnellMode(raw string) (string, error) {
 	v := strings.ToLower(strings.TrimSpace(raw))
 	switch v {
@@ -219,8 +198,6 @@ func NormalizeSnellMode(raw string) (string, error) {
 	}
 }
 
-// NormalizeSnellDNSIPPref validates and normalizes the Snell v6 dns-ip-preference setting.
-// Empty input defaults to "default".
 func NormalizeSnellDNSIPPref(raw string) (string, error) {
 	v := strings.ToLower(strings.TrimSpace(raw))
 	switch v {
@@ -236,7 +213,6 @@ func NormalizeSnellDNSIPPref(raw string) (string, error) {
 	}
 }
 
-// BaseDir resolves the deployment directory without creating it.
 func BaseDir() (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil || home == "" {
@@ -249,7 +225,6 @@ func BaseDir() (string, error) {
 	return filepath.Join(home, ".tunx"), nil
 }
 
-// InitializeFromEnv loads settings and prepares the files needed by deployment.
 func InitializeFromEnv() (*Config, error) {
 	baseDir, err := BaseDir()
 	if err != nil {
@@ -349,6 +324,14 @@ func InitializeFromEnv() (*Config, error) {
 		return nil, err
 	}
 
+	if cfg.ArgoProto != "" {
+		argoProto, err := NormalizeArgoProto(cfg.ArgoProto)
+		if err != nil {
+			return nil, err
+		}
+		cfg.ArgoProto = argoProto
+	}
+
 	if cfg.SnellMode != "" {
 		mode, err := NormalizeSnellMode(cfg.SnellMode)
 		if err != nil {
@@ -369,6 +352,18 @@ func InitializeFromEnv() (*Config, error) {
 		!cfg.WarpPolicy.XrayEnabled {
 		return nil, fmt.Errorf("unsupported warp mode %q", cfg.WarpRaw)
 	}
+	if cfg.WarpPriv != "" {
+		rawRes := firstNonEmpty(
+			os.Getenv("warp_res"),
+			readFileTrim(filepath.Join(baseDir, "warp_res")),
+		)
+		if rawRes != "" {
+			cfg.WarpRes, err = parseWarpReserved(rawRes)
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
 	if (cfg.WarpPolicy.SingboxEnabled || cfg.WarpPolicy.XrayEnabled) &&
 		cfg.WarpPriv != "" {
 		warpV6 := net.ParseIP(cfg.WarpV6)
@@ -377,13 +372,10 @@ func InitializeFromEnv() (*Config, error) {
 				"warp_v6 must be an IPv6 address without a prefix",
 			)
 		}
-		rawRes := firstNonEmpty(
-			os.Getenv("warp_res"),
-			readFileTrim(filepath.Join(baseDir, "warp_res")),
-		)
-		cfg.WarpRes, err = parseWarpReserved(rawRes)
-		if err != nil {
-			return nil, err
+		if len(cfg.WarpRes) != 3 {
+			return nil, fmt.Errorf(
+				"warp_res must contain three comma-separated bytes",
+			)
 		}
 	}
 	if cfg.RealitySNI != "" {
@@ -402,9 +394,6 @@ func InitializeFromEnv() (*Config, error) {
 	return cfg, nil
 }
 
-// ResolveHY2Obfs expands the literal "auto" Hysteria2 obfuscation setting into a
-// random persisted secret. Existing non-"auto" values are preserved verbatim so
-// deployments keep their current credentials.
 func (c *Config) ResolveHY2Obfs() error {
 	if c == nil {
 		return nil
@@ -458,8 +447,79 @@ func validSNIHostname(name string) bool {
 	return true
 }
 
-// ValidateConfig verifies port bounds, port uniqueness, and rejects control characters
-// or unsupported enum values in runtime configuration.
+func ValidateSubID(id string) error {
+	if strings.TrimSpace(id) == "" {
+		return fmt.Errorf("subscription token (subid) must not be empty")
+	}
+	if strings.ContainsAny(id, "/\\\r\n\x00") ||
+		strings.Contains(id, "..") ||
+		id == "." ||
+		!filepath.IsLocal(id) ||
+		filepath.Base(id) != id {
+		return fmt.Errorf("invalid subscription token %q: must be a single safe path segment", id)
+	}
+	return nil
+}
+
+type portRange struct {
+	start int
+	end   int
+}
+
+func parsePortStrict(s string) (int, error) {
+	if s == "" {
+		return 0, fmt.Errorf("empty port")
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return 0, fmt.Errorf("invalid port %q", s)
+		}
+	}
+	p, err := strconv.Atoi(s)
+	if err != nil || p < 1 || p > 65535 {
+		return 0, fmt.Errorf("invalid port %q", s)
+	}
+	return p, nil
+}
+
+func parseHY2JumpPortRanges(raw string) ([]portRange, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil, nil
+	}
+	switch strings.ToLower(trimmed) {
+	case "off", "none", "-", "false", "0":
+		return nil, nil
+	}
+	fields := strings.Fields(strings.ReplaceAll(trimmed, ",", " "))
+	if len(fields) == 0 {
+		return nil, fmt.Errorf("invalid hy2_jump_ports %q", raw)
+	}
+	ranges := make([]portRange, 0, len(fields))
+	for _, f := range fields {
+		norm := strings.ReplaceAll(f, "-", ":")
+		if strings.Contains(norm, ":") {
+			parts := strings.Split(norm, ":")
+			if len(parts) != 2 {
+				return nil, fmt.Errorf("invalid hy2_jump_ports range %q", f)
+			}
+			start, err1 := parsePortStrict(parts[0])
+			end, err2 := parsePortStrict(parts[1])
+			if err1 != nil || err2 != nil || start > end {
+				return nil, fmt.Errorf("invalid hy2_jump_ports range %q", f)
+			}
+			ranges = append(ranges, portRange{start: start, end: end})
+			continue
+		}
+		p, err := parsePortStrict(norm)
+		if err != nil {
+			return nil, fmt.Errorf("invalid hy2_jump_ports port %q", f)
+		}
+		ranges = append(ranges, portRange{start: p, end: p})
+	}
+	return ranges, nil
+}
+
 func ValidateConfig(c *Config) error {
 	if c == nil {
 		return fmt.Errorf("config must not be nil")
@@ -496,6 +556,30 @@ func ValidateConfig(c *Config) error {
 	if c.WarpRaw != "" && !c.WarpPolicy.SingboxEnabled && !c.WarpPolicy.XrayEnabled {
 		return fmt.Errorf("unsupported warp mode %q", c.WarpRaw)
 	}
+	if (c.WarpPolicy.SingboxEnabled || c.WarpPolicy.XrayEnabled) && c.WarpPriv != "" {
+		warpV6 := net.ParseIP(c.WarpV6)
+		if warpV6 == nil || warpV6.To4() != nil {
+			return fmt.Errorf("warp_v6 must be an IPv6 address without a prefix")
+		}
+	}
+	argoProto, err := NormalizeArgoProto(c.ArgoProto)
+	if err != nil {
+		return err
+	}
+	if !c.VLESSEnc {
+		if c.Ports[ProtoVHPT] > 0 {
+			return fmt.Errorf("vless-httpupgrade (vhpt) requires vless_enc because it has no outer TLS/REALITY layer")
+		}
+		if c.Ports[ProtoVWPT] > 0 && argoProto != string(ProtoVWPT) {
+			return fmt.Errorf("vless-ws (vwpt) without Argo tunnel requires vless_enc because it has no outer TLS/REALITY layer")
+		}
+		if c.Ports[ProtoVXPT] > 0 && argoProto != string(ProtoVXPT) {
+			return fmt.Errorf("vless-xhttp (vxpt) without Argo tunnel requires vless_enc because it has no outer TLS/REALITY layer")
+		}
+	}
+	if _, err := parseHY2JumpPortRanges(c.HYJumpPort); err != nil {
+		return err
+	}
 	usedPorts := make(map[int]string, len(c.Ports)+1)
 	for _, s := range AllProtocolSpecs {
 		k := s.Key
@@ -511,19 +595,44 @@ func ValidateConfig(c *Config) error {
 		}
 		usedPorts[p] = string(k)
 	}
+	if jump := EffectiveHY2JumpPorts(c); jump != "" {
+		ranges, err := parseHY2JumpPortRanges(jump)
+		if err != nil {
+			return err
+		}
+		for _, k := range []ProtoKey{ProtoTUPT, ProtoXUPT} {
+			p := c.Ports[k]
+			if p <= 0 {
+				continue
+			}
+			for _, r := range ranges {
+				if p >= r.start && p <= r.end {
+					return fmt.Errorf(
+						"hy2_jump_ports range %d:%d overlaps with UDP protocol %s port %d",
+						r.start, r.end, k, p,
+					)
+				}
+			}
+		}
+	}
 	if c.SubEnabled {
+		if err := ValidateSubID(c.SubID); err != nil {
+			return err
+		}
 		if c.SubPort < 1 || c.SubPort > 65535 {
 			return fmt.Errorf("invalid subscription port %d", c.SubPort)
 		}
 		if prev, dup := usedPorts[c.SubPort]; dup {
 			return fmt.Errorf("subscription port %d conflicts with protocol %s", c.SubPort, prev)
 		}
+	} else if c.SubID != "" {
+		if err := ValidateSubID(c.SubID); err != nil {
+			return err
+		}
 	}
 	return nil
 }
 
-// ParseWarpPolicy maps the 15 WARP routing modes into explicit Sing-box & Xray policies.
-// Modes are compositions of s[4|6] (Sing-box) and/or x[4|6] (Xray) in either order.
 func ParseWarpPolicy(mode string) WarpPolicy {
 	all := []string{"0.0.0.0/0", "::/0"}
 	v4 := []string{"0.0.0.0/0"}
@@ -600,7 +709,6 @@ func parseWarpReserved(raw string) ([]int, error) {
 	return reserved, nil
 }
 
-// SaveWarpCredentials persists WARP WireGuard credentials under baseDir with 0600 permissions.
 func SaveWarpCredentials(baseDir, priv, v6 string, res []int) error {
 	if err := WriteFileAtomic(filepath.Join(baseDir, "warp_priv"), []byte(strings.TrimSpace(priv)+"\n"), 0o600); err != nil {
 		return err
@@ -658,7 +766,7 @@ func ensurePortAvoiding(baseDir, fileName, raw string, used map[int]bool) (int, 
 	}
 	if existing := readFileTrim(portFile); existing != "" {
 		if p, err := strconv.Atoi(existing); err == nil && p >= 1 &&
-			p <= 65535 {
+			p <= 65535 && (used == nil || !used[p]) {
 			return p, nil
 		}
 	}
@@ -704,7 +812,6 @@ func ensureSecret(
 	return val, nil
 }
 
-// GenerateUUIDv4 creates a random RFC 4122 v4 UUID.
 func GenerateUUIDv4() (string, error) {
 	var b [16]byte
 	if _, err := rand.Read(b[:]); err != nil {

@@ -13,7 +13,7 @@ func TestEnsureKeysPureGoX25519(t *testing.T) {
 		BaseDir: t.TempDir(),
 		Ports:   map[config.ProtoKey]int{config.ProtoVLPT: 443},
 	}
-	// Empty xrayBin proves no external binary is invoked for Reality keygen.
+
 	keys, err := EnsureKeys(cfg, "")
 	if err != nil {
 		t.Fatalf("EnsureKeys failed: %v", err)
@@ -24,7 +24,7 @@ func TestEnsureKeysPureGoX25519(t *testing.T) {
 	if len(keys.ShortID) != 16 {
 		t.Fatalf("expected 16-char hex short ID, got %q", keys.ShortID)
 	}
-	// Second call must return identical persisted keys.
+
 	keys2, err := EnsureKeys(cfg, "")
 	if err != nil {
 		t.Fatalf("second EnsureKeys failed: %v", err)

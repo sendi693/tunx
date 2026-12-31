@@ -177,7 +177,6 @@ func TestInstallCompletionBashIdempotent(t *testing.T) {
 		t.Fatalf("completion script missing tunx reference")
 	}
 
-	// Second call must not duplicate the hook line in .bashrc.
 	if _, _, changed, err := installCompletion(root, "bash", baseDir, homeDir); err != nil {
 		t.Fatalf("installCompletion #2 failed: %v", err)
 	} else if changed {
@@ -188,7 +187,7 @@ func TestInstallCompletionBashIdempotent(t *testing.T) {
 		t.Fatalf("read %s: %v", rcPath, err)
 	}
 	if count := strings.Count(string(rcBytes), "completion.bash"); count != 2 {
-		// Hook line mentions scriptPath twice: [ -f "..." ] && source "..."
+
 		t.Fatalf(".bashrc hook duplicated or missing (occurrences=%d):\n%s", count, string(rcBytes))
 	}
 }
@@ -210,4 +209,71 @@ func TestAutoInstallCompletionBash(t *testing.T) {
 	if err != nil || !strings.Contains(string(rc), "completion.bash") {
 		t.Fatalf("expected bashrc hook, err=%v content=%q", err, string(rc))
 	}
+}
+
+func TestRemoveCompletionsCleansAllArtifactsAndPreservesUserLines(t *testing.T) {
+	root := newRootCmd()
+	homeDir := t.TempDir()
+	baseDir := filepath.Join(homeDir, ".tunx")
+
+	bashrc := filepath.Join(homeDir, ".bashrc")
+	zshrc := filepath.Join(homeDir, ".zshrc")
+	if err := os.WriteFile(bashrc, []byte("export EDITOR=vim\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(zshrc, []byte("setopt autocd\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, _, _, err := installCompletion(root, "bash", baseDir, homeDir); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := installCompletion(root, "zsh", baseDir, homeDir); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := installCompletion(root, "fish", baseDir, homeDir); err != nil {
+		t.Fatal(err)
+	}
+
+	f, err := os.OpenFile(bashrc, os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = f.WriteString("alias ll='ls -la'\n")
+	_ = f.Close()
+
+	fakeSysPath := filepath.Join(t.TempDir(), "tunx")
+	if err := os.WriteFile(fakeSysPath, []byte("# system completion\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	removeCompletions(homeDir, fakeSysPath)
+
+	if _, err := os.Stat(fakeSysPath); !os.IsNotExist(err) {
+		t.Fatalf("expected system bash completion to be removed, err=%v", err)
+	}
+	fishPath := filepath.Join(homeDir, ".config", "fish", "completions", "tunx.fish")
+	if _, err := os.Stat(fishPath); !os.IsNotExist(err) {
+		t.Fatalf("expected fish completion to be removed, err=%v", err)
+	}
+
+	gotBash, err := os.ReadFile(bashrc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantBash := "export EDITOR=vim\nalias ll='ls -la'\n"
+	if string(gotBash) != wantBash {
+		t.Fatalf(".bashrc = %q, want %q", string(gotBash), wantBash)
+	}
+
+	gotZsh, err := os.ReadFile(zshrc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantZsh := "setopt autocd\n"
+	if string(gotZsh) != wantZsh {
+		t.Fatalf(".zshrc = %q, want %q", string(gotZsh), wantZsh)
+	}
+
+	removeCompletions(homeDir, fakeSysPath)
 }

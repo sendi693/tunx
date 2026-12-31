@@ -164,3 +164,49 @@ func TestResolveHY2ObfsPreservesExplicitValue(t *testing.T) {
 		t.Fatal("explicit value must not create obfs_hy2")
 	}
 }
+
+func TestInitializeFromEnvLoadsWarpResAndNormalizesArgo(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("warp", "")
+	t.Setenv("warp_priv", "")
+	t.Setenv("warp_v6", "")
+	t.Setenv("warp_res", "")
+	t.Setenv("argo", "vless-ws")
+	t.Setenv("sub", "")
+	t.Setenv("subid", "")
+
+	baseDir := filepath.Join(home, ".tunx")
+	if err := os.MkdirAll(baseDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveWarpCredentials(baseDir, "priv-key", "2606:4700:110::1", []int{7, 8, 9}); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, err := InitializeFromEnv()
+	if err != nil {
+		t.Fatalf("InitializeFromEnv: %v", err)
+	}
+	if cfg.ArgoProto != string(ProtoVWPT) {
+		t.Fatalf("ArgoProto = %q, want %q", cfg.ArgoProto, ProtoVWPT)
+	}
+	if len(cfg.WarpRes) != 3 || cfg.WarpRes[0] != 7 || cfg.WarpRes[1] != 8 || cfg.WarpRes[2] != 9 {
+		t.Fatalf("WarpRes = %v, want [7 8 9] even when warp env is unset", cfg.WarpRes)
+	}
+
+	t.Setenv("argo", "off")
+	cfgOff, err := InitializeFromEnv()
+	if err != nil {
+		t.Fatalf("InitializeFromEnv(argo=off): %v", err)
+	}
+	if cfgOff.ArgoProto != "" {
+		t.Fatalf("ArgoProto = %q, want empty for argo=off", cfgOff.ArgoProto)
+	}
+
+	t.Setenv("argo", "unsupported-proto")
+	if _, err := InitializeFromEnv(); err == nil {
+		t.Fatal("expected InitializeFromEnv to reject unsupported argo target")
+	}
+}

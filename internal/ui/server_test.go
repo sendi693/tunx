@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -32,9 +33,6 @@ func newLocalRequest(method, target string, body string) *http.Request {
 	return req
 }
 
-// setTestHome points os.UserHomeDir at dir on both Unix (HOME) and Windows
-// (USERPROFILE), so handlers that resolve the deployment directory never
-// touch the real user profile.
 func setTestHome(t *testing.T, dir string) {
 	t.Helper()
 	t.Setenv("HOME", dir)
@@ -61,7 +59,6 @@ func TestWebUIServeAndState(t *testing.T) {
 		},
 	}, testToken)
 
-	// 1. Index HTML
 	req := newLocalRequest(http.MethodGet, "/", "")
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -69,7 +66,7 @@ func TestWebUIServeAndState(t *testing.T) {
 		!strings.Contains(rec.Body.String(), "tunx Web Console") {
 		t.Fatalf("unexpected index response: %d", rec.Code)
 	}
-	// Verify DOM XSS sinks are gone from index.html.
+
 	if strings.Contains(rec.Body.String(), "onclick=\"pickSNI") ||
 		strings.Contains(rec.Body.String(), "onclick='copyText") ||
 		strings.Contains(rec.Body.String(), "onclick='openQR") {
@@ -78,7 +75,6 @@ func TestWebUIServeAndState(t *testing.T) {
 		)
 	}
 
-	// 2. Token bootstrap sets HttpOnly SameSite=Strict cookie and redirects.
 	req = newLocalRequest(http.MethodGet, "/?token="+testToken, "")
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -102,7 +98,6 @@ func TestWebUIServeAndState(t *testing.T) {
 	}
 	sessionCookie := cookies[0]
 
-	// 3. State JSON via Cookie auth
 	req = newLocalRequest(http.MethodGet, "/api/state", "")
 	req.AddCookie(sessionCookie)
 	rec = httptest.NewRecorder()
@@ -118,7 +113,6 @@ func TestWebUIServeAndState(t *testing.T) {
 		t.Fatalf("unexpected links: %+v", st.Links)
 	}
 
-	// 4. QR SVG via Bearer auth
 	req = newLocalRequest(
 		http.MethodGet,
 		"/api/qr?text=https://example.org",
@@ -132,7 +126,6 @@ func TestWebUIServeAndState(t *testing.T) {
 		t.Fatalf("unexpected /api/qr response: %d", rec.Code)
 	}
 
-	// 5. Apply config via Cookie auth with same-origin headers
 	body := `{"protocols":{"vless_reality":443},"reality_sni":"example.org","subscription":{"enabled":true,"port":18080}}`
 	req = newLocalRequest(http.MethodPost, "/api/apply", body)
 	req.AddCookie(sessionCookie)
@@ -164,7 +157,6 @@ func TestWebUIAuthAndCSRFDefenses(t *testing.T) {
 
 	h := NewHandlerWithToken(baseDir, Hooks{}, testToken, "192.168.1.50")
 
-	// Unauthenticated API calls must return 401.
 	for _, tc := range []struct {
 		method string
 		path   string
@@ -189,7 +181,6 @@ func TestWebUIAuthAndCSRFDefenses(t *testing.T) {
 		}
 	}
 
-	// Wrong token in query or Bearer header must return 401.
 	req := newLocalRequest(http.MethodGet, "/?token=wrong", "")
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -205,7 +196,6 @@ func TestWebUIAuthAndCSRFDefenses(t *testing.T) {
 		t.Fatalf("wrong bearer token: got %d, want 401", rec.Code)
 	}
 
-	// DNS rebinding: disallowed Host header must return 403.
 	req = httptest.NewRequest(
 		http.MethodGet,
 		"http://evil.example:18081/api/state",
@@ -218,7 +208,6 @@ func TestWebUIAuthAndCSRFDefenses(t *testing.T) {
 		t.Fatalf("disallowed Host: got %d, want 403", rec.Code)
 	}
 
-	// Allowed extra host and IPv6 localhost must succeed.
 	for _, host := range []string{"localhost:18081", "[::1]:18081", "192.168.1.50:18081"} {
 		req = httptest.NewRequest(
 			http.MethodGet,
@@ -233,7 +222,6 @@ func TestWebUIAuthAndCSRFDefenses(t *testing.T) {
 		}
 	}
 
-	// Cross-origin POST must be rejected with 403.
 	req = newLocalRequest(http.MethodPost, "/api/action", `{"action":"stop"}`)
 	req.Header.Set("Authorization", "Bearer "+testToken)
 	req.Header.Set("Content-Type", "application/json")
@@ -254,7 +242,6 @@ func TestWebUIAuthAndCSRFDefenses(t *testing.T) {
 		t.Fatalf("cross-site Sec-Fetch-Site header: got %d, want 403", rec.Code)
 	}
 
-	// Non-JSON Content-Type on mutating POST must be rejected with 415.
 	req = newLocalRequest(http.MethodPost, "/api/action", `{"action":"stop"}`)
 	req.Header.Set("Authorization", "Bearer "+testToken)
 	req.Header.Set("Content-Type", "text/plain")
@@ -321,5 +308,70 @@ func TestWebUIMutatingEndpointsSerialized(t *testing.T) {
 	wg.Wait()
 	if atomic.LoadInt32(&overlap) != 0 {
 		t.Fatalf("concurrent /api/action calls overlapped despite mutex")
+	}
+}
+
+func TestWebUIApplyFirstTimeRollbackAndBaseDirIsolation(t *testing.T) {
+	homeDir := t.TempDir()
+	setTestHome(t, homeDir)
+	t.Setenv("tls_cert", "")
+	t.Setenv("tls_key", "")
+	t.Setenv("reym", "")
+
+	customBaseDir := filepath.Join(t.TempDir(), "custom-tunx")
+	var deployed *config.Config
+	failDeploy := true
+	h := NewHandlerWithToken(customBaseDir, Hooks{
+		Deploy: func(_ context.Context, c *config.Config) error {
+			deployed = c
+			if failDeploy {
+				return errors.New("simulated first-time deploy failure")
+			}
+			return nil
+		},
+	}, testToken)
+
+	body := `{"protocols":{"vless_reality":443},"reality_sni":"example.org","subscription":{"enabled":false}}`
+
+	req := newLocalRequest(http.MethodPost, "/api/apply", body)
+	req.Header.Set("Authorization", "Bearer "+testToken)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Origin", "http://127.0.0.1:18081")
+	req.Header.Set("Sec-Fetch-Site", "same-origin")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("expected 500 on deploy error, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if deployed == nil || deployed.BaseDir != customBaseDir || deployed.SubDir != filepath.Join(customBaseDir, "sub") {
+		t.Fatalf("expected deployed config to use customBaseDir %q, got %+v", customBaseDir, deployed)
+	}
+	if _, err := os.Stat(config.ConfigFilePath(customBaseDir)); !os.IsNotExist(err) {
+		t.Fatalf("expected newly created tunx.json to be removed on first-time deploy failure, stat err=%v", err)
+	}
+	if _, err := os.Stat(filepath.Join(homeDir, ".tunx")); !os.IsNotExist(err) {
+		t.Fatalf("expected $HOME/.tunx not to be created when custom baseDir is used, stat err=%v", err)
+	}
+
+	failDeploy = false
+	req = newLocalRequest(http.MethodPost, "/api/apply", body)
+	req.Header.Set("Authorization", "Bearer "+testToken)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Origin", "http://127.0.0.1:18081")
+	req.Header.Set("Sec-Fetch-Site", "same-origin")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on apply, got %d: %s", rec.Code, rec.Body.String())
+	}
+	fc, err := config.LoadFileConfig(customBaseDir)
+	if err != nil {
+		t.Fatalf("expected tunx.json in customBaseDir: %v", err)
+	}
+	if fc.Protocols["vless_reality"] != 443 || fc.RealitySNI != "example.org" {
+		t.Fatalf("unexpected saved config in customBaseDir: %+v", fc)
+	}
+	if _, err := os.Stat(filepath.Join(homeDir, ".tunx")); !os.IsNotExist(err) {
+		t.Fatalf("expected $HOME/.tunx still not to exist, stat err=%v", err)
 	}
 }

@@ -9,7 +9,6 @@ import (
 	"strings"
 )
 
-// ReadSubscriptionPort resolves the port without provisioning deployment files.
 func ReadSubscriptionPort(baseDir string) (int, error) {
 	envEnabled := os.Getenv("sub") == "y"
 	if envEnabled {

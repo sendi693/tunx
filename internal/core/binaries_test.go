@@ -11,10 +11,20 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/ulikunitz/xz"
 )
+
+func useTestDLClient(t *testing.T, srv *httptest.Server) {
+	t.Helper()
+	prev := dlHTTPClient
+	client := srv.Client()
+	client.CheckRedirect = checkHTTPSRedirect
+	dlHTTPClient = client
+	t.Cleanup(func() { dlHTTPClient = prev })
+}
 
 func TestCoreUpgradeAndRollback(t *testing.T) {
 	if runtime.GOOS == "windows" {
@@ -156,7 +166,7 @@ func TestEnsureSnellAndRollback(t *testing.T) {
 
 	currentZip := zipV1
 	currentSHA := hexV1
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/snell-server-v6.0.0-linux-amd64.zip":
 			_, _ = w.Write(currentZip)
@@ -167,6 +177,7 @@ func TestEnsureSnellAndRollback(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
+	useTestDLClient(t, srv)
 
 	baseDir := t.TempDir()
 	t.Setenv("TUNX_SNELL_URL", srv.URL+"/snell-server-v6.0.0-linux-amd64.zip")
@@ -215,8 +226,9 @@ func TestPinnedSnellChecksumsValid(t *testing.T) {
 func TestHysteria2InstallAndRollback(t *testing.T) {
 	dir := t.TempDir()
 	body := "official-binary-fixture"
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(body)) }))
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(body)) }))
 	defer srv.Close()
+	useTestDLClient(t, srv)
 	t.Setenv("TUNX_HYSTERIA2_URL", srv.URL+"/hysteria-linux-amd64")
 	t.Setenv("TUNX_HYSTERIA2_SHA256", string(bytes.Repeat([]byte("0"), 64)))
 	if _, err := EnsureHysteria2(dir, false); err == nil {
@@ -265,10 +277,11 @@ func TestEnsureCaddyExtractsTarXz(t *testing.T) {
 	}
 
 	sum := sha256.Sum256(archive.Bytes())
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write(archive.Bytes())
 	}))
 	defer srv.Close()
+	useTestDLClient(t, srv)
 	baseDir := t.TempDir()
 	t.Setenv("TUNX_CADDY_URL", srv.URL+"/caddy-forwardproxy-naive.tar.xz")
 	t.Setenv("TUNX_CADDY_SHA256", hex.EncodeToString(sum[:]))
@@ -284,5 +297,149 @@ func TestEnsureCaddyExtractsTarXz(t *testing.T) {
 	got, err := os.ReadFile(binPath)
 	if err != nil || string(got) != content {
 		t.Fatalf("extracted Caddy binary = %q (err=%v)", got, err)
+	}
+}
+
+func TestFetchLatestGitHubTagChecksStatusAndUserAgent(t *testing.T) {
+	var gotWebUA, gotAPIUA string
+	apiStatus := http.StatusForbidden
+	apiBody := `{"message":"API rate limit exceeded"}`
+
+	webSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotWebUA = r.Header.Get("User-Agent")
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer webSrv.Close()
+
+	apiSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAPIUA = r.Header.Get("User-Agent")
+		w.WriteHeader(apiStatus)
+		_, _ = w.Write([]byte(apiBody))
+	}))
+	defer apiSrv.Close()
+
+	prevWeb, prevAPI := githubWebBase, githubAPIBase
+	githubWebBase, githubAPIBase = webSrv.URL, apiSrv.URL
+	t.Cleanup(func() {
+		githubWebBase, githubAPIBase = prevWeb, prevAPI
+	})
+
+	if _, err := fetchLatestGitHubTag("owner/repo"); err == nil || !strings.Contains(err.Error(), "HTTP 403") {
+		t.Fatalf("expected HTTP 403 error, got %v", err)
+	}
+	if gotWebUA != "tunx" || gotAPIUA != "tunx" {
+		t.Fatalf("expected User-Agent=tunx on both requests, got web=%q api=%q", gotWebUA, gotAPIUA)
+	}
+
+	apiStatus = http.StatusOK
+	apiBody = `{"tag_name":"v1.12.3"}`
+	tag, err := fetchLatestGitHubTag("owner/repo")
+	if err != nil {
+		t.Fatalf("fetchLatestGitHubTag: %v", err)
+	}
+	if tag != "v1.12.3" {
+		t.Fatalf("tag = %q, want v1.12.3", tag)
+	}
+}
+
+func TestEnsureCloudflaredLockBackupAndRollback(t *testing.T) {
+	body := "cloudflared-v1"
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(body))
+	}))
+	defer srv.Close()
+	useTestDLClient(t, srv)
+
+	baseDir := t.TempDir()
+	sum1 := sha256.Sum256([]byte(body))
+	t.Setenv("TUNX_CF_URL", srv.URL+"/cloudflared-linux-amd64")
+	t.Setenv("TUNX_CF_SHA256", hex.EncodeToString(sum1[:]))
+	t.Setenv("TUNX_ALLOW_UNVERIFIED", "")
+
+	binPath, err := EnsureCloudflared(baseDir, false)
+	if err != nil {
+		t.Fatalf("EnsureCloudflared v1: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(baseDir, ".cloudflared.lock")); err != nil {
+		t.Fatalf("expected .cloudflared.lock to be created: %v", err)
+	}
+
+	body = "cloudflared-v2"
+	sum2 := sha256.Sum256([]byte(body))
+	t.Setenv("TUNX_CF_SHA256", hex.EncodeToString(sum2[:]))
+	if _, err := EnsureCloudflared(baseDir, true); err != nil {
+		t.Fatalf("EnsureCloudflared v2: %v", err)
+	}
+	if prev, err := os.ReadFile(binPath + ".previous"); err != nil || string(prev) != "cloudflared-v1" {
+		t.Fatalf("previous backup = %q (err=%v), want cloudflared-v1", prev, err)
+	}
+	if err := RestorePreviousCore(baseDir, "cloudflared"); err != nil {
+		t.Fatalf("RestorePreviousCore(cloudflared): %v", err)
+	}
+	if got, err := os.ReadFile(binPath); err != nil || string(got) != "cloudflared-v1" {
+		t.Fatalf("restored cloudflared = %q (err=%v), want cloudflared-v1", got, err)
+	}
+}
+
+func TestRollbackCoreMissingBackupReturnsClearError(t *testing.T) {
+	baseDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(baseDir, "xr.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := RestorePreviousCore(baseDir, "xray")
+	if err == nil || !strings.Contains(err.Error(), "no previous xray binary available") {
+		t.Fatalf("expected clear missing-backup error, got %v", err)
+	}
+}
+
+func TestHTTPDownloadEnforcesHTTPSAndSizeLimits(t *testing.T) {
+	httpSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("insecure"))
+	}))
+	defer httpSrv.Close()
+
+	if _, err := httpGetBytes(httpSrv.URL + "/a.sha256"); err == nil || !strings.Contains(err.Error(), "https") {
+		t.Fatalf("expected httpGetBytes to reject http:// URL, got %v", err)
+	}
+	if _, _, err := downloadToTempWithSHA256(t.TempDir(), httpSrv.URL+"/bin"); err == nil || !strings.Contains(err.Error(), "https") {
+		t.Fatalf("expected downloadToTempWithSHA256 to reject http:// URL, got %v", err)
+	}
+
+	tlsSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/downgrade":
+			http.Redirect(w, r, httpSrv.URL+"/insecure", http.StatusFound)
+		case "/big":
+			_, _ = w.Write(bytes.Repeat([]byte("a"), 128))
+		default:
+			_, _ = w.Write([]byte("ok"))
+		}
+	}))
+	defer tlsSrv.Close()
+	useTestDLClient(t, tlsSrv)
+
+	if _, err := httpGetBytes(tlsSrv.URL + "/downgrade"); err == nil || !strings.Contains(err.Error(), "non-https") {
+		t.Fatalf("expected HTTPS->HTTP redirect to be rejected, got %v", err)
+	}
+
+	prevBytesCap, prevDLCap := maxHTTPBytesSize, maxDownloadSize
+	maxHTTPBytesSize, maxDownloadSize = 32, 32
+	t.Cleanup(func() {
+		maxHTTPBytesSize, maxDownloadSize = prevBytesCap, prevDLCap
+	})
+
+	if _, err := httpGetBytes(tlsSrv.URL + "/big"); err == nil || !strings.Contains(err.Error(), "size limit") {
+		t.Fatalf("expected httpGetBytes size limit error, got %v", err)
+	}
+	dlDir := t.TempDir()
+	if _, _, err := downloadToTempWithSHA256(dlDir, tlsSrv.URL+"/big"); err == nil || !strings.Contains(err.Error(), "size limit") {
+		t.Fatalf("expected downloadToTempWithSHA256 size limit error, got %v", err)
+	}
+	entries, err := os.ReadDir(dlDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("expected oversized temp download to be cleaned up, found %d entries", len(entries))
 	}
 }

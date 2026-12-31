@@ -13,8 +13,6 @@ import (
 	"strings"
 )
 
-// SelfUpdate downloads, verifies, smoke-tests, and atomically replaces targetBin.
-// It returns updated=false when targetBin already matches the downloaded binary.
 func SelfUpdate(baseDir, targetBin string) (bool, error) {
 	if err := os.MkdirAll(baseDir, 0o700); err != nil {
 		return false, err
@@ -156,7 +154,6 @@ func copyFile(src, dst string, mode os.FileMode) error {
 	return nil
 }
 
-// SelfRollback validates targetBin+".previous" and atomically restores it over targetBin.
 func SelfRollback(baseDir, targetBin string) error {
 	if err := os.MkdirAll(baseDir, 0o700); err != nil {
 		return err
@@ -187,8 +184,6 @@ func SelfRollback(baseDir, targetBin string) error {
 	})
 }
 
-// BackupDeployment archives baseDir into <outDir>/tunx-backup-<rand>/deployment.tar.gz.
-// Transient *.pid, *.lock, .update.*, and .*-upgrade-* entries are excluded.
 func BackupDeployment(baseDir, outDir string) (string, error) {
 	if _, err := os.Stat(baseDir); err != nil {
 		return "", err

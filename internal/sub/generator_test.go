@@ -82,7 +82,7 @@ func TestGenerateAllFormats(t *testing.T) {
 		ShortID:    "12345678",
 		Encryption: "none",
 	}
-	// Key chosen so StdEncoding of "2022-blake3-aes-128-gcm:<key>" would contain '/'.
+
 	sbKeys := &singbox.Keys{SS2022Key: "???/+++/==="}
 
 	summary, err := Generate(cfg, xrKeys, sbKeys, "1.2.3.4")
@@ -431,9 +431,7 @@ func TestGenerateAllFormats(t *testing.T) {
 			string(sbJSON),
 		)
 	}
-	// Official sing-box GUI clients only route system traffic through a tun
-	// inbound; a mixed listener alone leaves Android/iOS/Desktop with no
-	// working proxy path.
+
 	var sbTun map[string]any
 	for _, rawIn := range parsed["inbounds"].([]any) {
 		in, _ := rawIn.(map[string]any)
@@ -495,8 +493,7 @@ func TestGenerateAllFormats(t *testing.T) {
 			string(sbProxyJSON),
 		)
 	}
-	// Verify vmess-ws-tls and trojan-tls use sbTLS (certificate_public_key_sha256, not insecure: true),
-	// and verify hysteria2 uses default server_ports + 60s hop_interval without conflicting server_port.
+
 	for _, rawOut := range parsed["outbounds"].([]any) {
 		ob := rawOut.(map[string]any)
 		obType, _ := ob["type"].(string)
@@ -859,5 +856,77 @@ func TestVLESSEncryptionSkipsUnsupportedSingboxOutbound(t *testing.T) {
 	}
 	if !strings.Contains(string(clashYAML), "encryption: "+enc) {
 		t.Fatalf("clash profile missing VLESS encryption:\n%s", string(clashYAML))
+	}
+}
+
+func TestGenerateRejectsSubIDPathTraversal(t *testing.T) {
+	tmp := t.TempDir()
+	u, err := config.GenerateUUIDv4()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"", ".", "..", "../escaped", "a/b", "a\\b", "bad\nid", "bad\x00id"} {
+		cfg := &config.Config{
+			BaseDir:    tmp,
+			SubDir:     filepath.Join(tmp, "sub"),
+			UUID:       u,
+			RealitySNI: "example.org",
+			SubEnabled: true,
+			SubID:      bad,
+			SubPort:    18080,
+			Ports:      map[config.ProtoKey]int{config.ProtoVLPT: 443},
+		}
+		if _, err := Generate(cfg, &xray.Keys{PublicKey: "pub", ShortID: "12345678", Encryption: "none"}, nil, "1.2.3.4"); err == nil {
+			t.Fatalf("expected Generate to reject SubID %q", bad)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(tmp, "escaped")); !os.IsNotExist(err) {
+		t.Fatalf("path traversal created directory outside SubDir: %v", err)
+	}
+}
+
+func TestGenerateArgoVLESSWSSkipsSingboxWhenVLESSEnc(t *testing.T) {
+	tmp := t.TempDir()
+	u, err := config.GenerateUUIDv4()
+	if err != nil {
+		t.Fatal(err)
+	}
+	enc := "mlkem768x25519plus.native.0rtt.clientkey"
+	cfg := &config.Config{
+		BaseDir:    tmp,
+		SubDir:     filepath.Join(tmp, "sub"),
+		UUID:       u,
+		RealitySNI: "example.org",
+		SubEnabled: true,
+		SubID:      "argo-enc",
+		SubPort:    18080,
+		VLESSEnc:   true,
+		ArgoProto:  "vwpt",
+		ArgoDomain: "ws.example.com",
+		CFIPs:      []string{"104.16.1.1"},
+		Ports:      map[config.ProtoKey]int{config.ProtoVWPT: 2086},
+	}
+	summary, err := Generate(cfg, &xray.Keys{Encryption: enc, Decryption: "serverkey"}, nil, "1.2.3.4")
+	if err != nil {
+		t.Fatalf("Generate failed: %v", err)
+	}
+	if !strings.Contains(summary, "encryption="+url.QueryEscape(enc)) {
+		t.Fatalf("Argo VLESS-WS link missing encryption:\n%s", summary)
+	}
+	clashYAML, err := os.ReadFile(filepath.Join(cfg.SubDir, "argo-enc", "clash.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(clashYAML), "encryption: "+enc) {
+		t.Fatalf("Argo VLESS-WS Clash profile missing encryption:\n%s", string(clashYAML))
+	}
+	for _, name := range []string{"singbox.json", "singbox-proxy.json"} {
+		sbJSON, err := os.ReadFile(filepath.Join(cfg.SubDir, "argo-enc", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(sbJSON), `"type": "vless"`) {
+			t.Fatalf("%s must omit Argo VLESS-WS outbound when VLESSEnc is enabled:\n%s", name, string(sbJSON))
+		}
 	}
 }

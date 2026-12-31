@@ -164,7 +164,6 @@ func TestNaiveUsesCustomCertificateAndConcreteWildcardSNI(t *testing.T) {
 		t.Fatal("no Naive outbound")
 	}
 
-	// A wildcard-only certificate cannot provide a usable SNI on its own.
 	cfg.RealitySNI = ""
 	cfg.SubID = "wildcard"
 	if _, err := Generate(cfg, nil, nil, "203.0.113.10"); err == nil ||
@@ -173,7 +172,54 @@ func TestNaiveUsesCustomCertificateAndConcreteWildcardSNI(t *testing.T) {
 	}
 }
 
-// TestNaiveLoopback checks Caddy independently of the optional Cronet client.
+func TestNaiveSystemTrustedCertOmitsEmbeddedPEM(t *testing.T) {
+	orig := certificateTrustedBySystem
+	certificateTrustedBySystem = func(_, _ string) bool { return true }
+	t.Cleanup(func() { certificateTrustedBySystem = orig })
+
+	dir := t.TempDir()
+	if _, _, err := core.EnsureSelfSignedCert(dir, "acme.example.org"); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.Config{
+		BaseDir:    dir,
+		SubDir:     filepath.Join(dir, "sub"),
+		SubID:      "acme-naive",
+		SubEnabled: true,
+		RealitySNI: "acme.example.org",
+		Ports:      map[config.ProtoKey]int{config.ProtoNVPT: 11444},
+		Usernames:  map[config.ProtoKey]string{config.ProtoNVPT: "user"},
+		Passwords:  map[config.ProtoKey]string{config.ProtoNVPT: "pass"},
+	}
+	if _, err := Generate(cfg, nil, nil, "203.0.113.10"); err != nil {
+		t.Fatalf("Generate failed: %v", err)
+	}
+	raw, err := os.ReadFile(filepath.Join(cfg.SubDir, cfg.SubID, "singbox.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc sbClientConfig
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, ob := range doc.Outbounds {
+		if ob.Type != "naive" {
+			continue
+		}
+		found = true
+		if ob.TLS == nil || !ob.TLS.Enabled || ob.TLS.ServerName != "acme.example.org" {
+			t.Fatalf("unexpected Naive TLS config: %#v", ob.TLS)
+		}
+		if ob.TLS.Certificate != "" || len(ob.TLS.CertificatePublicKeySHA256) != 0 {
+			t.Fatalf("system-trusted ACME cert must not embed leaf PEM or pin: %#v", ob.TLS)
+		}
+	}
+	if !found {
+		t.Fatal("missing Naive outbound")
+	}
+}
+
 func TestNaiveLoopback(t *testing.T) {
 	clientBin := os.Getenv("TUNX_NAIVE_BIN")
 	caddyBin := os.Getenv("TUNX_CADDY_BIN")
@@ -221,8 +267,7 @@ func TestNaiveLoopback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The generated server intentionally denies private destinations. Allow the
-	// loopback test origin explicitly without changing the production profile.
+
 	serverText = strings.Replace(
 		serverText,
 		"\t\tprobe_resistance\n",
@@ -274,8 +319,7 @@ func TestNaiveLoopback(t *testing.T) {
 		if !roots.AppendCertsFromPEM([]byte(naiveOutbound.TLS.Certificate)) {
 			t.Fatal("missing subscription certificate")
 		}
-		// Both TLS hops use the test certificate so the standard HTTP transport
-		// verifies the proxy and the controlled HTTPS origin with the same name.
+
 		pair, err := tls.LoadX509KeyPair(cert, key)
 		if err != nil {
 			t.Fatal(err)
@@ -312,7 +356,7 @@ func TestNaiveLoopback(t *testing.T) {
 					defer resp.Body.Close()
 				}
 				if !tc.allow {
-					// Probe resistance need not produce HTTP 407.
+
 					if err == nil || hits.Load() != before {
 						t.Fatal("unauthorized request succeeded")
 					}

@@ -6,10 +6,14 @@ mkdir -p "$HOME/.tunx"
 BIN="$HOME/.tunx/tunx"
 
 fetch_url() {
+  case "$1" in
+    https://*) ;;
+    *) echo "refusing non-HTTPS download URL: $1" >&2; return 1 ;;
+  esac
   if command -v curl >/dev/null 2>&1; then
     curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 15 --max-time 300 "$1" -o "$2"
   elif command -v wget >/dev/null 2>&1; then
-    wget -qO "$2" --https-only --timeout=30 "$1"
+    wget -qO "$2" --timeout=30 "$1"
   else
     echo "curl or wget is required to download tunx" >&2; return 1
   fi
@@ -18,7 +22,34 @@ fetch_url() {
 verify_sha256() {
   expected="$(printf '%s' "${TUNX_BIN_SHA256:-}" | tr '[:upper:]' '[:lower:]' | sed 's/^sha256://; s/[[:space:]]//g')"
   if [ -z "$expected" ] && fetch_url "${2}.sha256" "$3/tunx.sha256" 2>/dev/null; then
-    expected="$(awk '{print tolower($1); exit}' "$3/tunx.sha256" | sed 's/^sha256://')"
+    asset="${2%%\?*}"
+    asset="${asset%%#*}"
+    asset="${asset##*/}"
+    expected="$(awk -v asset="$asset" '
+      { sub(/\r$/, "") }
+      /^[[:space:]]*$/ { next }
+      {
+        lines++
+        h = tolower($1)
+        sub(/^sha256:/, "", h)
+        if (length(h) != 64 || h !~ /^[0-9a-f]+$/) next
+        if (NF == 1) {
+          if (bare == "") bare = h
+          next
+        }
+        f = $2
+        sub(/^\*/, "", f)
+        sub(/^.*\//, "", f)
+        if (f == asset) {
+          print h
+          found = 1
+          exit
+        }
+      }
+      END {
+        if (!found && lines == 1 && bare != "") print bare
+      }
+    ' "$3/tunx.sha256")"
   fi
   if ! printf '%s' "$expected" | grep -Eq '^[0-9a-f]{64}$'; then
     [ "${TUNX_ALLOW_UNVERIFIED:-0}" = "1" ] && return 0

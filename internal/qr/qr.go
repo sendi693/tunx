@@ -15,9 +15,8 @@ type versionSpec struct {
 	align     []int
 }
 
-// Level-L specifications for QR versions 1..20 (supports up to 858 bytes).
 var specsL = [21]versionSpec{
-	{}, // 0 unused
+	{},
 	{19, 7, 1, 19, 0, 0, nil},
 	{34, 10, 1, 34, 0, 0, []int{6, 18}},
 	{55, 15, 1, 55, 0, 0, []int{6, 22}},
@@ -40,14 +39,13 @@ var specsL = [21]versionSpec{
 	{861, 28, 3, 107, 5, 108, []int{6, 34, 62, 90}},
 }
 
-// RenderTerminal encodes text as a Version 1..20 (ECC Level L) QR code using UTF-8 half blocks.
 func RenderTerminal(text string) (string, error) {
 	m, err := encodeMatrix([]byte(text))
 	if err != nil {
 		return "", err
 	}
 	n := len(m)
-	// Add 2-module quiet zone around the matrix.
+
 	pad := 2
 	total := n + 2*pad
 	at := func(r, c int) bool {
@@ -63,9 +61,7 @@ func RenderTerminal(text string) (string, error) {
 		for c := 0; c < total; c++ {
 			top := at(r, c)
 			bot := r+1 < total && at(r+1, c)
-			// Invert for light-background readability in terminals (dark module = space? No: standard dark-on-white uses █ for white quiet zone, space for black).
-			// Using standard terminal contrast: dark module = " ", light module = "█" (or inverted).
-			// Wait: dark-on-light (white quiet zone = █, dark module = space) works reliably on dark terminals!
+
 			switch {
 			case !top && !bot:
 				b.WriteRune('█')
@@ -82,7 +78,6 @@ func RenderTerminal(text string) (string, error) {
 	return b.String(), nil
 }
 
-// RenderSVG encodes text as a Version 1..20 (ECC Level L) crisp SVG QR code.
 func RenderSVG(text string) (string, error) {
 	m, err := encodeMatrix([]byte(text))
 	if err != nil {
@@ -144,7 +139,6 @@ func encodeMatrix(data []byte) ([][]bool, error) {
 		}
 	}
 
-	// Byte mode indicator (0100) + character count
 	appendBits(0b0100, 4)
 	if ver >= 10 {
 		appendBits(len(data), 16)
@@ -154,7 +148,7 @@ func encodeMatrix(data []byte) ([][]bool, error) {
 	for _, by := range data {
 		appendBits(int(by), 8)
 	}
-	// Terminator
+
 	term := spec.dataBytes*8 - len(bits)
 	if term > 4 {
 		term = 4
@@ -179,7 +173,6 @@ func encodeMatrix(data []byte) ([][]bool, error) {
 		codewords[i] = padBytes[p%2]
 	}
 
-	// Split into blocks and compute RS ECC
 	var dataBlocks [][]byte
 	var eccBlocks [][]byte
 	offset := 0
@@ -252,7 +245,6 @@ func encodeMatrix(data []byte) ([][]bool, error) {
 	}
 	setFunc(n-8, 8, true)
 
-	// Alignment patterns
 	for _, r := range spec.align {
 		for _, c := range spec.align {
 			if (r == 6 && c == 6) || (r == 6 && c == n-7) ||
@@ -269,7 +261,6 @@ func encodeMatrix(data []byte) ([][]bool, error) {
 		}
 	}
 
-	// Reserve format info cells
 	for i := 0; i <= 8; i++ {
 		if i != 6 {
 			isFunc[8][i] = true
@@ -281,7 +272,6 @@ func encodeMatrix(data []byte) ([][]bool, error) {
 		isFunc[i][8] = true
 	}
 
-	// Version info for v >= 7
 	if ver >= 7 {
 		vBits := versionInfoBits(ver)
 		for i := 0; i < 18; i++ {
@@ -293,7 +283,6 @@ func encodeMatrix(data []byte) ([][]bool, error) {
 		}
 	}
 
-	// Place data bits in zig-zag
 	bitIdx := 0
 	totalBits := len(interleaved) * 8
 	up := true
@@ -322,7 +311,6 @@ func encodeMatrix(data []byte) ([][]bool, error) {
 		up = !up
 	}
 
-	// Evaluate all 8 masks and pick lowest penalty
 	bestMask := 0
 	bestPenalty := 1 << 30
 	for mask := 0; mask < 8; mask++ {
@@ -382,7 +370,7 @@ func applyMask(m, isFunc [][]bool, mask int) {
 }
 
 func writeFormat(m [][]bool, mask int) {
-	// ECC Level L = 01
+
 	data := (0b01 << 3) | mask
 	rem := data
 	for i := 0; i < 10; i++ {

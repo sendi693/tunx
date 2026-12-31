@@ -198,10 +198,24 @@ func TestIsCDNResponse(t *testing.T) {
 }
 
 func TestScanSubnetRejectsPrivateIP(t *testing.T) {
-	if _, err := ScanSubnet(context.Background(), ScanOptions{PublicIP: "192.168.1.10"}); err == nil {
-		t.Fatal("expected error for private IP")
+	rejected := []struct {
+		name string
+		ip   string
+	}{
+		{"private", "192.168.1.10"},
+		{"loopback", "127.0.0.1"},
+		{"unspecified", "0.0.0.0"},
+		{"link-local-unicast", "169.254.169.254"},
+		{"link-local-multicast", "224.0.0.1"},
+		{"multicast", "239.255.255.250"},
+		{"ipv6", "2001:db8::1"},
+		{"invalid", "not-an-ip"},
 	}
-	if _, err := ScanSubnet(context.Background(), ScanOptions{PublicIP: "127.0.0.1"}); err == nil {
-		t.Fatal("expected error for loopback IP")
+	for _, tc := range rejected {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := ScanSubnet(context.Background(), ScanOptions{PublicIP: tc.ip}); err == nil {
+				t.Fatalf("expected error for %s IP %q", tc.name, tc.ip)
+			}
+		})
 	}
 }

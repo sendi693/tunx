@@ -3,7 +3,7 @@ package sub
 import "encoding/json"
 
 var aiProxyDomainSuffixes = []string{
-	// OpenAI / ChatGPT
+
 	"openai.com",
 	"chatgpt.com",
 	"oaistatic.com",
@@ -11,7 +11,7 @@ var aiProxyDomainSuffixes = []string{
 	"sora.com",
 	"chat.com",
 	"ai.com",
-	// Anthropic / Claude
+
 	"anthropic.com",
 	"anthropic.team",
 	"ant.dev",
@@ -70,14 +70,8 @@ var appleDirectDomainSuffixes = []string{
 	"apple.com.edgesuite.net",
 }
 
-// douyinDirectDomainSuffixes covers Douyin and the ByteDance mainland
-// CDN/API domains it depends on. They are pinned to the domestic split
-// because their CDN hostnames can resolve to overseas nodes when queried
-// through a remote resolver, which makes the GEOIP,CN fallback proxy them.
-// Overseas siblings (tiktok.com, tiktokcdn.com, byteoversea.com, ...) must
-// stay out of this list so they keep using the proxy.
 var douyinDirectDomainSuffixes = []string{
-	// Douyin app, web, live and payment
+
 	"douyin.com",
 	"iesdouyin.com",
 	"douyinvod.com",
@@ -85,31 +79,23 @@ var douyinDirectDomainSuffixes = []string{
 	"douyincdn.com",
 	"douyinstatic.com",
 	"douyinpay.com",
-	// Shared ByteDance mainland infrastructure
+
 	"amemv.com",
 	"snssdk.com",
 	"byteimg.com",
 	"pstatp.com",
 	"bytedance.com",
 	"volccdn.com",
-	// Douyin e-commerce and sibling apps
+
 	"jinritemai.com",
 	"ixigua.com",
 	"toutiao.com",
 }
 
-// deepseekDirectDomainSuffixes covers DeepSeek's own service hosts
-// (chat./api./platform./cdn.deepseek.com). The suffix also keeps its DNS
-// domestic so a remote resolver cannot hand back a foreign edge node that
-// GEOIP,CN would then proxy. deepseek.ai is deliberately absent: DeepSeek
-// states www.deepseek.com is its only official site and deepseek.ai belongs
-// to a third party.
 var deepseekDirectDomainSuffixes = []string{
 	"deepseek.com",
 }
 
-// directDomainSuffixes is the single list of suffixes that must always
-// resolve and connect directly, never through GEOIP,CN or the proxy.
 func directDomainSuffixes() []string {
 	out := make(
 		[]string,
@@ -127,10 +113,6 @@ func directDomainSuffixes() []string {
 	return append(out, deepseekDirectDomainSuffixes...)
 }
 
-// singboxInboundMode selects how the profile captures traffic. The official
-// sing-box GUI clients only route system traffic through a tun inbound, while
-// system-proxy setups and clients that manage their own TUN need a local
-// mixed listener and no tun inbound.
 type singboxInboundMode int
 
 const (
@@ -220,8 +202,7 @@ func buildSingboxClientJSON(
 
 	doc := sbClientConfig{
 		Log: sbLog{Level: "info", Timestamp: true},
-		// Reuse the rule-set downloads across restarts; without this every
-		// start refetches the remote .srs files.
+
 		Experimental: sbExperimental{CacheFile: sbCacheFile{Enabled: true}},
 		HTTPClients:  []sbHTTPClient{httpClient},
 		DNS: sbDNS{
@@ -328,8 +309,7 @@ func buildSingboxClientJSON(
 					Outbound: finalTag,
 				},
 				{
-					// Telegram Desktop and the Android app also open direct
-					// connections that are not covered by domain rule-sets.
+
 					Type: "logical",
 					Mode: "or",
 					Rules: []sbRouteRule{

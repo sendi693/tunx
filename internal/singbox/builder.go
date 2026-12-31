@@ -21,7 +21,6 @@ type Keys struct {
 	SS2022Key  string
 }
 
-// EnsureKeys generates or loads Reality X25519 keys (pure Go) and Shadowsocks-2022 key.
 func EnsureKeys(cfg *config.Config, _ string) (*Keys, error) {
 	kdir := filepath.Join(cfg.BaseDir, "sbk")
 	if err := os.MkdirAll(kdir, 0o700); err != nil {
@@ -75,7 +74,6 @@ func EnsureKeys(cfg *config.Config, _ string) (*Keys, error) {
 	return k, nil
 }
 
-// BuildConfig constructs a spec-compliant Sing-box configuration.
 func BuildConfig(cfg *config.Config, keys *Keys, certFile, keyFile string) *Config {
 	inbounds := make([]Inbound, 0)
 	argoProto, _ := config.NormalizeArgoProto(cfg.ArgoProto)
@@ -234,7 +232,6 @@ func BuildConfig(cfg *config.Config, keys *Keys, certFile, keyFile string) *Conf
 	return doc
 }
 
-// WriteConfig serializes sb.json cleanly with indentation.
 func WriteConfig(cfg *config.Config, keys *Keys, certFile, keyFile string) (string, error) {
 	data, err := json.MarshalIndent(BuildConfig(cfg, keys, certFile, keyFile), "", "  ")
 	if err != nil {

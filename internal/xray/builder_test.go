@@ -46,7 +46,6 @@ func TestBuildConfigSpecCompliance(t *testing.T) {
 		t.Fatalf("expected 3 inbounds, got %d", len(doc.Inbounds))
 	}
 
-	// Ensure ws & xhttp do NOT have flow: xtls-rprx-vision, and REALITY sets minClientVer for Mihomo compatibility.
 	for _, ib := range doc.Inbounds {
 		if ib.Settings == nil || len(ib.Settings.Clients) != 1 {
 			t.Fatalf(
@@ -132,7 +131,6 @@ func TestBuildConfigSpecCompliance(t *testing.T) {
 		)
 	}
 
-	// Verify JSON schema semantics (explicit false/zero fields preserved, empty optional fields omitted).
 	var decoded map[string]any
 	if err := json.Unmarshal(raw, &decoded); err != nil {
 		t.Fatalf("unmarshal json failed: %v", err)
@@ -273,7 +271,6 @@ func TestBuildConfigAllProtocolsAndWarp(t *testing.T) {
 		)
 	}
 
-	// Verify Trojan inbound omits decryption and uses password.
 	var trojan *Inbound
 	for i := range doc.Inbounds {
 		if doc.Inbounds[i].Tag == "trojan-reality" {
@@ -297,7 +294,6 @@ func TestBuildConfigAllProtocolsAndWarp(t *testing.T) {
 		)
 	}
 
-	// Round-trip marshal and unmarshal into Config to verify JSON tags match struct fields cleanly.
 	raw, err := json.Marshal(doc)
 	if err != nil {
 		t.Fatalf("marshal failed: %v", err)

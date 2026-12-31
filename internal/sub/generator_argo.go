@@ -10,8 +10,6 @@ import (
 	"tunx/internal/config"
 )
 
-// appendArgoNodes exports 443/TLS nodes through the Cloudflare Argo tunnel,
-// one per preferred endpoint (CF IPs or the tunnel domain itself).
 func appendArgoNodes(p buildParams, out *nodeOutputs) {
 	cfg := p.cfg
 	if cfg == nil {
@@ -69,7 +67,6 @@ func appendArgoNodes(p buildParams, out *nodeOutputs) {
 	}
 }
 
-// argoVLESSWS exports a VLESS-WS node over the Argo tunnel.
 func (out *nodeOutputs) argoVLESSWS(
 	cfg *config.Config,
 	encVal, prefix, ep, epHost, suffix, argoDomain string,
@@ -109,32 +106,30 @@ func (out *nodeOutputs) argoVLESSWS(
 		},
 	})
 	out.clashNames = append(out.clashNames, name)
-	out.sbOutbounds = append(out.sbOutbounds, sbOutbound{
-		Type:       "vless",
-		Tag:        name,
-		Server:     ep,
-		ServerPort: 443,
-		UUID:       cfg.UUID,
-		TLS: &sbTLSConfig{
-			Enabled:    true,
-			ServerName: argoDomain,
-			ALPN:       []string{"http/1.1"},
-			UTLS:       &sbUTLSConfig{Enabled: true, Fingerprint: "chrome"},
-		},
-		Transport: &sbTransport{
-			Type:    "ws",
-			Path:    path,
-			Headers: map[string]string{"Host": argoDomain},
-		},
-	})
-	out.sbTags = append(out.sbTags, name)
+
+	if !cfg.VLESSEnc && vlessEncryptionValue(encVal) == "" {
+		out.sbOutbounds = append(out.sbOutbounds, sbOutbound{
+			Type:       "vless",
+			Tag:        name,
+			Server:     ep,
+			ServerPort: 443,
+			UUID:       cfg.UUID,
+			TLS: &sbTLSConfig{
+				Enabled:    true,
+				ServerName: argoDomain,
+				ALPN:       []string{"http/1.1"},
+				UTLS:       &sbUTLSConfig{Enabled: true, Fingerprint: "chrome"},
+			},
+			Transport: &sbTransport{
+				Type:    "ws",
+				Path:    path,
+				Headers: map[string]string{"Host": argoDomain},
+			},
+		})
+		out.sbTags = append(out.sbTags, name)
+	}
 }
 
-// argoVLESSWSShadowrocket renders an Argo VLESS-WS node in Shadowrocket's
-// native share-link form. Argo endpoints (preferred CF IPs/domains) differ
-// from the WebSocket Host and TLS SNI, and Shadowrocket maps these fields most
-// reliably through its own obfs/obfsParam/peer parameters rather than the
-// standard URI host=/sni= keys.
 func argoVLESSWSShadowrocket(
 	uuid, encVal, epHost, argoDomain, path, name string,
 ) string {
@@ -155,7 +150,6 @@ func argoVLESSWSShadowrocket(
 	return "vless://" + auth + "?" + q.Encode() + "#" + url.PathEscape(name)
 }
 
-// argoVMessWS exports a VMess-WS node over the Argo tunnel.
 func (out *nodeOutputs) argoVMessWS(
 	cfg *config.Config,
 	prefix, ep, suffix, argoDomain string,
@@ -223,7 +217,6 @@ func (out *nodeOutputs) argoVMessWS(
 	out.sbTags = append(out.sbTags, name)
 }
 
-// argoVLESSXHTTP exports a VLESS-XHTTP node over the Argo tunnel.
 func (out *nodeOutputs) argoVLESSXHTTP(
 	cfg *config.Config,
 	encVal, prefix, epHost, suffix, argoDomain string,

@@ -30,7 +30,6 @@ func (n noDirListFS) Open(name string) (http.File, error) {
 	return f, nil
 }
 
-// NewHandler returns an HTTP handler that serves subscription files without directory listings.
 func NewHandler(rootDir string) http.Handler {
 	fsHandler := http.FileServer(noDirListFS{fs: http.Dir(rootDir)})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -39,12 +38,10 @@ func NewHandler(rootDir string) http.Handler {
 	})
 }
 
-// Serve starts a built-in HTTP server for subscription files with production timeouts.
 func Serve(port int, rootDir string) error {
 	return ServeContext(context.Background(), port, rootDir)
 }
 
-// ServeContext starts the subscription HTTP server and shuts it down cleanly when ctx is cancelled.
 func ServeContext(ctx context.Context, port int, rootDir string) error {
 	srv := &http.Server{
 		Addr:              fmt.Sprintf(":%d", port),

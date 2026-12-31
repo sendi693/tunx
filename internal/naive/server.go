@@ -1,5 +1,3 @@
-// Package naive builds server profiles for the official Caddy forwardproxy
-// implementation used by NaiveProxy.
 package naive
 
 import (
@@ -14,18 +12,13 @@ import (
 	"tunx/internal/config"
 )
 
-// Bridge is a loopback SOCKS5 inbound provided by sing-box when the sing-box
-// WARP policy is enabled. Caddy forwards Naive tunnels through it.
 type Bridge struct {
 	Port     int
 	Password string
 }
 
-// BridgeUsername is the SOCKS5 username used for the Naive WARP bridge.
 const BridgeUsername = "tunx-naive"
 
-// NewBridge allocates a loopback WARP bridge when both Naive and the sing-box
-// WARP policy are enabled.
 func NewBridge(cfg *config.Config) (*Bridge, error) {
 	if !cfg.HasNaive() || !cfg.WarpPolicy.SingboxEnabled {
 		return nil, nil
@@ -42,7 +35,6 @@ func NewBridge(cfg *config.Config) (*Bridge, error) {
 	return &Bridge{Port: l.Addr().(*net.TCPAddr).Port, Password: pass}, nil
 }
 
-// URL returns the SOCKS5 URL used as Caddy's forward_proxy upstream.
 func (b *Bridge) URL() string {
 	if b == nil {
 		return ""
@@ -55,9 +47,8 @@ func (b *Bridge) URL() string {
 }
 
 const (
-	// ConfigFileName is the generated Caddyfile stored under the deployment directory.
 	ConfigFileName = "naive.caddyfile"
-	// CoverDirName is the directory served as the unauthenticated cover site.
+
 	CoverDirName = "naive-www"
 )
 
@@ -75,23 +66,18 @@ const coverPage = `<!doctype html>
 </html>
 `
 
-// ConfigPath returns the generated Caddyfile path.
 func ConfigPath(baseDir string) string {
 	return filepath.Join(baseDir, ConfigFileName)
 }
 
-// CoverDir returns the cover-site directory path.
 func CoverDir(baseDir string) string {
 	return filepath.Join(baseDir, CoverDirName)
 }
 
-// Args returns the Caddy run arguments for a generated Caddyfile.
 func Args(configPath string) []string {
 	return []string{"run", "--config", configPath, "--adapter", "caddyfile"}
 }
 
-// EnsureCoverSite creates the cover-site directory and a placeholder index page
-// without overwriting an existing site.
 func EnsureCoverSite(baseDir string) error {
 	dir := CoverDir(baseDir)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -106,8 +92,6 @@ func EnsureCoverSite(baseDir string) error {
 	return config.WriteFileAtomic(index, []byte(coverPage), 0o644)
 }
 
-// BuildConfig renders the Caddyfile for the NaiveProxy forward proxy server.
-// Authentication and certificate paths must be safe to embed as Caddyfile tokens.
 func BuildConfig(cfg *config.Config, cert, key string, bridge *Bridge) (string, error) {
 	if cfg == nil {
 		return "", fmt.Errorf("naive config is nil")
@@ -170,7 +154,6 @@ func BuildConfig(cfg *config.Config, cert, key string, bridge *Bridge) (string, 
 	return b.String(), nil
 }
 
-// Credentials keeps exported client credentials aligned with Caddy's values.
 func Credentials(cfg *config.Config) (string, string) {
 	value := func(s string) string {
 		if s = strings.TrimSpace(s); s == "" {

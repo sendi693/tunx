@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -30,7 +31,6 @@ import (
 //go:embed index.html
 var webAssets embed.FS
 
-// Hooks provides lifecycle callbacks from the CLI into the Web UI server.
 type Hooks struct {
 	Deploy  func(context.Context, *config.Config) error
 	Restart func(baseDir string) error
@@ -72,12 +72,10 @@ func generateToken() (string, error) {
 	return hex.EncodeToString(buf[:]), nil
 }
 
-// Serve starts the embedded Web UI HTTP server on listenAddr (e.g. "127.0.0.1:18081").
 func Serve(listenAddr, baseDir string, hooks Hooks) error {
 	return ServeContext(context.Background(), listenAddr, baseDir, hooks)
 }
 
-// ServeContext starts the embedded Web UI HTTP server and shuts down gracefully on ctx cancel.
 func ServeContext(ctx context.Context, listenAddr, baseDir string, hooks Hooks) error {
 	token, err := generateToken()
 	if err != nil {
@@ -143,7 +141,6 @@ func ServeContext(ctx context.Context, listenAddr, baseDir string, hooks Hooks) 
 	return nil
 }
 
-// NewHandler constructs the HTTP handler for the Web UI and JSON APIs with a random auth token.
 func NewHandler(baseDir string, hooks Hooks) http.Handler {
 	token, err := generateToken()
 	if err != nil {
@@ -152,7 +149,6 @@ func NewHandler(baseDir string, hooks Hooks) http.Handler {
 	return NewHandlerWithToken(baseDir, hooks, token)
 }
 
-// NewHandlerWithToken constructs the HTTP handler secured with token and Host/CSRF defenses.
 func NewHandlerWithToken(
 	baseDir string,
 	hooks Hooks,
@@ -302,7 +298,6 @@ func NewHandlerWithToken(
 		opMu.Lock()
 		defer opMu.Unlock()
 
-		// Preserve CLI-configured fields that the Web UI form does not expose.
 		prevBytes, prevErr := os.ReadFile(config.ConfigFilePath(baseDir))
 		if existing, err := config.LoadFileConfig(baseDir); err == nil {
 			if fc.Argo == nil && existing.Argo != nil {
@@ -329,12 +324,12 @@ func NewHandlerWithToken(
 			fc.ACME, fc.DisableRenewal = existing.ACME, existing.DisableRenewal
 		}
 
-		cfg, err := config.InitializeFromEnv()
+		cfg, err := initConfigForBaseDir(baseDir)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
-		// Reset ports/flags from UI payload rather than merging stale ports.
+
 		cfg.Ports = make(map[config.ProtoKey]int)
 		cfg.SubEnabled = false
 		if err := config.ApplyFileConfig(cfg, &fc); err != nil {
@@ -346,6 +341,23 @@ func NewHandlerWithToken(
 		}
 		cfg.WarpRaw = strings.TrimSpace(fc.Warp)
 		cfg.WarpPolicy = config.ParseWarpPolicy(cfg.WarpRaw)
+		if (cfg.WarpPolicy.SingboxEnabled || cfg.WarpPolicy.XrayEnabled) && cfg.WarpPriv != "" {
+			warpV6 := net.ParseIP(cfg.WarpV6)
+			if warpV6 == nil || warpV6.To4() != nil {
+				writeError(w, http.StatusBadRequest, "warp_v6 must be an IPv6 address without a prefix")
+				return
+			}
+			rawRes := firstNonEmpty(
+				os.Getenv("warp_res"),
+				readFileTrim(filepath.Join(cfg.BaseDir, "warp_res")),
+			)
+			warpRes, err := parseWarpReserved(rawRes)
+			if err != nil {
+				writeError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			cfg.WarpRes = warpRes
+		}
 		cfg.HYJumpPort = strings.TrimSpace(fc.HY2JumpPorts)
 		cfg.HY2Obfs = strings.TrimSpace(fc.HY2Obfs)
 		if err := cfg.ResolveHY2Obfs(); err != nil {
@@ -395,7 +407,9 @@ func NewHandlerWithToken(
 		if hooks.Deploy != nil {
 			if err := hooks.Deploy(r.Context(), cfg); err != nil {
 				if prevErr == nil {
-					_ = config.WriteFileAtomic(config.ConfigFilePath(baseDir), prevBytes, 0o600)
+					_ = config.WriteFileAtomic(config.ConfigFilePath(cfg.BaseDir), prevBytes, 0o600)
+				} else if errors.Is(prevErr, os.ErrNotExist) {
+					_ = os.Remove(config.ConfigFilePath(cfg.BaseDir))
 				}
 				writeError(w, http.StatusInternalServerError, err.Error())
 				return
@@ -555,8 +569,7 @@ func buildState(baseDir string) stateResponse {
 	fc, err := config.LoadFileConfig(baseDir)
 	if err != nil {
 		fc = &config.FileConfig{Protocols: map[string]int{}}
-		// Match the secure defaults of a fresh deployment when no config
-		// exists yet; legacy config files keep their stored (false) values.
+
 		if errors.Is(err, os.ErrNotExist) {
 			yes := true
 			fc.BlockPrivate = &yes
@@ -627,4 +640,131 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
+}
+
+func initConfigForBaseDir(baseDir string) (*config.Config, error) {
+	if strings.TrimSpace(baseDir) == "" {
+		var err error
+		baseDir, err = config.BaseDir()
+		if err != nil {
+			return nil, err
+		}
+	}
+	subDir := filepath.Join(baseDir, "sub")
+	if err := os.MkdirAll(baseDir, 0o700); err != nil {
+		return nil, fmt.Errorf("create %s: %w", baseDir, err)
+	}
+	if err := os.Chmod(baseDir, 0o700); err != nil {
+		return nil, fmt.Errorf("secure %s: %w", baseDir, err)
+	}
+
+	cfg := &config.Config{
+		BaseDir: baseDir,
+		SubDir:  subDir,
+		RealitySNI: firstNonEmpty(
+			os.Getenv("reym"),
+			readFileTrim(filepath.Join(baseDir, "ym_vl_re")),
+			"apple.com",
+		),
+		CDNDomain: firstNonEmpty(
+			os.Getenv("cdnym"),
+			readFileTrim(filepath.Join(baseDir, "cdnym")),
+		),
+		ALNS:       os.Getenv("alns") == "y",
+		HYJumpPort: os.Getenv("hyjpt"),
+		HY2Obfs:    strings.TrimSpace(os.Getenv("hy2_obfs")),
+		NamePrefix: os.Getenv("name"),
+		IPExport:   os.Getenv("ippz"),
+		OpenPorts:  os.Getenv("oap") == "y",
+		VLESSEnc:   os.Getenv("vless_enc") == "y",
+		ArgoProto:  os.Getenv("argo"),
+		ArgoUDP:    os.Getenv("agqc") == "y",
+		ArgoDomain: os.Getenv("agn"),
+		ArgoToken:  os.Getenv("agk"),
+		WarpRaw:    strings.TrimSpace(os.Getenv("warp")),
+		WarpPriv: firstNonEmpty(
+			strings.TrimSpace(os.Getenv("warp_priv")),
+			readFileTrim(filepath.Join(baseDir, "warp_priv")),
+		),
+		WarpV6: firstNonEmpty(
+			strings.TrimSpace(os.Getenv("warp_v6")),
+			readFileTrim(filepath.Join(baseDir, "warp_v6")),
+		),
+		SnellMode:       strings.TrimSpace(os.Getenv("snell_mode")),
+		SnellDNSIPPref:  strings.TrimSpace(os.Getenv("snell_dns_ip_preference")),
+		TLSCert:         strings.TrimSpace(os.Getenv("tls_cert")),
+		TLSKey:          strings.TrimSpace(os.Getenv("tls_key")),
+		BlockPrivate:    true,
+		HY2BlockPrivate: true,
+		Ports:           make(map[config.ProtoKey]int),
+		Passwords:       make(map[config.ProtoKey]string),
+		Usernames:       make(map[config.ProtoKey]string),
+	}
+	if cfip := strings.TrimSpace(os.Getenv("cfip")); cfip != "" {
+		cfg.CFIPs = strings.Fields(cfip)
+	}
+	uuid, err := ensureUUIDInDir(baseDir, os.Getenv("uuid"))
+	if err != nil {
+		return nil, err
+	}
+	cfg.UUID = uuid
+	cfg.SubID = firstNonEmpty(os.Getenv("subid"), uuid)
+	return cfg, nil
+}
+
+func ensureUUIDInDir(baseDir, raw string) (string, error) {
+	uuidFile := filepath.Join(baseDir, "uuid")
+	if raw = strings.TrimSpace(raw); raw != "" {
+		if err := config.WriteFileAtomic(uuidFile, []byte(raw+"\n"), 0o600); err != nil {
+			return "", err
+		}
+		return raw, nil
+	}
+	if existing := readFileTrim(uuidFile); existing != "" {
+		return existing, nil
+	}
+	u, err := config.GenerateUUIDv4()
+	if err != nil {
+		return "", err
+	}
+	if err := config.WriteFileAtomic(uuidFile, []byte(u+"\n"), 0o600); err != nil {
+		return "", err
+	}
+	return u, nil
+}
+
+func parseWarpReserved(raw string) ([]int, error) {
+	raw = strings.TrimSpace(raw)
+	raw = strings.TrimPrefix(raw, "[")
+	raw = strings.TrimSuffix(raw, "]")
+	parts := strings.Split(raw, ",")
+	if len(parts) != 3 {
+		return nil, fmt.Errorf("warp_res must contain three comma-separated bytes")
+	}
+	reserved := make([]int, len(parts))
+	for i, part := range parts {
+		v, err := strconv.Atoi(strings.TrimSpace(part))
+		if err != nil || v < 0 || v > 255 {
+			return nil, fmt.Errorf("warp_res values must be integers from 0 to 255")
+		}
+		reserved[i] = v
+	}
+	return reserved, nil
+}
+
+func readFileTrim(path string) string {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(b))
+}
+
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if strings.TrimSpace(v) != "" {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
 }

@@ -78,11 +78,12 @@ type replacement struct {
 	data []byte
 }
 
-// Read all originals before the first write. Restore them before restarting
-// any affected service if installation or activation fails.
 func installFiles(files []replacement, activate func() error) error {
 	originals := make([][]byte, len(files))
+	existed := make([]bool, len(files))
+	modes := make([]os.FileMode, len(files))
 	for i, f := range files {
+		modes[i] = 0o600
 		info, err := os.Lstat(f.path)
 		if os.IsNotExist(err) {
 			continue
@@ -93,6 +94,8 @@ func installFiles(files []replacement, activate func() error) error {
 		if !info.Mode().IsRegular() {
 			return fmt.Errorf("refusing to replace non-regular file %s", f.path)
 		}
+		existed[i] = true
+		modes[i] = info.Mode().Perm()
 		originals[i], err = os.ReadFile(f.path)
 		if err != nil {
 			return err
@@ -102,17 +105,17 @@ func installFiles(files []replacement, activate func() error) error {
 		var result error
 		for i := n - 1; i >= 0; i-- {
 			var err error
-			if originals[i] == nil {
+			if !existed[i] {
 				err = os.Remove(files[i].path)
 			} else {
-				err = config.WriteFileAtomic(files[i].path, originals[i], 0600)
+				err = config.WriteFileAtomic(files[i].path, originals[i], modes[i])
 			}
 			result = errors.Join(result, err)
 		}
 		return result
 	}
 	for i, f := range files {
-		if err := config.WriteFileAtomic(f.path, f.data, 0600); err != nil {
+		if err := config.WriteFileAtomic(f.path, f.data, modes[i]); err != nil {
 			return errors.Join(err, rollback(i))
 		}
 	}

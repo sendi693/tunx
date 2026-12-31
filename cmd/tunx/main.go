@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -58,14 +59,7 @@ func runInit(root *cobra.Command) error {
 			reader,
 			fmt.Sprintf("%s port (0 to skip) [%d]: ", label, defPort),
 		)
-		if ans == "" {
-			cfg.Ports[key] = defPort
-			return
-		}
-		p, err := strconv.Atoi(ans)
-		if err == nil && p > 0 && p <= 65535 {
-			cfg.Ports[key] = p
-		}
+		applyPromptPort(cfg, label, key, defPort, ans, os.Stderr)
 	}
 
 	promptPort("VLESS-TCP-Reality", config.ProtoVLPT, 443)
@@ -447,9 +441,6 @@ func runFirewall(action, portArg string) error {
 	return core.ManageTCPRateLimit(action, port)
 }
 
-// runHY2HopSync restores tunx-managed Hysteria2 port-hopping rules. It is
-// invoked as a privilege-bearing ExecStartPre/pre_start hook on every service
-// start so the rules survive reboots.
 func runHY2HopSync(portArg, ranges string) error {
 	port, err := strconv.Atoi(portArg)
 	if err != nil || port < 1 || port > 65535 {
@@ -475,18 +466,59 @@ func runUninstall(force bool) error {
 			return nil
 		}
 	}
-	lock, err := lockDeployment(baseDir)
-	if err != nil {
-		return err
+	var lock *os.File
+	if _, statErr := os.Stat(baseDir); statErr == nil {
+		lock, err = lockDeployment(baseDir)
+		if err != nil {
+			return err
+		}
+		defer func() {
+			if lock != nil {
+				_ = lock.Close()
+			}
+		}()
+	} else if !errors.Is(statErr, os.ErrNotExist) {
+		return statErr
 	}
-	defer lock.Close()
 	core.ClearHY2PortHopping()
 	core.StopAll(baseDir)
+	if lock != nil {
+		if err := lock.Close(); err != nil {
+			return err
+		}
+		lock = nil
+	}
 	if err := os.RemoveAll(baseDir); err != nil {
 		return err
 	}
+	homeDir, homeErr := os.UserHomeDir()
+	if homeErr != nil || homeDir == "" {
+		homeDir = filepath.Dir(baseDir)
+	}
+	removeCompletions(homeDir, systemBashCompletionPath)
 	fmt.Println("[OK] Uninstalled tunx and removed", baseDir)
 	return nil
+}
+
+func applyPromptPort(cfg *config.Config, label string, key config.ProtoKey, defPort int, ans string, errOut io.Writer) {
+	if ans == "" {
+		if defPort > 0 {
+			cfg.Ports[key] = defPort
+		} else {
+			delete(cfg.Ports, key)
+		}
+		return
+	}
+	p, err := strconv.Atoi(ans)
+	if err != nil || p < 0 || p > 65535 {
+		fmt.Fprintf(errOut, "[WARN] Invalid port %q for %s (expected 0 or 1-65535); ignoring input\n", ans, label)
+		return
+	}
+	if p == 0 {
+		delete(cfg.Ports, key)
+		return
+	}
+	cfg.Ports[key] = p
 }
 
 func upgradeCore(kind string) error {

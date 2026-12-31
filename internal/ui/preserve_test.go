@@ -22,7 +22,6 @@ func TestWebUIApplyPreservesCLIFieldsAndRollsBackOnDeployError(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Pre-seed CLI-configured Argo, CFIPs, CDNDomain, ALNS, and Subscription.Token
 	seed := &config.Config{
 		BaseDir:    baseDir,
 		UUID:       "11111111-1111-4111-8111-111111111111",
@@ -56,7 +55,6 @@ func TestWebUIApplyPreservesCLIFieldsAndRollsBackOnDeployError(t *testing.T) {
 		},
 	}, testToken)
 
-	// 1. Apply from Web UI (which omits argo, cf_ips, cdn_domain, alns, subscription.token)
 	body := `{"protocols":{"vless_reality":443,"vless_ws":2086},"reality_sni":"example.org","subscription":{"enabled":true,"port":18080}}`
 	req := newLocalRequest(http.MethodPost, "/api/apply", body)
 	req.Header.Set("Authorization", "Bearer "+testToken)
@@ -78,7 +76,6 @@ func TestWebUIApplyPreservesCLIFieldsAndRollsBackOnDeployError(t *testing.T) {
 		t.Fatalf("expected custom TLS certificate paths to be preserved, got %+v", deployed)
 	}
 
-	// 2. Deploy failure must roll back tunx.json to previous state
 	failDeploy = true
 	body2 := `{"protocols":{"hysteria2":8443},"reality_sni":"broken.org","subscription":{"enabled":false}}`
 	req = newLocalRequest(http.MethodPost, "/api/apply", body2)

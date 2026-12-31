@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	neturl "net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -24,16 +25,43 @@ import (
 
 var (
 	metaHTTPClient = &http.Client{Timeout: 15 * time.Second}
-	dlHTTPClient   = &http.Client{Timeout: 90 * time.Second}
-	noRedirClient  = &http.Client{
+	dlHTTPClient   = &http.Client{
+		Timeout:       90 * time.Second,
+		CheckRedirect: checkHTTPSRedirect,
+	}
+	noRedirClient = &http.Client{
 		Timeout: 15 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
 	}
+	githubWebBase    = "https://github.com"
+	githubAPIBase    = "https://api.github.com"
+	maxHTTPBytesSize = int64(1 << 20)
+	maxDownloadSize  = int64(256 << 20)
 )
 
-// Arch returns normalized cpu architecture ("amd64" or "arm64").
+func checkHTTPSRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return fmt.Errorf("stopped after 10 redirects")
+	}
+	if !strings.EqualFold(req.URL.Scheme, "https") {
+		return fmt.Errorf("refusing redirect to non-https URL: %q", req.URL.Redacted())
+	}
+	return nil
+}
+
+func validateHTTPSURL(rawURL string) error {
+	u, err := neturl.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return fmt.Errorf("invalid download URL: %w", err)
+	}
+	if !strings.EqualFold(u.Scheme, "https") || u.Host == "" {
+		return fmt.Errorf("download URL must use https scheme: %q", rawURL)
+	}
+	return nil
+}
+
 func Arch() (string, error) {
 	switch runtime.GOARCH {
 	case "amd64", "arm64":
@@ -51,7 +79,6 @@ type coreDownloadSpec struct {
 	checksumSuffix string
 	resolve        func(arch string) (url, assetName, expectedSHA string, err error)
 	extract        func(archivePath, dstPath string) error
-	directInstall  bool // true for cloudflared (no config validation/backup)
 }
 
 func ensureCoreBinary(baseDir string, force bool, spec coreDownloadSpec) (string, error) {
@@ -82,7 +109,6 @@ func ensureCoreBinary(baseDir string, force bool, spec coreDownloadSpec) (string
 		}
 	}
 
-	// Stream download directly to a temp file while computing SHA-256 in a single pass.
 	tmpFile, actualSHA, err := downloadToTempWithSHA256(baseDir, url)
 	if err != nil {
 		return "", fmt.Errorf("download %s: %w", spec.kind, err)
@@ -98,12 +124,6 @@ func ensureCoreBinary(baseDir string, force bool, spec coreDownloadSpec) (string
 		return "", err
 	}
 
-	if spec.directInstall {
-		if err := spec.extract(tmpFile, binPath); err != nil {
-			return "", err
-		}
-		return binPath, nil
-	}
 	if err := installCoreBinary(baseDir, spec.kind, spec.configName, func(path string) error {
 		return spec.extract(tmpFile, path)
 	}); err != nil {
@@ -112,7 +132,6 @@ func ensureCoreBinary(baseDir string, force bool, spec coreDownloadSpec) (string
 	return binPath, nil
 }
 
-// EnsureXray downloads official Xray-core binary if missing or force=true.
 func EnsureXray(baseDir string, force bool) (string, error) {
 	return ensureCoreBinary(baseDir, force, coreDownloadSpec{
 		kind:           "xray",
@@ -134,7 +153,6 @@ func EnsureXray(baseDir string, force bool) (string, error) {
 	})
 }
 
-// EnsureSingbox downloads official sing-box binary if missing or force=true.
 func EnsureSingbox(baseDir string, force bool) (string, error) {
 	return ensureCoreBinary(baseDir, force, coreDownloadSpec{
 		kind:           "sing-box",
@@ -176,7 +194,6 @@ var pinnedSnellSHA256 = map[string]string{
 	"snell-server-v6.0.0-linux-aarch64.zip": "a0b2915cbc77dc3baf8fa069e741c20808d8a10c3a8a93e709a0a580645c3bd7",
 }
 
-// EnsureSnell downloads the official Snell v6 server binary if missing or force=true.
 func EnsureSnell(baseDir string, force bool) (string, error) {
 	return ensureCoreBinary(baseDir, force, coreDownloadSpec{
 		kind:           "snell-server",
@@ -205,7 +222,6 @@ const (
 	pinnedCaddySHA256   = "c273dc07dd79c5919f97639cbdcb559d40ce90475dbd8aac80641b0a8c8065ff"
 )
 
-// EnsureCaddy downloads the official Caddy forwardproxy/NaiveProxy server build.
 func EnsureCaddy(baseDir string, force bool) (string, error) {
 	return ensureCoreBinary(baseDir, force, coreDownloadSpec{
 		kind:       "caddy",
@@ -237,14 +253,12 @@ func EnsureCaddy(baseDir string, force bool) (string, error) {
 	})
 }
 
-// EnsureCloudflared downloads official cloudflared binary if missing or force=true.
 func EnsureCloudflared(baseDir string, force bool) (string, error) {
 	return ensureCoreBinary(baseDir, force, coreDownloadSpec{
 		kind:           "cloudflared",
 		shaEnv:         "TUNX_CF_SHA256",
 		urlEnv:         "TUNX_CF_URL",
 		checksumSuffix: ".sha256",
-		directInstall:  true,
 		resolve: func(arch string) (string, string, string, error) {
 			asset := fmt.Sprintf("cloudflared-linux-%s", arch)
 			if ghURL, ghSHA, err := fetchGitHubAsset("cloudflare/cloudflared", func(name string) bool { return name == asset }); err == nil {
@@ -348,6 +362,12 @@ func rollbackCore(baseDir, kind, configName string) error {
 	return withCoreLock(baseDir, kind, func() error {
 		active := filepath.Join(baseDir, kind)
 		previous := active + ".previous"
+		if _, err := os.Stat(previous); err != nil {
+			if os.IsNotExist(err) {
+				return fmt.Errorf("no previous %s binary available at %s", kind, previous)
+			}
+			return err
+		}
 		if err := validateCoreCandidate(baseDir, kind, configName, previous); err != nil {
 			return err
 		}
@@ -355,7 +375,6 @@ func rollbackCore(baseDir, kind, configName string) error {
 	})
 }
 
-// RestorePreviousCore validates and restores the previous installed core.
 func RestorePreviousCore(baseDir, kind string) error {
 	switch kind {
 	case "xray":
@@ -368,6 +387,8 @@ func RestorePreviousCore(baseDir, kind string) error {
 		return rollbackCore(baseDir, "snell-server", "")
 	case "caddy", "naive":
 		return rollbackCore(baseDir, "caddy", "naive.caddyfile")
+	case "cloudflared", "argo":
+		return rollbackCore(baseDir, "cloudflared", "")
 	default:
 		return fmt.Errorf("unsupported rollback core: %s", kind)
 	}
@@ -500,24 +521,43 @@ func parseChecksumText(text, assetName string) string {
 }
 
 func fetchLatestGitHubTag(repo string) (string, error) {
-	resp, err := noRedirClient.Get(fmt.Sprintf("https://github.com/%s/releases/latest", repo))
-	if err == nil {
-		defer resp.Body.Close()
-		if loc := resp.Header.Get("Location"); loc != "" {
-			if idx := strings.LastIndex(loc, "/"); idx >= 0 {
-				return loc[idx+1:], nil
+	if req, err := http.NewRequest(
+		http.MethodGet,
+		fmt.Sprintf("%s/%s/releases/latest", githubWebBase, repo),
+		nil,
+	); err == nil {
+		req.Header.Set("User-Agent", "tunx")
+		if resp, err := noRedirClient.Do(req); err == nil {
+			defer resp.Body.Close()
+			if loc := resp.Header.Get("Location"); loc != "" {
+				if idx := strings.LastIndex(loc, "/"); idx >= 0 && idx+1 < len(loc) {
+					return loc[idx+1:], nil
+				}
 			}
 		}
 	}
-	apiResp, err := metaHTTPClient.Get(fmt.Sprintf("https://api.github.com/repos/%s/releases/latest", repo))
+	apiReq, err := http.NewRequest(
+		http.MethodGet,
+		fmt.Sprintf("%s/repos/%s/releases/latest", githubAPIBase, repo),
+		nil,
+	)
+	if err != nil {
+		return "", err
+	}
+	apiReq.Header.Set("User-Agent", "tunx")
+	apiReq.Header.Set("Accept", "application/vnd.github+json")
+	apiResp, err := metaHTTPClient.Do(apiReq)
 	if err != nil {
 		return "", err
 	}
 	defer apiResp.Body.Close()
+	if apiResp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("github api HTTP %d for %s", apiResp.StatusCode, repo)
+	}
 	var payload struct {
 		TagName string `json:"tag_name"`
 	}
-	if err := json.NewDecoder(apiResp.Body).Decode(&payload); err != nil {
+	if err := json.NewDecoder(io.LimitReader(apiResp.Body, maxHTTPBytesSize)).Decode(&payload); err != nil {
 		return "", err
 	}
 	if payload.TagName == "" {
@@ -526,26 +566,39 @@ func fetchLatestGitHubTag(repo string) (string, error) {
 	return payload.TagName, nil
 }
 
-func httpGetBytes(url string) ([]byte, error) {
-	resp, err := dlHTTPClient.Get(url)
+func httpGetBytes(rawURL string) ([]byte, error) {
+	if err := validateHTTPSURL(rawURL); err != nil {
+		return nil, err
+	}
+	resp, err := dlHTTPClient.Get(rawURL)
 	if err != nil {
 		return nil, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("HTTP %d for %s", resp.StatusCode, url)
+		return nil, fmt.Errorf("HTTP %d for %s", resp.StatusCode, rawURL)
 	}
-	return io.ReadAll(resp.Body)
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxHTTPBytesSize+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > maxHTTPBytesSize {
+		return nil, fmt.Errorf("response from %s exceeds size limit (%d bytes)", rawURL, maxHTTPBytesSize)
+	}
+	return data, nil
 }
 
-func downloadToTempWithSHA256(dir, url string) (string, string, error) {
-	resp, err := dlHTTPClient.Get(url)
+func downloadToTempWithSHA256(dir, rawURL string) (string, string, error) {
+	if err := validateHTTPSURL(rawURL); err != nil {
+		return "", "", err
+	}
+	resp, err := dlHTTPClient.Get(rawURL)
 	if err != nil {
 		return "", "", err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", "", fmt.Errorf("HTTP %d for %s", resp.StatusCode, url)
+		return "", "", fmt.Errorf("HTTP %d for %s", resp.StatusCode, rawURL)
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", "", err
@@ -556,10 +609,16 @@ func downloadToTempWithSHA256(dir, url string) (string, string, error) {
 	}
 	tmpPath := tmp.Name()
 	hasher := sha256.New()
-	if _, err := io.Copy(tmp, io.TeeReader(resp.Body, hasher)); err != nil {
+	n, err := io.Copy(tmp, io.TeeReader(io.LimitReader(resp.Body, maxDownloadSize+1), hasher))
+	if err != nil {
 		_ = tmp.Close()
 		_ = os.Remove(tmpPath)
 		return "", "", err
+	}
+	if n > maxDownloadSize {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+		return "", "", fmt.Errorf("download from %s exceeds size limit (%d bytes)", rawURL, maxDownloadSize)
 	}
 	if err := tmp.Close(); err != nil {
 		_ = os.Remove(tmpPath)
@@ -661,7 +720,6 @@ func writeExecutable(r io.Reader, dstPath string) error {
 	return os.Rename(tmp, dstPath)
 }
 
-// EnsureHysteria2 installs the official standalone Linux executable.
 func EnsureHysteria2(baseDir string, force bool) (string, error) {
 	return ensureCoreBinary(baseDir, force, coreDownloadSpec{
 		kind: "hysteria2", shaEnv: "TUNX_HYSTERIA2_SHA256", urlEnv: "TUNX_HYSTERIA2_URL",
@@ -669,7 +727,7 @@ func EnsureHysteria2(baseDir string, force bool) (string, error) {
 			asset := "hysteria-linux-" + arch
 			url, digest, err := fetchGitHubAsset("HyNetworks/hysteria", func(name string) bool { return name == asset })
 			if err != nil || digest == "" {
-				// Use a known release when GitHub metadata is unavailable or rate limited.
+
 				digest = map[string]string{"amd64": "fc25edff9948708cb00a4ff01f3bccde677660aca050133bb1ad46c6860362d2", "arm64": "e7c52241299fe85aba11e9d36e85d8d88ddbb5799ac0e33d272219d20e313bab"}[arch]
 				url = "https://github.com/HyNetworks/hysteria/releases/download/app/v2.14.0/" + asset
 			}

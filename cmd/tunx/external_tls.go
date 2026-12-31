@@ -15,8 +15,6 @@ import (
 	"tunx/internal/sub"
 )
 
-// Only public metadata is persisted. Reopen both paths on every check so
-// Certbot's live/ symlink rotations are visible even when timestamps match.
 type externalIdentity struct {
 	SHA256 string
 	Name   string
@@ -80,8 +78,7 @@ func (s *renewalState) syncExternal(ctx context.Context, plan func(*config.Confi
 }
 
 func (s *renewalState) activateExternal(next *externalIdentity, files []replacement, reload func() error) error {
-	// The external issuer owns both files. Only publish the staged subscriptions
-	// and new baseline once activation succeeds with a stable pair.
+
 	check := func() error {
 		current, err := readExternal(&s.Config)
 		if err != nil {

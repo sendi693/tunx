@@ -28,6 +28,9 @@ func deployConfig(ctx context.Context, cfg *config.Config) error {
 		return err
 	}
 	defer lock.Close()
+	if cfg.ArgoProto != "" && cfg.Ports[config.ProtoKey(cfg.ArgoProto)] <= 0 {
+		return fmt.Errorf("argo target protocol %q is not enabled", cfg.ArgoProto)
+	}
 	hy2Bridge, err := hysteria.NewBridge(cfg)
 	if err != nil {
 		return err
@@ -36,7 +39,7 @@ func deployConfig(ctx context.Context, cfg *config.Config) error {
 	if err != nil {
 		return err
 	}
-	// Phase 1: Run independent network/setup steps concurrently.
+
 	var (
 		serverIP string
 		certPath string
@@ -51,6 +54,7 @@ func deployConfig(ctx context.Context, cfg *config.Config) error {
 		errMu   sync.Mutex
 		firstEr error
 	)
+	defer wg.Wait()
 	recordErr := func(err error) {
 		if err == nil {
 			return
@@ -133,9 +137,6 @@ func deployConfig(ctx context.Context, cfg *config.Config) error {
 		})
 	}
 	if cfg.ArgoProto != "" {
-		if cfg.Ports[config.ProtoKey(cfg.ArgoProto)] <= 0 {
-			return fmt.Errorf("argo target protocol %q is not enabled", cfg.ArgoProto)
-		}
 		goTask(func() error {
 			var err error
 			cfBin, err = core.EnsureCloudflared(cfg.BaseDir, false)
@@ -167,7 +168,6 @@ func deployConfig(ctx context.Context, cfg *config.Config) error {
 		}
 	}
 
-	// Phase 2: Build, validate, and start core services.
 	var xrKeys *xray.Keys
 	if cfg.HasXray() {
 		var err error
@@ -408,7 +408,7 @@ func startArgoService(ctx context.Context, cfg *config.Config, cfBin string) err
 			argoArgs = append(argoArgs, "--protocol", "quic")
 		}
 		argoArgs = append(argoArgs, "run")
-		// Pass token via TUNNEL_TOKEN environment variable so it never appears in process argv.
+
 		if err := core.StartServiceWithEnv("argo", cfBin, argoArgs, []string{"TUNNEL_TOKEN=" + cfg.ArgoToken}); err != nil {
 			return err
 		}

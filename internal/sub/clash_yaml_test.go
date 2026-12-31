@@ -98,13 +98,11 @@ func TestBuildClashYAMLRoundTrip(t *testing.T) {
 		t.Fatalf("buildClashYAML failed: %v", err)
 	}
 
-	// Verify generic YAML validity.
 	var generic map[string]any
 	if err := yaml.Unmarshal(raw, &generic); err != nil {
 		t.Fatalf("yaml.Unmarshal into map failed: %v\n%s", err, string(raw))
 	}
 
-	// Verify typed round-trip.
 	var parsed clashConfig
 	if err := yaml.Unmarshal(raw, &parsed); err != nil {
 		t.Fatalf(
@@ -178,7 +176,6 @@ func TestBuildClashYAMLRoundTrip(t *testing.T) {
 		)
 	}
 
-	// Verify alterId: 0 is present on vmess and omitted on non-vmess.
 	rawProxies, ok := generic["proxies"].([]any)
 	if !ok || len(rawProxies) != len(proxies) {
 		t.Fatalf("unexpected raw proxies: %#v", generic["proxies"])
@@ -222,7 +219,7 @@ func TestBuildClashYAMLAdversarialInputs(t *testing.T) {
 			} else {
 				name = "vless-reality"
 			}
-			// Also test raw NamePrefix itself as a proxy name (e.g. exact "true", "null", "").
+
 			exactName := tc.namePrefix
 			proxies := []clashProxy{
 				{
@@ -297,7 +294,6 @@ func TestBuildClashYAMLAdversarialInputs(t *testing.T) {
 				)
 			}
 
-			// Verify exactName is decoded as a YAML string, not bool/nil, in generic map.
 			rawProxies := generic["proxies"].([]any)
 			p1 := rawProxies[1].(map[string]any)
 			if gotName, ok := p1["name"].(string); !ok || gotName != exactName {
@@ -315,7 +311,6 @@ func TestBuildClashYAMLAdversarialInputs(t *testing.T) {
 				)
 			}
 
-			// Verify proxy-groups preserve exact names.
 			wantGroup := []string{"AUTO", name, exactName}
 			if !reflect.DeepEqual(parsed.ProxyGroups[0].Proxies, wantGroup) {
 				t.Fatalf(
@@ -349,27 +344,29 @@ func TestBuildClashYAMLEmptyProxies(t *testing.T) {
 			if len(parsed.Proxies) != 0 {
 				t.Fatalf("got %d proxies, want 0", len(parsed.Proxies))
 			}
-			if !reflect.DeepEqual(
-				parsed.ProxyGroups[0].Proxies,
-				[]string{"AUTO"},
-			) {
+			if len(parsed.ProxyGroups) != 0 {
 				t.Fatalf(
-					"PROXY group = %v, want [AUTO]",
-					parsed.ProxyGroups[0].Proxies,
+					"got %d proxy-groups (%+v), want 0 when no proxies exist",
+					len(parsed.ProxyGroups),
+					parsed.ProxyGroups,
 				)
 			}
-			if len(parsed.ProxyGroups[1].Proxies) != 0 {
-				t.Fatalf(
-					"AUTO group = %v, want empty",
-					parsed.ProxyGroups[1].Proxies,
-				)
+			hasMatchDirect := false
+			for _, rule := range parsed.Rules {
+				if strings.Contains(rule, ",PROXY") {
+					t.Fatalf("empty Clash config must not reference PROXY in rule %q", rule)
+				}
+				if rule == "MATCH,DIRECT" {
+					hasMatchDirect = true
+				}
+			}
+			if !hasMatchDirect {
+				t.Fatalf("empty Clash config missing MATCH,DIRECT rule: %v", parsed.Rules)
 			}
 		})
 	}
 }
 
-// TestBuildClashYAMLDomesticDirectSuffixes guards the compact Mihomo DNS
-// policy and direct rule-set configuration.
 func TestBuildClashYAMLDomesticDirectSuffixes(t *testing.T) {
 	raw, err := buildClashYAML(nil, nil)
 	if err != nil {

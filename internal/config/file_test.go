@@ -78,7 +78,6 @@ func TestWriteFileAtomic(t *testing.T) {
 		t.Fatalf("unexpected initial content: %q", string(got))
 	}
 
-	// Overwrite atomically and verify new content.
 	if err := WriteFileAtomic(target, []byte("second\n"), 0o600); err != nil {
 		t.Fatalf("WriteFileAtomic overwrite: %v", err)
 	}
@@ -90,7 +89,6 @@ func TestWriteFileAtomic(t *testing.T) {
 		t.Fatalf("unexpected overwritten content: %q", string(got))
 	}
 
-	// Ensure no leftover temporary files remain in the directory.
 	entries, err := os.ReadDir(tmp)
 	if err != nil {
 		t.Fatalf("ReadDir: %v", err)
@@ -103,7 +101,6 @@ func TestWriteFileAtomic(t *testing.T) {
 		t.Fatalf("unexpected directory entries after atomic write: %v", names)
 	}
 
-	// Missing parent directory must return an error.
 	missingPath := filepath.Join(tmp, "does-not-exist", "file.json")
 	if err := WriteFileAtomic(missingPath, []byte("data"), 0o600); err == nil {
 		t.Fatal("expected error when parent directory does not exist")
@@ -111,13 +108,12 @@ func TestWriteFileAtomic(t *testing.T) {
 }
 
 func TestFileConfigArgoOmitEmptyAndRoundTrip(t *testing.T) {
-	// Clear argo env vars so ApplyFileConfig tests aren't affected by host env.
+
 	t.Setenv("argo", "")
 	t.Setenv("agqc", "")
 	t.Setenv("agn", "")
 	t.Setenv("agk", "")
 
-	// 1. Marshaling FileConfig with no Argo settings must omit "argo".
 	fcEmpty := FileConfig{
 		Protocols: map[string]int{"vless_reality": 443},
 	}
@@ -132,7 +128,6 @@ func TestFileConfigArgoOmitEmptyAndRoundTrip(t *testing.T) {
 		)
 	}
 
-	// 2. SaveToFile with no Argo settings must also omit "argo" in tunx.json.
 	tmp1 := t.TempDir()
 	u, err := GenerateUUIDv4()
 	if err != nil {
@@ -159,7 +154,6 @@ func TestFileConfigArgoOmitEmptyAndRoundTrip(t *testing.T) {
 		)
 	}
 
-	// 3. SaveToFile -> LoadFileConfig -> ApplyFileConfig with Argo settings round-trips cleanly.
 	tmp2 := t.TempDir()
 	cfgWithArgo := &Config{
 		BaseDir:    tmp2,
@@ -275,7 +269,7 @@ func TestFileConfigSnellRoundTrip(t *testing.T) {
 
 func TestPrivateBlockDefaultsForNewAndLegacyConfigs(t *testing.T) {
 	dir := t.TempDir()
-	// Legacy tunx.json without the new keys keeps private blocking disabled.
+
 	legacy := &FileConfig{Protocols: map[string]int{"hysteria2": 8443}}
 	cfg := &Config{
 		BaseDir:         dir,
@@ -291,7 +285,7 @@ func TestPrivateBlockDefaultsForNewAndLegacyConfigs(t *testing.T) {
 	if cfg.BlockPrivate || cfg.HY2BlockPrivate {
 		t.Fatalf("legacy config should keep private blocking disabled: %+v", cfg)
 	}
-	// Explicit false and true values round-trip.
+
 	yes, no := true, false
 	explicit := &FileConfig{Protocols: map[string]int{"hysteria2": 8443}, BlockPrivate: &yes, HY2BlockPrivate: &no}
 	cfg2 := &Config{BaseDir: dir, Ports: map[ProtoKey]int{}, Passwords: map[ProtoKey]string{}, Usernames: map[ProtoKey]string{}}
@@ -301,7 +295,7 @@ func TestPrivateBlockDefaultsForNewAndLegacyConfigs(t *testing.T) {
 	if !cfg2.BlockPrivate || cfg2.HY2BlockPrivate {
 		t.Fatalf("explicit private flags not applied: %+v", cfg2)
 	}
-	// SaveToFile writes both flags so legacy detection does not repeat.
+
 	cfg2.Ports[ProtoHYPT] = 8443
 	if err := SaveToFile(cfg2); err != nil {
 		t.Fatal(err)
@@ -312,5 +306,103 @@ func TestPrivateBlockDefaultsForNewAndLegacyConfigs(t *testing.T) {
 	}
 	if fc.BlockPrivate == nil || !*fc.BlockPrivate || fc.HY2BlockPrivate == nil || *fc.HY2BlockPrivate {
 		t.Fatalf("unexpected persisted private flags: %+v", fc)
+	}
+}
+
+func TestApplyFileConfigPersistenceEdgeCases(t *testing.T) {
+	t.Setenv("subid", "")
+	t.Setenv("argo", "")
+	t.Setenv("warp", "")
+	t.Setenv("warp_res", "")
+
+	dir := t.TempDir()
+	if err := WriteFileAtomic(filepath.Join(dir, "subport.log"), []byte("443\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveWarpCredentials(dir, "priv", "2606:4700:110::2", []int{4, 5, 6}); err != nil {
+		t.Fatal(err)
+	}
+
+	fc := &FileConfig{
+		Protocols: map[string]int{"vless_reality": 443},
+		Warp:      "s4",
+		Argo:      &ArgoConfig{Protocol: "vless-ws"},
+	}
+	fc.Subscription.Enabled = true
+	fc.Subscription.Port = 18080
+	fc.Subscription.Token = "persisted-token"
+
+	c1 := &Config{
+		BaseDir:    dir,
+		UUID:       "11111111-1111-4111-8111-111111111111",
+		SubEnabled: true,
+		SubPort:    18080,
+		SubID:      "11111111-1111-4111-8111-111111111111",
+		WarpPriv:   "priv",
+		WarpV6:     "2606:4700:110::2",
+		Ports:      map[ProtoKey]int{},
+		Passwords:  map[ProtoKey]string{},
+		Usernames:  map[ProtoKey]string{},
+	}
+	if err := ApplyFileConfig(c1, fc); err != nil {
+		t.Fatalf("ApplyFileConfig(c1): %v", err)
+	}
+	if c1.SubID != "persisted-token" {
+		t.Fatalf("SubID = %q, want persisted-token", c1.SubID)
+	}
+	if c1.ArgoProto != string(ProtoVWPT) {
+		t.Fatalf("ArgoProto = %q, want %q", c1.ArgoProto, ProtoVWPT)
+	}
+	if len(c1.WarpRes) != 3 || c1.WarpRes[0] != 4 || c1.WarpRes[1] != 5 || c1.WarpRes[2] != 6 {
+		t.Fatalf("WarpRes = %v, want [4 5 6]", c1.WarpRes)
+	}
+
+	t.Setenv("subid", "env-token")
+	cEnv := &Config{
+		BaseDir:    dir,
+		SubEnabled: true,
+		SubPort:    18080,
+		SubID:      "env-token",
+		Ports:      map[ProtoKey]int{},
+		Passwords:  map[ProtoKey]string{},
+		Usernames:  map[ProtoKey]string{},
+	}
+	if err := ApplyFileConfig(cEnv, fc); err != nil {
+		t.Fatalf("ApplyFileConfig(cEnv): %v", err)
+	}
+	if cEnv.SubID != "env-token" {
+		t.Fatalf("SubID = %q, want env-token when subid env is set", cEnv.SubID)
+	}
+	t.Setenv("subid", "")
+
+	fcNoSubPort := &FileConfig{
+		Protocols: map[string]int{"vless_reality": 443},
+	}
+	fcNoSubPort.Subscription.Enabled = true
+	c2 := &Config{
+		BaseDir:   dir,
+		Ports:     map[ProtoKey]int{},
+		Passwords: map[ProtoKey]string{},
+		Usernames: map[ProtoKey]string{},
+	}
+	if err := ApplyFileConfig(c2, fcNoSubPort); err != nil {
+		t.Fatalf("ApplyFileConfig(c2): %v", err)
+	}
+	if c2.SubPort == 443 || c2.SubPort < 1 || c2.SubPort > 65535 {
+		t.Fatalf("SubPort = %d, must avoid protocol port 443", c2.SubPort)
+	}
+
+	fcBadArgo := &FileConfig{
+		Protocols: map[string]int{"vless_reality": 443},
+		Argo:      &ArgoConfig{Protocol: "bogus"},
+	}
+	c3 := &Config{
+		BaseDir:   dir,
+		Ports:     map[ProtoKey]int{},
+		Passwords: map[ProtoKey]string{},
+		Usernames: map[ProtoKey]string{},
+	}
+	if err := ApplyFileConfig(c3, fcBadArgo); err == nil {
+		t.Fatal("expected ApplyFileConfig to reject unsupported argo protocol")
 	}
 }

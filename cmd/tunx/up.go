@@ -13,6 +13,8 @@ import (
 	"tunx/internal/platform"
 )
 
+var runDeploy = deployConfig
+
 type upOptions struct {
 	protoPorts                         map[config.ProtoKey]*int
 	snellMode                          string
@@ -111,7 +113,6 @@ func runUp(cmd *cobra.Command, fl *upOptions) error {
 		return err
 	}
 
-	// Load existing ~/.tunx/tunx.json as base if present
 	prevBytes, prevErr := os.ReadFile(config.ConfigFilePath(cfg.BaseDir))
 	if fc, err := config.LoadFileConfig(cfg.BaseDir); err == nil {
 		if err := config.ApplyFileConfig(cfg, fc); err != nil {
@@ -332,9 +333,11 @@ func runUp(cmd *cobra.Command, fl *upOptions) error {
 	}
 	ctx, stop := signalContext()
 	defer stop()
-	if err := deployConfig(ctx, cfg); err != nil {
+	if err := runDeploy(ctx, cfg); err != nil {
 		if prevErr == nil {
 			_ = config.WriteFileAtomic(config.ConfigFilePath(cfg.BaseDir), prevBytes, 0o600)
+		} else if errors.Is(prevErr, os.ErrNotExist) {
+			_ = os.Remove(config.ConfigFilePath(cfg.BaseDir))
 		}
 		return err
 	}

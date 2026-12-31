@@ -21,8 +21,6 @@ import (
 
 const renewalFile = "renewal.json"
 
-// Retain the deployed subscription inputs, including the selected public IP.
-// A background check must not rediscover the IP or generate new credentials.
 type renewalState struct {
 	Config   config.Config
 	IP       string
@@ -127,8 +125,7 @@ func runRenewal(ctx context.Context, daemon bool) error {
 }
 
 func checkRenewal(ctx context.Context, dir string, daemon bool) error {
-	// A deployment may hold this lock while asking systemd to stop us.
-	// Keep the wait cancellable so the two processes cannot deadlock.
+
 	type acquired struct {
 		f   *os.File
 		err error
@@ -263,8 +260,6 @@ func (s *renewalState) publish(ctx context.Context, plan func(*config.Config) (f
 	return nil
 }
 
-// Capture running consumers before replacement. Rollback must also restart
-// a process which failed to come up with the candidate certificate.
 func planTLSReload(c *config.Config) (func() error, error) {
 	var actions []func() error
 	for _, svc := range core.ManagedServiceDescriptors(c.BaseDir) {

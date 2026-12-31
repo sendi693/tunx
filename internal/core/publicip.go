@@ -11,7 +11,6 @@ import (
 	"time"
 )
 
-// DetectPublicIP resolves the address advertised in generated subscriptions.
 func DetectPublicIP(ctx context.Context, family string) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
