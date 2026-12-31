@@ -5,11 +5,10 @@ import (
 	"net/url"
 
 	"tunx/internal/config"
-	"tunx/internal/xray"
 )
 
 func (out *nodeOutputs) addXray(p buildParams) {
-	out.addXrayReality(p.cfg, p.xrKeys, p.serverIP, p.host, p.prefix, p.encVal)
+	out.addXrayReality(p.cfg, p.materials.Xray, p.serverIP, p.host, p.prefix, p.encVal)
 	out.addXrayArgoCandidates(
 		p.cfg,
 		p.serverIP,
@@ -29,19 +28,19 @@ func (out *nodeOutputs) addXray(p buildParams) {
 	)
 	out.addXrayGRPCReality(
 		p.cfg,
-		p.xrKeys,
+		p.materials.Xray,
 		p.serverIP,
 		p.host,
 		p.prefix,
 		p.encVal,
 	)
 	out.addXrayHTTPUpgrade(p.cfg, p.host, p.prefix, p.encVal)
-	out.addXrayTrojanReality(p.cfg, p.xrKeys, p.serverIP, p.host, p.prefix)
+	out.addXrayTrojanReality(p.cfg, p.materials.Xray, p.serverIP, p.host, p.prefix)
 }
 
 func (out *nodeOutputs) addXrayReality(
 	cfg *config.Config,
-	xrKeys *xray.Keys,
+	xrKeys *config.RealityPublic,
 	serverIP, host, prefix, encVal string,
 ) {
 	if p := cfg.Ports[config.ProtoVLPT]; p > 0 && xrKeys != nil {
@@ -270,7 +269,7 @@ func xrayTLSQuery(hexPin, tlsSNI string) string {
 
 func (out *nodeOutputs) addXrayGRPCReality(
 	cfg *config.Config,
-	xrKeys *xray.Keys,
+	xrKeys *config.RealityPublic,
 	serverIP, host, prefix, encVal string,
 ) {
 	p := cfg.Ports[config.ProtoVGRT]
@@ -340,7 +339,7 @@ func (out *nodeOutputs) addXrayHTTPUpgrade(
 
 func (out *nodeOutputs) addXrayTrojanReality(
 	cfg *config.Config,
-	xrKeys *xray.Keys,
+	xrKeys *config.RealityPublic,
 	serverIP, host, prefix string,
 ) {
 	p := cfg.Ports[config.ProtoTRRP]

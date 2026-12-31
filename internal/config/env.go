@@ -65,6 +65,7 @@ type Config struct {
 
 	UUID            string
 	RealitySNI      string
+	TLSName         string
 	TLSCert         string
 	TLSKey          string
 	ACME            *ACMEConfig
@@ -103,6 +104,29 @@ type Config struct {
 	Ports     map[ProtoKey]int
 	Passwords map[ProtoKey]string
 	Usernames map[ProtoKey]string
+}
+
+// RealityServerName returns the SNI used for Reality and ShadowTLS handshakes.
+func (c *Config) RealityServerName() string {
+	if c == nil {
+		return ""
+	}
+	return strings.TrimSpace(c.RealitySNI)
+}
+
+// TLSServerName returns the domain used for TLS certificates, Naive cover site, and Hysteria2 masquerade.
+// It falls back to ACME.Domain or RealitySNI when TLSName is not explicitly configured.
+func (c *Config) TLSServerName() string {
+	if c == nil {
+		return ""
+	}
+	if v := strings.TrimSpace(c.TLSName); v != "" {
+		return v
+	}
+	if c.ACME != nil && strings.TrimSpace(c.ACME.Domain) != "" {
+		return strings.TrimSpace(c.ACME.Domain)
+	}
+	return strings.TrimSpace(c.RealitySNI)
 }
 
 func (c *Config) CertPath() string {

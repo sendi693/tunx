@@ -9,7 +9,6 @@ import (
 
 	"tunx/internal/config"
 	"tunx/internal/naive"
-	"tunx/internal/singbox"
 )
 
 func (out *nodeOutputs) addSingbox(p buildParams) {
@@ -34,7 +33,7 @@ func (out *nodeOutputs) addSingbox(p buildParams) {
 	)
 	out.addSingboxAnyTLS(
 		p.cfg,
-		p.sbKeys,
+		p.materials.Singbox,
 		p.serverIP,
 		p.host,
 		p.prefix,
@@ -43,7 +42,7 @@ func (out *nodeOutputs) addSingbox(p buildParams) {
 		p.tlsSNI,
 	)
 	out.addSingboxNaive(p)
-	out.addSingboxSS2022(p.cfg, p.sbKeys, p.serverIP, p.host, p.prefix)
+	out.addSingboxSS2022(p.cfg, p.materials.SS2022Key, p.serverIP, p.host, p.prefix)
 	out.addSingboxSOCKS5(p.cfg, p.serverIP, p.host, p.prefix)
 	out.addSingboxVMessWSTLS(
 		p.cfg,
@@ -62,7 +61,7 @@ func (out *nodeOutputs) addSingbox(p buildParams) {
 		p.b64Pin,
 		p.tlsSNI,
 	)
-	out.addSingboxShadowTLS(p.cfg, p.sbKeys, p.serverIP, p.host, p.prefix)
+	out.addSingboxShadowTLS(p.cfg, p.materials.SS2022Key, p.serverIP, p.host, p.prefix)
 	out.addSingboxMixed(p.cfg, p.host, p.prefix)
 	out.addSingboxHTTP(p.cfg, p.serverIP, p.host, p.prefix, p.hexPin, p.tlsSNI)
 }
@@ -253,7 +252,7 @@ func (out *nodeOutputs) addSingboxTUIC(
 
 func (out *nodeOutputs) addSingboxAnyTLS(
 	cfg *config.Config,
-	sbKeys *singbox.Keys,
+	sbKeys *config.RealityPublic,
 	serverIP, host, prefix, hexPin, b64Pin, tlsSNI string,
 ) {
 	if p := cfg.Ports[config.ProtoANPT]; p > 0 {
@@ -355,16 +354,16 @@ func (out *nodeOutputs) addSingboxNaive(p buildParams) {
 
 func (out *nodeOutputs) addSingboxSS2022(
 	cfg *config.Config,
-	sbKeys *singbox.Keys,
+	ss2022Key string,
 	serverIP, host, prefix string,
 ) {
 	p := cfg.Ports[config.ProtoSSPT]
-	if p <= 0 || sbKeys == nil {
+	if p <= 0 || ss2022Key == "" {
 		return
 	}
 	name := prefix + "ss2022"
 	auth := base64.RawURLEncoding.EncodeToString(
-		[]byte("2022-blake3-aes-128-gcm:" + sbKeys.SS2022Key),
+		[]byte("2022-blake3-aes-128-gcm:" + ss2022Key),
 	)
 	link := fmt.Sprintf("ss://%s@%s:%d#%s", auth, host, p, url.PathEscape(name))
 	out.allLinks = append(out.allLinks, link)
@@ -375,7 +374,7 @@ func (out *nodeOutputs) addSingboxSS2022(
 		Server:   serverIP,
 		Port:     p,
 		Cipher:   "2022-blake3-aes-128-gcm",
-		Password: sbKeys.SS2022Key,
+		Password: ss2022Key,
 		UDP:      true,
 	})
 	out.clashNames = append(out.clashNames, name)
@@ -385,7 +384,7 @@ func (out *nodeOutputs) addSingboxSS2022(
 		Server:     serverIP,
 		ServerPort: p,
 		Method:     "2022-blake3-aes-128-gcm",
-		Password:   sbKeys.SS2022Key,
+		Password:   ss2022Key,
 	})
 	out.sbTags = append(out.sbTags, name)
 }
@@ -536,17 +535,17 @@ func (out *nodeOutputs) addSingboxTrojan(
 
 func (out *nodeOutputs) addSingboxShadowTLS(
 	cfg *config.Config,
-	sbKeys *singbox.Keys,
+	ss2022Key string,
 	serverIP, host, prefix string,
 ) {
 	p := cfg.Ports[config.ProtoSTPT]
-	if p <= 0 || sbKeys == nil || sbKeys.SS2022Key == "" {
+	if p <= 0 || ss2022Key == "" {
 		return
 	}
 	name := prefix + "ss2022-shadowtls"
 	stPass := cred(cfg.Passwords, config.ProtoSTPT, cfg.UUID)
 	auth := base64.RawURLEncoding.EncodeToString(
-		[]byte("2022-blake3-aes-128-gcm:" + sbKeys.SS2022Key),
+		[]byte("2022-blake3-aes-128-gcm:" + ss2022Key),
 	)
 	pluginOpts, _ := json.Marshal(shadowTLSPluginOpts{
 		Host:     cfg.RealitySNI,
@@ -569,7 +568,7 @@ func (out *nodeOutputs) addSingboxShadowTLS(
 		Server:   serverIP,
 		Port:     p,
 		Cipher:   "2022-blake3-aes-128-gcm",
-		Password: sbKeys.SS2022Key,
+		Password: ss2022Key,
 		Plugin:   "shadow-tls",
 		PluginOpts: &clashShadowTLSOpts{
 			Host:     cfg.RealitySNI,
@@ -591,7 +590,7 @@ func (out *nodeOutputs) addSingboxShadowTLS(
 		Type:     "shadowsocks",
 		Tag:      name,
 		Method:   "2022-blake3-aes-128-gcm",
-		Password: sbKeys.SS2022Key,
+		Password: ss2022Key,
 		Detour:   stOutTag,
 	})
 	out.sbTags = append(out.sbTags, name)

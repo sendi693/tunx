@@ -67,7 +67,7 @@ func TestExternalTLSRotation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = sub.Generate(c, nil, nil, s.IP); err != nil {
+	if _, err = sub.Generate(c, config.PublicMaterials{}, s.IP); err != nil {
 		t.Fatal(err)
 	}
 	profile := filepath.Join(c.SubDir, c.SubID, "singbox.json")

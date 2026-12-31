@@ -19,6 +19,20 @@ type SubItem struct {
 	URL   string `json:"url"`
 }
 
+// RealityPublic holds only public-facing Reality parameters safe to export to clients.
+type RealityPublic struct {
+	PublicKey string `json:"public_key,omitempty"`
+	ShortID   string `json:"short_id,omitempty"`
+}
+
+// PublicMaterials carries public-only core credentials for subscription rendering and TLS renewal.
+type PublicMaterials struct {
+	Xray         *RealityPublic `json:"xray,omitempty"`
+	VLESSEncrypt string         `json:"vless_encryption,omitempty"`
+	Singbox      *RealityPublic `json:"singbox,omitempty"`
+	SS2022Key    string         `json:"ss2022_key,omitempty"`
+}
+
 // RuntimeState stores the structured output of the latest deployment in ~/.tunx/state.json.
 // UI and status commands read this directly instead of scraping human-readable jh.txt.
 type RuntimeState struct {

@@ -34,7 +34,7 @@ func TestGenerateSnellV6(t *testing.T) {
 		Usernames: make(map[config.ProtoKey]string),
 	}
 
-	summary, err := Generate(cfg, nil, nil, "1.2.3.4")
+	summary, err := Generate(cfg, config.PublicMaterials{}, "1.2.3.4")
 	if err != nil {
 		t.Fatalf("Generate failed: %v", err)
 	}

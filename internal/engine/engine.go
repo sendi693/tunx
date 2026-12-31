@@ -15,11 +15,8 @@ import (
 	"tunx/internal/hysteria"
 	"tunx/internal/naive"
 	"tunx/internal/platform"
-	"tunx/internal/singbox"
-	"tunx/internal/snell"
 	"tunx/internal/sub"
 	"tunx/internal/warp"
-	"tunx/internal/xray"
 )
 
 // LockDeployment acquires an exclusive flock on ~/.tunx/.deploy.lock.
@@ -56,18 +53,21 @@ func Deploy(ctx context.Context, cfg *config.Config) error {
 		return err
 	}
 
+	drivers := coreDrivers()
+	dc := &deployContext{
+		cfg:         cfg,
+		bins:        make(map[string]string, len(drivers)),
+		hy2Bridge:   hy2Bridge,
+		naiveBridge: naiveBridge,
+	}
+
 	var (
 		serverIP string
-		certPath string
-		keyPath  string
-		xrBin    string
-		sbBin    string
-		snellBin string
-		caddyBin string
 		cfBin    string
 
 		wg      sync.WaitGroup
 		errMu   sync.Mutex
+		binMu   sync.Mutex
 		firstEr error
 	)
 	defer wg.Wait()
@@ -96,7 +96,7 @@ func Deploy(ctx context.Context, cfg *config.Config) error {
 	})
 	goTask(func() error {
 		var err error
-		certPath, keyPath, err = deploymentTLS(ctx, cfg)
+		dc.certPath, dc.keyPath, err = deploymentTLS(ctx, cfg)
 		return err
 	})
 	if (cfg.WarpPolicy.SingboxEnabled || cfg.WarpPolicy.XrayEnabled) && cfg.WarpPriv == "" {
@@ -118,38 +118,20 @@ func Deploy(ctx context.Context, cfg *config.Config) error {
 			return nil
 		})
 	}
-	if cfg.HasHysteria2() {
+	for _, d := range drivers {
+		if !d.Enabled(dc) {
+			continue
+		}
+		d := d
 		goTask(func() error {
-			_, err := core.EnsureHysteria2(cfg.BaseDir, false)
-			return err
-		})
-	}
-	if cfg.HasXray() {
-		goTask(func() error {
-			var err error
-			xrBin, err = core.EnsureXray(cfg.BaseDir, false)
-			return err
-		})
-	}
-	if cfg.HasSingbox() || hy2Bridge != nil || naiveBridge != nil {
-		goTask(func() error {
-			var err error
-			sbBin, err = core.EnsureSingbox(cfg.BaseDir, false)
-			return err
-		})
-	}
-	if cfg.HasSnell() {
-		goTask(func() error {
-			var err error
-			snellBin, err = core.EnsureSnell(cfg.BaseDir, false)
-			return err
-		})
-	}
-	if cfg.HasNaive() {
-		goTask(func() error {
-			var err error
-			caddyBin, err = core.EnsureCaddy(cfg.BaseDir, false)
-			return err
+			bin, err := d.EnsureBinary(cfg.BaseDir)
+			if err != nil {
+				return err
+			}
+			binMu.Lock()
+			dc.bins[d.ID()] = bin
+			binMu.Unlock()
+			return nil
 		})
 	}
 	if cfg.ArgoProto != "" {
@@ -172,11 +154,11 @@ func Deploy(ctx context.Context, cfg *config.Config) error {
 		}
 	}
 	if cfg.HasNaive() {
-		leaf, err := core.LoadCertificate(certPath)
+		leaf, err := core.LoadCertificate(dc.certPath)
 		if err != nil {
 			return fmt.Errorf("Naive TLS: %w", err)
 		}
-		if err := sub.ValidateNaiveTLS(leaf, cfg.RealitySNI); err != nil {
+		if err := sub.ValidateNaiveTLS(leaf, cfg.TLSServerName()); err != nil {
 			return err
 		}
 		if time.Until(leaf.NotAfter) <= 14*24*time.Hour {
@@ -184,148 +166,16 @@ func Deploy(ctx context.Context, cfg *config.Config) error {
 		}
 	}
 
-	var xrKeys *xray.Keys
-	if cfg.HasXray() {
-		xrKeys, err = xray.EnsureKeys(cfg, xrBin)
-		if err != nil {
-			return err
+	for _, d := range drivers {
+		if d.Enabled(dc) {
+			if err := d.Apply(dc); err != nil {
+				return err
+			}
+		} else {
+			stopAndRemoveDriver(cfg.BaseDir, d)
 		}
-		xrDoc := xray.BuildConfig(cfg, xrKeys, certPath, keyPath)
-		xrCfg, err := WriteValidatedConfig(
-			cfg.BaseDir,
-			"xr.json",
-			xrDoc,
-			func(tmpPath string) error {
-				return core.ValidateConfig(xrBin, tmpPath, "xray")
-			},
-		)
-		if err != nil {
-			return err
-		}
-		if err := core.StartService("xr", xrBin, []string{"run", "-c", xrCfg}); err != nil {
-			return err
-		}
-		fmt.Println("[OK] Xray-core started:", xrCfg)
-	} else {
-		core.StopService("xr", filepath.Join(cfg.BaseDir, "xray"))
-		_ = os.Remove(filepath.Join(cfg.BaseDir, "xr.json"))
-	}
-
-	hyPath := filepath.Join(cfg.BaseDir, "hy2.yaml")
-	var hyDoc []byte
-	if cfg.HasHysteria2() {
-		hyDoc, err = hysteria.BuildConfig(cfg, certPath, keyPath, hy2Bridge)
-		if err != nil {
-			return err
-		}
-	}
-
-	var sbKeys *singbox.Keys
-	if cfg.HasSingbox() || hy2Bridge != nil || naiveBridge != nil {
-		sbKeys, err = singbox.EnsureKeys(cfg, sbBin)
-		if err != nil {
-			return err
-		}
-		var bridges []singbox.BridgeInbound
-		if hy2Bridge != nil {
-			bridges = append(bridges, singbox.BridgeInbound{
-				Tag:      "hy2-warp",
-				Port:     hy2Bridge.Port,
-				Username: hysteria.Username,
-				Password: hy2Bridge.Password,
-			})
-		}
-		if naiveBridge != nil {
-			bridges = append(bridges, singbox.BridgeInbound{
-				Tag:      "naive-warp",
-				Port:     naiveBridge.Port,
-				Username: naive.BridgeUsername,
-				Password: naiveBridge.Password,
-			})
-		}
-		sbDoc, err := singbox.BuildConfigWithBridges(cfg, sbKeys, certPath, keyPath, bridges)
-		if err != nil {
-			return err
-		}
-		sbCfg, err := WriteValidatedConfig(
-			cfg.BaseDir,
-			"sb.json",
-			sbDoc,
-			func(tmpPath string) error {
-				return core.ValidateConfig(sbBin, tmpPath, "sing-box")
-			},
-		)
-		if err != nil {
-			return err
-		}
-		if err := core.StartService("sb", sbBin, []string{"run", "-c", sbCfg}); err != nil {
-			return err
-		}
-		fmt.Println("[OK] Sing-box started:", sbCfg)
-	} else {
-		core.StopService("sb", filepath.Join(cfg.BaseDir, "sing-box"))
-		_ = os.Remove(filepath.Join(cfg.BaseDir, "sb.json"))
-	}
-
-	if cfg.HasHysteria2() {
-		if err := config.WriteFileAtomic(hyPath, hyDoc, 0o600); err != nil {
-			return err
-		}
-		if err := StartHysteria2(cfg.BaseDir, cfg.HY2Realtime, cfg.Ports[config.ProtoHYPT], config.EffectiveHY2JumpPorts(cfg)); err != nil {
-			return err
-		}
-		fmt.Println("[OK] Hysteria2 started:", hyPath)
-	} else {
-		core.StopService("tunx-hy2", filepath.Join(cfg.BaseDir, "hysteria2"))
-		_ = os.Remove(hyPath)
 	}
 	ApplyOrClearHY2Hopping(cfg)
-
-	if cfg.HasSnell() {
-		snellConf, err := snell.BuildConfig(cfg)
-		if err != nil {
-			return err
-		}
-		snellCfg := filepath.Join(cfg.BaseDir, "snell.conf")
-		if err := config.WriteFileAtomic(snellCfg, []byte(snellConf), 0o600); err != nil {
-			return err
-		}
-		if err := core.StartService("snell", snellBin, []string{"-c", snellCfg}); err != nil {
-			return err
-		}
-		fmt.Println("[OK] Snell v6 started:", snellCfg)
-	} else {
-		core.StopService("snell", filepath.Join(cfg.BaseDir, "snell-server"))
-		_ = os.Remove(filepath.Join(cfg.BaseDir, "snell.conf"))
-	}
-
-	if cfg.HasNaive() {
-		if err := naive.EnsureCoverSite(cfg.BaseDir); err != nil {
-			return err
-		}
-		naiveText, err := naive.BuildConfig(cfg, certPath, keyPath, naiveBridge)
-		if err != nil {
-			return err
-		}
-		naiveCfg, err := WriteValidatedContent(
-			cfg.BaseDir,
-			naive.ConfigFileName,
-			[]byte(naiveText),
-			func(tmpPath string) error {
-				return core.ValidateConfig(caddyBin, tmpPath, "caddy")
-			},
-		)
-		if err != nil {
-			return err
-		}
-		if err := core.StartService("tunx-naive", caddyBin, naive.Args(naiveCfg)); err != nil {
-			return err
-		}
-		fmt.Println("[OK] Naive server (Caddy forwardproxy) started:", naiveCfg)
-	} else {
-		core.StopService("tunx-naive", filepath.Join(cfg.BaseDir, "caddy"))
-		_ = os.Remove(naive.ConfigPath(cfg.BaseDir))
-	}
 
 	if cfg.ArgoProto != "" {
 		if err := StartArgoService(ctx, cfg, cfBin); err != nil {
@@ -335,7 +185,7 @@ func Deploy(ctx context.Context, cfg *config.Config) error {
 		core.StopService("argo", filepath.Join(cfg.BaseDir, "cloudflared"))
 	}
 
-	res, err := sub.GenerateArtifacts(cfg, xrKeys, sbKeys, serverIP)
+	res, err := sub.GenerateArtifacts(cfg, dc.materials, serverIP)
 	if err != nil {
 		return err
 	}
@@ -348,7 +198,7 @@ func Deploy(ctx context.Context, cfg *config.Config) error {
 	} else {
 		core.StopService("tunx-sub", "serve-sub")
 	}
-	if err := configureRenewal(cfg, serverIP, xrKeys, sbKeys, external); err != nil {
+	if err := configureRenewal(cfg, serverIP, dc.materials, external); err != nil {
 		return err
 	}
 	fmt.Println()
@@ -381,50 +231,18 @@ func Restart(ctx context.Context, baseDir string) error {
 	defer lock.Close()
 	core.StopAll(baseDir)
 
-	xrBin := filepath.Join(baseDir, "xray")
-	xrCfg := filepath.Join(baseDir, "xr.json")
-	if _, err := os.Stat(xrCfg); err == nil {
-		if err := core.StartService("xr", xrBin, []string{"run", "-c", xrCfg}); err != nil {
-			return err
-		}
-	}
-	sbBin := filepath.Join(baseDir, "sing-box")
-	sbCfg := filepath.Join(baseDir, "sb.json")
-	if _, err := os.Stat(sbCfg); err == nil {
-		if err := core.StartService("sb", sbBin, []string{"run", "-c", sbCfg}); err != nil {
-			return err
-		}
-	}
 	fc, fcErr := config.LoadFileConfig(baseDir)
-	if _, err := os.Stat(filepath.Join(baseDir, "hy2.yaml")); err == nil {
-		hy2Port := 0
-		hy2Jump := ""
-		if fcErr == nil {
-			hy2Port = fc.Protocols["hysteria2"]
-			if hy2Port > 0 {
-				hy2Jump = config.EffectiveHY2JumpPorts(&config.Config{
-					Ports:      map[config.ProtoKey]int{config.ProtoHYPT: hy2Port},
-					HYJumpPort: fc.HY2JumpPorts,
-				})
+	for _, d := range coreDrivers() {
+		cfgPath := filepath.Join(baseDir, d.ConfigFile())
+		if _, err := os.Stat(cfgPath); err == nil {
+			var fileCfg *config.FileConfig
+			if fcErr == nil {
+				fileCfg = fc
 			}
-		}
-		if err := StartHysteria2(baseDir, fcErr == nil && fc.HY2Realtime, hy2Port, hy2Jump); err != nil {
-			return err
-		}
-	} else if !os.IsNotExist(err) {
-		return err
-	}
-	snellBin := filepath.Join(baseDir, "snell-server")
-	snellCfg := filepath.Join(baseDir, "snell.conf")
-	if _, err := os.Stat(snellCfg); err == nil {
-		if err := core.StartService("snell", snellBin, []string{"-c", snellCfg}); err != nil {
-			return err
-		}
-	}
-	caddyBin := filepath.Join(baseDir, "caddy")
-	caddyCfg := naive.ConfigPath(baseDir)
-	if _, err := os.Stat(caddyCfg); err == nil {
-		if err := core.StartService("tunx-naive", caddyBin, naive.Args(caddyCfg)); err != nil {
+			if err := d.StartFromDisk(baseDir, fileCfg); err != nil {
+				return err
+			}
+		} else if !os.IsNotExist(err) {
 			return err
 		}
 	}

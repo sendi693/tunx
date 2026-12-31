@@ -80,7 +80,7 @@ func BuildConfig(cfg *config.Config, cert, key string, bridge *Bridge) ([]byte, 
 			host = "apple.com"
 		}
 	} else {
-		host = certificateServerName(cert, cfg.RealitySNI)
+		host = certificateServerName(cert, cfg.TLSServerName())
 	}
 	if host != "" {
 		doc["masquerade"] = map[string]any{"type": "proxy", "proxy": map[string]any{"url": "https://" + host, "rewriteHost": true}}

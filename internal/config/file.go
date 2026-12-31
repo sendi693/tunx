@@ -25,6 +25,7 @@ type FileConfig struct {
 		Token   string `json:"token,omitempty"`
 	} `json:"subscription"`
 	RealitySNI      string      `json:"reality_sni,omitempty"`
+	TLSServerName   string      `json:"tls_server_name,omitempty"`
 	TLSCert         string      `json:"tls_cert,omitempty"`
 	TLSKey          string      `json:"tls_key,omitempty"`
 	ACME            *ACMEConfig `json:"acme,omitempty"`
@@ -121,6 +122,7 @@ func SaveToFile(c *Config) error {
 	fc := FileConfig{
 		Protocols:       make(map[string]int),
 		RealitySNI:      c.RealitySNI,
+		TLSServerName:   c.TLSName,
 		TLSCert:         strings.TrimSpace(c.TLSCert),
 		TLSKey:          strings.TrimSpace(c.TLSKey),
 		ACME:            c.ACME,
@@ -227,6 +229,9 @@ func ApplyFileConfigWithEnv(c *Config, fc *FileConfig, env EnvLookup) error {
 	}
 	if envGet(env, "reym") == "" && fc.RealitySNI != "" {
 		c.RealitySNI = fc.RealitySNI
+	}
+	if fc.TLSServerName != "" {
+		c.TLSName = strings.TrimSpace(fc.TLSServerName)
 	}
 	if envGet(env, "tls_cert") == "" && fc.TLSCert != "" {
 		c.TLSCert = strings.TrimSpace(fc.TLSCert)
@@ -357,6 +362,9 @@ func ResolveUIFileConfig(baseDir string, fc *FileConfig, env EnvLookup) (*Config
 		}
 		if merged.TLSCert == "" && existing.TLSCert != "" {
 			merged.TLSCert = existing.TLSCert
+		}
+		if merged.TLSServerName == "" && existing.TLSServerName != "" {
+			merged.TLSServerName = existing.TLSServerName
 		}
 		if merged.TLSKey == "" && existing.TLSKey != "" {
 			merged.TLSKey = existing.TLSKey

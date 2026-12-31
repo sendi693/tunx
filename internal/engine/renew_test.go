@@ -23,7 +23,7 @@ func TestRenewalLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = sub.Generate(c, nil, nil, s.IP); err != nil {
+	if _, err = sub.Generate(c, config.PublicMaterials{}, s.IP); err != nil {
 		t.Fatal(err)
 	}
 	read := func(path string) []byte {

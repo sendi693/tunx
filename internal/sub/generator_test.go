@@ -11,8 +11,6 @@ import (
 
 	"tunx/internal/config"
 	"tunx/internal/core"
-	"tunx/internal/singbox"
-	"tunx/internal/xray"
 
 	"gopkg.in/yaml.v3"
 )
@@ -77,15 +75,13 @@ func TestGenerateAllFormats(t *testing.T) {
 			config.ProtoMXPT: "???mix",
 		},
 	}
-	xrKeys := &xray.Keys{
-		PublicKey:  "pub",
-		ShortID:    "12345678",
-		Encryption: "none",
+	materials := config.PublicMaterials{
+		Xray:         &config.RealityPublic{PublicKey: "pub", ShortID: "12345678"},
+		VLESSEncrypt: "none",
+		SS2022Key:    "???/+++/===",
 	}
 
-	sbKeys := &singbox.Keys{SS2022Key: "???/+++/==="}
-
-	summary, err := Generate(cfg, xrKeys, sbKeys, "1.2.3.4")
+	summary, err := Generate(cfg, materials, "1.2.3.4")
 	if err != nil {
 		t.Fatalf("Generate failed: %v", err)
 	}
@@ -571,7 +567,7 @@ func TestGenerateHY2PortHoppingOptOut(t *testing.T) {
 		Ports:      map[config.ProtoKey]int{config.ProtoHYPT: 8443},
 		Passwords:  map[config.ProtoKey]string{config.ProtoHYPT: "pw"},
 	}
-	summary, err := Generate(cfg, nil, &singbox.Keys{}, "1.2.3.4")
+	summary, err := Generate(cfg, config.PublicMaterials{}, "1.2.3.4")
 	if err != nil {
 		t.Fatalf("Generate failed: %v", err)
 	}
@@ -620,8 +616,7 @@ func TestGenerateArgoNodes(t *testing.T) {
 	}
 	summary, err := Generate(
 		cfg,
-		&xray.Keys{Encryption: "none"},
-		nil,
+		config.PublicMaterials{VLESSEncrypt: "none"},
 		"1.2.3.4",
 	)
 	if err != nil {
@@ -753,18 +748,14 @@ func TestGenerateProtocolAliasesNoHostname(t *testing.T) {
 			config.ProtoHTPT: 8080,
 		},
 	}
-	xrKeys := &xray.Keys{
-		PublicKey:  "pub",
-		ShortID:    "12345678",
-		Encryption: "none",
-	}
-	sbKeys := &singbox.Keys{
-		PublicKey: "sbpub",
-		ShortID:   "87654321",
-		SS2022Key: "test-ss2022-key",
+	materials := config.PublicMaterials{
+		Xray:         &config.RealityPublic{PublicKey: "pub", ShortID: "12345678"},
+		VLESSEncrypt: "none",
+		Singbox:      &config.RealityPublic{PublicKey: "sbpub", ShortID: "87654321"},
+		SS2022Key:    "test-ss2022-key",
 	}
 
-	summary, err := Generate(cfg, xrKeys, sbKeys, "1.2.3.4")
+	summary, err := Generate(cfg, materials, "1.2.3.4")
 	if err != nil {
 		t.Fatalf("Generate failed: %v", err)
 	}
@@ -802,7 +793,7 @@ func TestTLSRequiresCertificate(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if _, err := Generate(cfg, nil, nil, "192.0.2.1"); err == nil || !strings.Contains(err.Error(), "generate TLS subscription") {
+		if _, err := Generate(cfg, config.PublicMaterials{}, "192.0.2.1"); err == nil || !strings.Contains(err.Error(), "generate TLS subscription") {
 			t.Fatalf("expected certificate error, got %v", err)
 		}
 		if _, err := os.Stat(filepath.Join(dir, "jh.txt")); !os.IsNotExist(err) {
@@ -831,12 +822,10 @@ func TestVLESSEncryptionSkipsUnsupportedSingboxOutbound(t *testing.T) {
 		Ports:      map[config.ProtoKey]int{config.ProtoVLPT: 443},
 	}
 	enc := "mlkem768x25519plus.native.0rtt.clientkey"
-	summary, err := Generate(cfg, &xray.Keys{
-		PublicKey:  "pub",
-		ShortID:    "12345678",
-		Encryption: enc,
-		Decryption: "none",
-	}, nil, "1.2.3.4")
+	summary, err := Generate(cfg, config.PublicMaterials{
+		Xray:         &config.RealityPublic{PublicKey: "pub", ShortID: "12345678"},
+		VLESSEncrypt: enc,
+	}, "1.2.3.4")
 	if err != nil {
 		t.Fatalf("Generate: %v", err)
 	}
@@ -876,7 +865,10 @@ func TestGenerateRejectsSubIDPathTraversal(t *testing.T) {
 			SubPort:    18080,
 			Ports:      map[config.ProtoKey]int{config.ProtoVLPT: 443},
 		}
-		if _, err := Generate(cfg, &xray.Keys{PublicKey: "pub", ShortID: "12345678", Encryption: "none"}, nil, "1.2.3.4"); err == nil {
+		if _, err := Generate(cfg, config.PublicMaterials{
+			Xray:         &config.RealityPublic{PublicKey: "pub", ShortID: "12345678"},
+			VLESSEncrypt: "none",
+		}, "1.2.3.4"); err == nil {
 			t.Fatalf("expected Generate to reject SubID %q", bad)
 		}
 	}
@@ -906,7 +898,7 @@ func TestGenerateArgoVLESSWSSkipsSingboxWhenVLESSEnc(t *testing.T) {
 		CFIPs:      []string{"104.16.1.1"},
 		Ports:      map[config.ProtoKey]int{config.ProtoVWPT: 2086},
 	}
-	summary, err := Generate(cfg, &xray.Keys{Encryption: enc, Decryption: "serverkey"}, nil, "1.2.3.4")
+	summary, err := Generate(cfg, config.PublicMaterials{VLESSEncrypt: enc}, "1.2.3.4")
 	if err != nil {
 		t.Fatalf("Generate failed: %v", err)
 	}

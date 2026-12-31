@@ -40,7 +40,7 @@ func readExternal(c *config.Config) (*externalIdentity, error) {
 			if now.Before(cert.NotBefore) || !now.Before(cert.NotAfter) {
 				return nil, fmt.Errorf("external TLS leaf outside validity period")
 			}
-			name = sub.CertificateServerName(cert, c.RealitySNI)
+			name = sub.CertificateServerName(cert, c.TLSServerName())
 			if cert.VerifyHostname(name) != nil {
 				if c.HasNaive() {
 					return nil, fmt.Errorf("external TLS certificate does not cover %q", name)

@@ -223,7 +223,13 @@ func buildCoreValidationFixture(t *testing.T) coreValidationFixture {
 	if err != nil {
 		t.Fatalf("xray.WriteConfig failed: %v", err)
 	}
-	if _, err := Generate(cfg, xrKeys, sbKeys, "203.0.113.10"); err != nil {
+	materials := config.PublicMaterials{
+		Xray:         &config.RealityPublic{PublicKey: xrKeys.PublicKey, ShortID: xrKeys.ShortID},
+		VLESSEncrypt: xrKeys.Encryption,
+		Singbox:      &config.RealityPublic{PublicKey: sbKeys.PublicKey, ShortID: sbKeys.ShortID},
+		SS2022Key:    sbKeys.SS2022Key,
+	}
+	if _, err := Generate(cfg, materials, "203.0.113.10"); err != nil {
 		t.Fatalf("sub.Generate failed: %v", err)
 	}
 	if err := naive.EnsureCoverSite(tmp); err != nil {

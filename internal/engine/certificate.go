@@ -155,7 +155,7 @@ func candidate(c *config.Config, certPath, keyPath string) ([]replacement, error
 
 func deploymentTLS(ctx context.Context, c *config.Config) (string, string, error) {
 	if c.ACME == nil {
-		return core.ResolveTLSCert(c.BaseDir, c.TLSCert, c.TLSKey, c.RealitySNI)
+		return core.ResolveTLSCert(c.BaseDir, c.TLSCert, c.TLSKey, c.TLSServerName())
 	}
 	if err := c.ValidateACME(); err != nil {
 		return "", "", err

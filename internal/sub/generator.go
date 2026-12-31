@@ -8,8 +8,6 @@ import (
 
 	"tunx/internal/config"
 	"tunx/internal/core"
-	"tunx/internal/singbox"
-	"tunx/internal/xray"
 )
 
 type vmessLink struct {
@@ -45,11 +43,10 @@ type Result struct {
 
 func Generate(
 	cfg *config.Config,
-	xrKeys *xray.Keys,
-	sbKeys *singbox.Keys,
+	materials config.PublicMaterials,
 	serverIP string,
 ) (string, error) {
-	res, err := GenerateArtifacts(cfg, xrKeys, sbKeys, serverIP)
+	res, err := GenerateArtifacts(cfg, materials, serverIP)
 	if err != nil {
 		return "", err
 	}
@@ -58,8 +55,7 @@ func Generate(
 
 func GenerateArtifacts(
 	cfg *config.Config,
-	xrKeys *xray.Keys,
-	sbKeys *singbox.Keys,
+	materials config.PublicMaterials,
 	serverIP string,
 ) (*Result, error) {
 	host := formatHost(serverIP)
@@ -69,8 +65,8 @@ func GenerateArtifacts(
 	}
 
 	encVal := "none"
-	if xrKeys != nil && xrKeys.Encryption != "" {
-		encVal = xrKeys.Encryption
+	if materials.VLESSEncrypt != "" {
+		encVal = materials.VLESSEncrypt
 	}
 	certPath := cfg.CertPath()
 	var hexPin, b64Pin, naiveCert string
@@ -91,13 +87,13 @@ func GenerateArtifacts(
 		hexPin, b64Pin = core.CertificatePins(cert)
 		break
 	}
-	tlsSNI := CertificateServerName(cert, cfg.RealitySNI)
+	tlsSNI := CertificateServerName(cert, cfg.TLSServerName())
 	if hexPin != "" && certificateTrustedBySystem(certPath, tlsSNI) {
 
 		hexPin, b64Pin = "", ""
 	}
 	if cfg.Ports[config.ProtoNVPT] > 0 {
-		if err := ValidateNaiveTLS(cert, cfg.RealitySNI); err != nil {
+		if err := ValidateNaiveTLS(cert, cfg.TLSServerName()); err != nil {
 			return nil, err
 		}
 		if hexPin != "" {
@@ -109,8 +105,7 @@ func GenerateArtifacts(
 
 	p := buildParams{
 		cfg:       cfg,
-		xrKeys:    xrKeys,
-		sbKeys:    sbKeys,
+		materials: materials,
 		serverIP:  serverIP,
 		host:      host,
 		prefix:    prefix,
@@ -144,8 +139,7 @@ func GenerateArtifacts(
 
 type buildParams struct {
 	cfg       *config.Config
-	xrKeys    *xray.Keys
-	sbKeys    *singbox.Keys
+	materials config.PublicMaterials
 	serverIP  string
 	host      string
 	prefix    string

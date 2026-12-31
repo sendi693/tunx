@@ -13,19 +13,16 @@ import (
 	"tunx/internal/config"
 	"tunx/internal/core"
 	"tunx/internal/naive"
-	"tunx/internal/singbox"
 	"tunx/internal/sub"
-	"tunx/internal/xray"
 )
 
 const renewalFile = "renewal.json"
 
 type renewalState struct {
-	Config   config.Config
-	IP       string
-	XR       *xray.Keys
-	SB       *singbox.Keys
-	External *externalIdentity `json:",omitempty"`
+	Config    config.Config
+	IP        string
+	Materials config.PublicMaterials
+	External  *externalIdentity `json:",omitempty"`
 }
 
 func startRenewal(dir string) error {
@@ -36,7 +33,7 @@ func startRenewal(dir string) error {
 	return core.StartService("tunx-renew", exe, []string{"renew-daemon", dir})
 }
 
-func configureRenewal(c *config.Config, ip string, xr *xray.Keys, sb *singbox.Keys, external *externalIdentity) error {
+func configureRenewal(c *config.Config, ip string, materials config.PublicMaterials, external *externalIdentity) error {
 	path := filepath.Join(c.BaseDir, renewalFile)
 	if !c.UsesTLSCertificate() {
 		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
@@ -45,15 +42,9 @@ func configureRenewal(c *config.Config, ip string, xr *xray.Keys, sb *singbox.Ke
 		core.StopService("tunx-renew", " renew-daemon "+c.BaseDir)
 		return nil
 	}
-	state := renewalState{Config: *c, IP: ip, External: external}
+	state := renewalState{Config: *c, IP: ip, Materials: materials, External: external}
 	state.Config.WarpPriv = ""
 	state.Config.ArgoToken = ""
-	if xr != nil {
-		state.XR = &xray.Keys{PublicKey: xr.PublicKey, ShortID: xr.ShortID, Encryption: xr.Encryption}
-	}
-	if sb != nil {
-		state.SB = &singbox.Keys{PublicKey: sb.PublicKey, ShortID: sb.ShortID, SS2022Key: sb.SS2022Key}
-	}
 	data, err := json.Marshal(state)
 	if err != nil {
 		return err
@@ -179,7 +170,7 @@ func (s *renewalState) renew(ctx context.Context, now time.Time, plan func(*conf
 	if c.ACME != nil {
 		cert, key, err = obtainACME(ctx, c)
 	} else {
-		cert, key, err = core.EnsureSelfSignedCert(stage, c.RealitySNI)
+		cert, key, err = core.EnsureSelfSignedCert(stage, c.TLSServerName())
 	}
 	if err != nil {
 		return err
@@ -206,7 +197,7 @@ func (s *renewalState) publish(ctx context.Context, plan func(*config.Config) (f
 	if tmp.SubEnabled && (!filepath.IsLocal(tmp.SubID) || filepath.Base(tmp.SubID) != tmp.SubID || tmp.SubID == ".") {
 		return fmt.Errorf("invalid subscription ID")
 	}
-	if _, err := sub.Generate(&tmp, s.XR, s.SB, s.IP); err != nil {
+	if _, err := sub.Generate(&tmp, s.Materials, s.IP); err != nil {
 		return err
 	}
 	err := filepath.WalkDir(stage, func(path string, d os.DirEntry, err error) error {

@@ -60,7 +60,7 @@ func TestNaiveSubscriptions(t *testing.T) {
 	cfg := &config.Config{BaseDir: dir, SubDir: filepath.Join(dir, "sub"), SubEnabled: true, SubID: "test", NamePrefix: "test name",
 		Ports:     map[config.ProtoKey]int{config.ProtoNVPT: 11444},
 		Usernames: map[config.ProtoKey]string{config.ProtoNVPT: " " + user}, Passwords: map[config.ProtoKey]string{config.ProtoNVPT: pass + " "}}
-	if _, err := Generate(cfg, nil, nil, ip); err != nil {
+	if _, err := Generate(cfg, config.PublicMaterials{}, ip); err != nil {
 		t.Fatal(err)
 	}
 	get := func(name string) []byte { return read(filepath.Join(cfg.SubDir, cfg.SubID, name)) }
@@ -135,7 +135,7 @@ func TestNaiveUsesCustomCertificateAndConcreteWildcardSNI(t *testing.T) {
 		Usernames:  map[config.ProtoKey]string{config.ProtoNVPT: "user"},
 		Passwords:  map[config.ProtoKey]string{config.ProtoNVPT: "pass"},
 	}
-	if _, err := Generate(cfg, nil, nil, "203.0.113.10"); err != nil {
+	if _, err := Generate(cfg, config.PublicMaterials{}, "203.0.113.10"); err != nil {
 		t.Fatal(err)
 	}
 	raw, err := os.ReadFile(filepath.Join(cfg.SubDir, cfg.SubID, "singbox.json"))
@@ -166,7 +166,7 @@ func TestNaiveUsesCustomCertificateAndConcreteWildcardSNI(t *testing.T) {
 
 	cfg.RealitySNI = ""
 	cfg.SubID = "wildcard"
-	if _, err := Generate(cfg, nil, nil, "203.0.113.10"); err == nil ||
+	if _, err := Generate(cfg, config.PublicMaterials{}, "203.0.113.10"); err == nil ||
 		!strings.Contains(err.Error(), "concrete hostname") {
 		t.Fatalf("expected wildcard SNI error, got %v", err)
 	}
@@ -191,7 +191,7 @@ func TestNaiveSystemTrustedCertOmitsEmbeddedPEM(t *testing.T) {
 		Usernames:  map[config.ProtoKey]string{config.ProtoNVPT: "user"},
 		Passwords:  map[config.ProtoKey]string{config.ProtoNVPT: "pass"},
 	}
-	if _, err := Generate(cfg, nil, nil, "203.0.113.10"); err != nil {
+	if _, err := Generate(cfg, config.PublicMaterials{}, "203.0.113.10"); err != nil {
 		t.Fatalf("Generate failed: %v", err)
 	}
 	raw, err := os.ReadFile(filepath.Join(cfg.SubDir, cfg.SubID, "singbox.json"))
@@ -240,7 +240,7 @@ func TestNaiveLoopback(t *testing.T) {
 		return l.Addr().(*net.TCPAddr).Port
 	}
 	cfg := &config.Config{BaseDir: dir, SubDir: filepath.Join(dir, "sub"), SubID: "test", SubEnabled: true, UUID: "test-credential", Ports: map[config.ProtoKey]int{config.ProtoNVPT: port()}}
-	if _, err := Generate(cfg, nil, nil, "127.0.0.1"); err != nil {
+	if _, err := Generate(cfg, config.PublicMaterials{}, "127.0.0.1"); err != nil {
 		t.Fatal(err)
 	}
 	raw, err := os.ReadFile(filepath.Join(cfg.SubDir, "test", "singbox.json"))
