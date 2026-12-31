@@ -19,7 +19,7 @@ import (
 
 	"tunx/internal/config"
 	"tunx/internal/core"
-	"tunx/internal/naive"
+	"tunx/internal/engine"
 	"tunx/internal/platform"
 	"tunx/internal/qr"
 	"tunx/internal/reality"
@@ -150,7 +150,7 @@ func runInit(root *cobra.Command) error {
 		strings.EqualFold(goAns, "yes") {
 		ctx, stop := signalContext()
 		defer stop()
-		return deployConfig(ctx, cfg)
+		return engine.Deploy(ctx, cfg)
 	}
 	return nil
 }
@@ -225,13 +225,9 @@ func runDown() error {
 	if err != nil {
 		return err
 	}
-	lock, err := lockDeployment(baseDir)
-	if err != nil {
+	if err := engine.Down(baseDir); err != nil {
 		return err
 	}
-	defer lock.Close()
-	core.ClearHY2PortHopping()
-	core.StopAll(baseDir)
 	fmt.Println("[OK] All tunx services stopped.")
 	return nil
 }
@@ -241,99 +237,12 @@ func runRestart() error {
 	if err != nil {
 		return err
 	}
-	if err := restartServices(baseDir); err != nil {
+	ctx, stop := signalContext()
+	defer stop()
+	if err := engine.Restart(ctx, baseDir); err != nil {
 		return err
 	}
 	fmt.Println("[OK] Services restarted.")
-	return nil
-}
-
-func restartServices(baseDir string) error {
-	lock, err := lockDeployment(baseDir)
-	if err != nil {
-		return err
-	}
-	defer lock.Close()
-	core.StopAll(baseDir)
-
-	xrBin := filepath.Join(baseDir, "xray")
-	xrCfg := filepath.Join(baseDir, "xr.json")
-	if _, err := os.Stat(xrCfg); err == nil {
-		if err := core.StartService("xr", xrBin, []string{"run", "-c", xrCfg}); err != nil {
-			return err
-		}
-	}
-	sbBin := filepath.Join(baseDir, "sing-box")
-	sbCfg := filepath.Join(baseDir, "sb.json")
-	if _, err := os.Stat(sbCfg); err == nil {
-		if err := core.StartService("sb", sbBin, []string{"run", "-c", sbCfg}); err != nil {
-			return err
-		}
-	}
-	fc, fcErr := config.LoadFileConfig(baseDir)
-	if _, err := os.Stat(filepath.Join(baseDir, "hy2.yaml")); err == nil {
-		hy2Port := 0
-		hy2Jump := ""
-		if fcErr == nil {
-			hy2Port = fc.Protocols["hysteria2"]
-			if hy2Port > 0 {
-				hy2Jump = config.EffectiveHY2JumpPorts(&config.Config{
-					Ports:      map[config.ProtoKey]int{config.ProtoHYPT: hy2Port},
-					HYJumpPort: fc.HY2JumpPorts,
-				})
-			}
-		}
-		if err := startHysteria2(baseDir, fcErr == nil && fc.HY2Realtime, hy2Port, hy2Jump); err != nil {
-			return err
-		}
-	} else if !os.IsNotExist(err) {
-		return err
-	}
-	snellBin := filepath.Join(baseDir, "snell-server")
-	snellCfg := filepath.Join(baseDir, "snell.conf")
-	if _, err := os.Stat(snellCfg); err == nil {
-		if err := core.StartService("snell", snellBin, []string{"-c", snellCfg}); err != nil {
-			return err
-		}
-	}
-	caddyBin := filepath.Join(baseDir, "caddy")
-	caddyCfg := filepath.Join(baseDir, naive.ConfigFileName)
-	if _, err := os.Stat(caddyCfg); err == nil {
-		if err := core.StartService("tunx-naive", caddyBin, naive.Args(caddyCfg)); err != nil {
-			return err
-		}
-	}
-	if fcErr == nil {
-		cfg := &config.Config{
-			BaseDir: baseDir,
-			Ports:   make(map[config.ProtoKey]int),
-		}
-		if err := config.ApplyFileConfig(cfg, fc); err == nil {
-			applyOrClearHY2Hopping(cfg)
-			if cfg.ArgoProto != "" {
-				cfBin := filepath.Join(baseDir, "cloudflared")
-				if _, err := os.Stat(cfBin); err == nil {
-					if err := startArgoService(context.Background(), cfg, cfBin); err != nil {
-						return err
-					}
-				}
-			}
-		}
-		if fc.Subscription.Enabled {
-			if exe, err := os.Executable(); err == nil && exe != "" {
-				if err := core.StartService("tunx-sub", exe, []string{"serve-sub"}); err != nil {
-					return err
-				}
-			}
-		}
-	}
-	if fcErr == nil && !fc.DisableRenewal {
-		if _, err := os.Stat(filepath.Join(baseDir, renewalFile)); err == nil {
-			return startRenewal(baseDir)
-		} else if !os.IsNotExist(err) {
-			return err
-		}
-	}
 	return nil
 }
 
@@ -468,7 +377,7 @@ func runUninstall(force bool) error {
 	}
 	var lock *os.File
 	if _, statErr := os.Stat(baseDir); statErr == nil {
-		lock, err = lockDeployment(baseDir)
+		lock, err = engine.LockDeployment(baseDir)
 		if err != nil {
 			return err
 		}
@@ -591,24 +500,7 @@ func runUI(listen string) error {
 
 	ctx, stop := signalContext()
 	defer stop()
-	return ui.ServeContext(ctx, listen, baseDir, ui.Hooks{
-		Deploy: func(ctx context.Context, c *config.Config) error {
-			return deployConfig(ctx, c)
-		},
-		Restart: func(baseDir string) error {
-			return restartServices(baseDir)
-		},
-		Stop: func(baseDir string) error {
-			lock, err := lockDeployment(baseDir)
-			if err != nil {
-				return err
-			}
-			defer lock.Close()
-			core.ClearHY2PortHopping()
-			core.StopAll(baseDir)
-			return nil
-		},
-	})
+	return ui.ServeContext(ctx, listen, baseDir, ui.Hooks{})
 }
 
 func autoSelectSNI() (string, error) {

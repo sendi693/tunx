@@ -8,6 +8,7 @@ import (
 
 	"tunx/internal/config"
 	"tunx/internal/core"
+	"tunx/internal/engine"
 )
 
 func fixedCompletions(values ...string) cobra.CompletionFunc {
@@ -57,7 +58,7 @@ func newRootCmd() *cobra.Command {
 			RunE: func(cmd *cobra.Command, args []string) error {
 				ctx, stop := signalContext()
 				defer stop()
-				return runRenewal(ctx, true)
+				return engine.RunRenewal(ctx, true)
 			},
 		},
 		newDownCmd(),
@@ -128,7 +129,7 @@ func newRenewCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx, stop := signalContext()
 			defer stop()
-			return runRenewal(ctx, false)
+			return engine.RunRenewal(ctx, false)
 		},
 	}
 }

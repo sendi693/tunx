@@ -1,4 +1,4 @@
-package main
+package engine
 
 import (
 	"context"
@@ -22,12 +22,28 @@ import (
 	"tunx/internal/xray"
 )
 
-func deployConfig(ctx context.Context, cfg *config.Config) error {
-	lock, err := lockDeployment(cfg.BaseDir)
+// LockDeployment acquires an exclusive flock on ~/.tunx/.deploy.lock.
+func LockDeployment(dir string) (*os.File, error) {
+	f, err := os.OpenFile(filepath.Join(dir, ".deploy.lock"), os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return nil, err
+	}
+	if err = platform.LockFile(f); err != nil {
+		f.Close()
+		return nil, err
+	}
+	return f, nil
+}
+
+// Deploy reconciles binaries, TLS certificates, keys, core configs, services,
+// subscriptions, structured runtime state (state.json), and renewal daemon.
+func Deploy(ctx context.Context, cfg *config.Config) error {
+	lock, err := LockDeployment(cfg.BaseDir)
 	if err != nil {
 		return err
 	}
 	defer lock.Close()
+
 	if cfg.ArgoProto != "" && cfg.Ports[config.ProtoKey(cfg.ArgoProto)] <= 0 {
 		return fmt.Errorf("argo target protocol %q is not enabled", cfg.ArgoProto)
 	}
@@ -170,13 +186,12 @@ func deployConfig(ctx context.Context, cfg *config.Config) error {
 
 	var xrKeys *xray.Keys
 	if cfg.HasXray() {
-		var err error
 		xrKeys, err = xray.EnsureKeys(cfg, xrBin)
 		if err != nil {
 			return err
 		}
 		xrDoc := xray.BuildConfig(cfg, xrKeys, certPath, keyPath)
-		xrCfg, err := writeValidatedConfig(
+		xrCfg, err := WriteValidatedConfig(
 			cfg.BaseDir,
 			"xr.json",
 			xrDoc,
@@ -204,41 +219,35 @@ func deployConfig(ctx context.Context, cfg *config.Config) error {
 			return err
 		}
 	}
+
 	var sbKeys *singbox.Keys
 	if cfg.HasSingbox() || hy2Bridge != nil || naiveBridge != nil {
-		var err error
 		sbKeys, err = singbox.EnsureKeys(cfg, sbBin)
 		if err != nil {
 			return err
 		}
-		sbDoc := singbox.BuildConfig(cfg, sbKeys, certPath, keyPath)
-		var bridgeTags []string
+		var bridges []singbox.BridgeInbound
 		if hy2Bridge != nil {
-			bridgeTags = append(bridgeTags, "hy2-warp")
-			sbDoc.Inbounds = append(sbDoc.Inbounds, singbox.Inbound{
-				Type: "socks", Tag: "hy2-warp", Listen: "127.0.0.1", ListenPort: hy2Bridge.Port,
-				Users: []singbox.User{{Username: hysteria.Username, Password: hy2Bridge.Password}},
+			bridges = append(bridges, singbox.BridgeInbound{
+				Tag:      "hy2-warp",
+				Port:     hy2Bridge.Port,
+				Username: hysteria.Username,
+				Password: hy2Bridge.Password,
 			})
 		}
 		if naiveBridge != nil {
-			bridgeTags = append(bridgeTags, "naive-warp")
-			sbDoc.Inbounds = append(sbDoc.Inbounds, singbox.Inbound{
-				Type: "socks", Tag: "naive-warp", Listen: "127.0.0.1", ListenPort: naiveBridge.Port,
-				Users: []singbox.User{{Username: naive.BridgeUsername, Password: naiveBridge.Password}},
+			bridges = append(bridges, singbox.BridgeInbound{
+				Tag:      "naive-warp",
+				Port:     naiveBridge.Port,
+				Username: naive.BridgeUsername,
+				Password: naiveBridge.Password,
 			})
 		}
-		if len(bridgeTags) > 0 {
-			if len(sbDoc.Endpoints) == 0 {
-				return fmt.Errorf("missing WARP endpoint for an independent core bridge")
-			}
-			for i, rule := range sbDoc.Route.Rules {
-				if rule.Action == "sniff" {
-					sbDoc.Route.Rules[i].Inbound = bridgeTags
-					sbDoc.Route.Rules[i].Invert = true
-				}
-			}
+		sbDoc, err := singbox.BuildConfigWithBridges(cfg, sbKeys, certPath, keyPath, bridges)
+		if err != nil {
+			return err
 		}
-		sbCfg, err := writeValidatedConfig(
+		sbCfg, err := WriteValidatedConfig(
 			cfg.BaseDir,
 			"sb.json",
 			sbDoc,
@@ -257,11 +266,12 @@ func deployConfig(ctx context.Context, cfg *config.Config) error {
 		core.StopService("sb", filepath.Join(cfg.BaseDir, "sing-box"))
 		_ = os.Remove(filepath.Join(cfg.BaseDir, "sb.json"))
 	}
+
 	if cfg.HasHysteria2() {
 		if err := config.WriteFileAtomic(hyPath, hyDoc, 0o600); err != nil {
 			return err
 		}
-		if err := startHysteria2(cfg.BaseDir, cfg.HY2Realtime, cfg.Ports[config.ProtoHYPT], config.EffectiveHY2JumpPorts(cfg)); err != nil {
+		if err := StartHysteria2(cfg.BaseDir, cfg.HY2Realtime, cfg.Ports[config.ProtoHYPT], config.EffectiveHY2JumpPorts(cfg)); err != nil {
 			return err
 		}
 		fmt.Println("[OK] Hysteria2 started:", hyPath)
@@ -269,7 +279,7 @@ func deployConfig(ctx context.Context, cfg *config.Config) error {
 		core.StopService("tunx-hy2", filepath.Join(cfg.BaseDir, "hysteria2"))
 		_ = os.Remove(hyPath)
 	}
-	applyOrClearHY2Hopping(cfg)
+	ApplyOrClearHY2Hopping(cfg)
 
 	if cfg.HasSnell() {
 		snellConf, err := snell.BuildConfig(cfg)
@@ -297,7 +307,7 @@ func deployConfig(ctx context.Context, cfg *config.Config) error {
 		if err != nil {
 			return err
 		}
-		naiveCfg, err := writeValidatedContent(
+		naiveCfg, err := WriteValidatedContent(
 			cfg.BaseDir,
 			naive.ConfigFileName,
 			[]byte(naiveText),
@@ -318,27 +328,20 @@ func deployConfig(ctx context.Context, cfg *config.Config) error {
 	}
 
 	if cfg.ArgoProto != "" {
-		if err := startArgoService(ctx, cfg, cfBin); err != nil {
+		if err := StartArgoService(ctx, cfg, cfBin); err != nil {
 			return err
 		}
 	} else {
 		core.StopService("argo", filepath.Join(cfg.BaseDir, "cloudflared"))
 	}
 
-	summary, err := sub.Generate(cfg, xrKeys, sbKeys, serverIP)
+	res, err := sub.GenerateArtifacts(cfg, xrKeys, sbKeys, serverIP)
 	if err != nil {
 		return err
 	}
 
 	if cfg.SubEnabled {
-		if err := os.MkdirAll(cfg.SubDir, 0o700); err != nil {
-			return err
-		}
-		exe, err := os.Executable()
-		if err != nil || exe == "" {
-			return fmt.Errorf("resolve tunx executable for subscription server: %w", err)
-		}
-		if err := core.StartService("tunx-sub", exe, []string{"serve-sub"}); err != nil {
+		if err := StartSubServer(cfg); err != nil {
 			return err
 		}
 		fmt.Printf("[OK] Subscription server started on :%d (%s)\n", cfg.SubPort, cfg.SubDir)
@@ -350,14 +353,126 @@ func deployConfig(ctx context.Context, cfg *config.Config) error {
 	}
 	fmt.Println()
 	if platform.InteractiveOutput(os.Stdout) {
-		fmt.Print(summary)
+		fmt.Print(res.Summary)
 	} else {
 		fmt.Println("Node links hidden. Run tunx status in a terminal to view them.")
 	}
 	return nil
 }
 
-func startHysteria2(dir string, realtime bool, hy2Port int, hopRanges string) error {
+// Down stops all managed services and clears Hysteria2 port-hopping rules.
+func Down(baseDir string) error {
+	lock, err := LockDeployment(baseDir)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	core.ClearHY2PortHopping()
+	core.StopAll(baseDir)
+	return nil
+}
+
+// Restart stops all services and starts enabled services from persisted configs in baseDir.
+func Restart(ctx context.Context, baseDir string) error {
+	lock, err := LockDeployment(baseDir)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	core.StopAll(baseDir)
+
+	xrBin := filepath.Join(baseDir, "xray")
+	xrCfg := filepath.Join(baseDir, "xr.json")
+	if _, err := os.Stat(xrCfg); err == nil {
+		if err := core.StartService("xr", xrBin, []string{"run", "-c", xrCfg}); err != nil {
+			return err
+		}
+	}
+	sbBin := filepath.Join(baseDir, "sing-box")
+	sbCfg := filepath.Join(baseDir, "sb.json")
+	if _, err := os.Stat(sbCfg); err == nil {
+		if err := core.StartService("sb", sbBin, []string{"run", "-c", sbCfg}); err != nil {
+			return err
+		}
+	}
+	fc, fcErr := config.LoadFileConfig(baseDir)
+	if _, err := os.Stat(filepath.Join(baseDir, "hy2.yaml")); err == nil {
+		hy2Port := 0
+		hy2Jump := ""
+		if fcErr == nil {
+			hy2Port = fc.Protocols["hysteria2"]
+			if hy2Port > 0 {
+				hy2Jump = config.EffectiveHY2JumpPorts(&config.Config{
+					Ports:      map[config.ProtoKey]int{config.ProtoHYPT: hy2Port},
+					HYJumpPort: fc.HY2JumpPorts,
+				})
+			}
+		}
+		if err := StartHysteria2(baseDir, fcErr == nil && fc.HY2Realtime, hy2Port, hy2Jump); err != nil {
+			return err
+		}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	snellBin := filepath.Join(baseDir, "snell-server")
+	snellCfg := filepath.Join(baseDir, "snell.conf")
+	if _, err := os.Stat(snellCfg); err == nil {
+		if err := core.StartService("snell", snellBin, []string{"-c", snellCfg}); err != nil {
+			return err
+		}
+	}
+	caddyBin := filepath.Join(baseDir, "caddy")
+	caddyCfg := naive.ConfigPath(baseDir)
+	if _, err := os.Stat(caddyCfg); err == nil {
+		if err := core.StartService("tunx-naive", caddyBin, naive.Args(caddyCfg)); err != nil {
+			return err
+		}
+	}
+	if fcErr == nil {
+		cfg := &config.Config{
+			BaseDir: baseDir,
+			SubDir:  filepath.Join(baseDir, "sub"),
+			Ports:   make(map[config.ProtoKey]int),
+		}
+		if err := config.ApplyFileConfig(cfg, fc); err == nil {
+			ApplyOrClearHY2Hopping(cfg)
+			if cfg.ArgoProto != "" {
+				cfBin := filepath.Join(baseDir, "cloudflared")
+				if _, err := os.Stat(cfBin); err == nil {
+					if err := StartArgoService(ctx, cfg, cfBin); err != nil {
+						return err
+					}
+				}
+			}
+		}
+		if fc.Subscription.Enabled {
+			if err := StartSubServer(&config.Config{BaseDir: baseDir, SubDir: filepath.Join(baseDir, "sub")}); err != nil {
+				return err
+			}
+		}
+	}
+	if fcErr == nil && !fc.DisableRenewal {
+		if _, err := os.Stat(filepath.Join(baseDir, renewalFile)); err == nil {
+			return startRenewal(baseDir)
+		} else if !os.IsNotExist(err) {
+			return err
+		}
+	}
+	return nil
+}
+
+func StartSubServer(cfg *config.Config) error {
+	if err := os.MkdirAll(cfg.SubDir, 0o700); err != nil {
+		return err
+	}
+	exe, err := os.Executable()
+	if err != nil || exe == "" {
+		return fmt.Errorf("resolve tunx executable for subscription server: %w", err)
+	}
+	return core.StartService("tunx-sub", exe, []string{"serve-sub"})
+}
+
+func StartHysteria2(dir string, realtime bool, hy2Port int, hopRanges string) error {
 	return core.StartHysteria2Service(
 		filepath.Join(dir, "hysteria2"),
 		hysteria.Args(filepath.Join(dir, "hy2.yaml")),
@@ -367,7 +482,7 @@ func startHysteria2(dir string, realtime bool, hy2Port int, hopRanges string) er
 	)
 }
 
-func applyOrClearHY2Hopping(cfg *config.Config) {
+func ApplyOrClearHY2Hopping(cfg *config.Config) {
 	if p := cfg.Ports[config.ProtoHYPT]; p > 0 {
 		if jumpPorts := config.EffectiveHY2JumpPorts(cfg); jumpPorts != "" {
 			if err := core.ApplyHY2PortHopping(p, jumpPorts); err != nil {
@@ -381,7 +496,7 @@ func applyOrClearHY2Hopping(cfg *config.Config) {
 	core.ClearHY2PortHopping()
 }
 
-func startArgoService(ctx context.Context, cfg *config.Config, cfBin string) error {
+func StartArgoService(ctx context.Context, cfg *config.Config, cfBin string) error {
 	localPort := cfg.Ports[config.ProtoKey(cfg.ArgoProto)]
 	if localPort <= 0 {
 		return fmt.Errorf("argo target protocol %q is not enabled", cfg.ArgoProto)
@@ -439,7 +554,7 @@ func startArgoService(ctx context.Context, cfg *config.Config, cfBin string) err
 	return nil
 }
 
-func writeValidatedConfig(
+func WriteValidatedConfig(
 	baseDir, fileName string,
 	doc any,
 	validate func(tmpPath string) error,
@@ -448,10 +563,10 @@ func writeValidatedConfig(
 	if err != nil {
 		return "", err
 	}
-	return writeValidatedContent(baseDir, fileName, append(data, '\n'), validate)
+	return WriteValidatedContent(baseDir, fileName, append(data, '\n'), validate)
 }
 
-func writeValidatedContent(
+func WriteValidatedContent(
 	baseDir, fileName string,
 	data []byte,
 	validate func(tmpPath string) error,
@@ -470,7 +585,7 @@ var quickTunnelRe = regexp.MustCompile(
 	`https://([a-z0-9-]+\.trycloudflare\.com)`,
 )
 
-func extractQuickTunnelDomain(logText string) string {
+func ExtractQuickTunnelDomain(logText string) string {
 	m := quickTunnelRe.FindStringSubmatch(logText)
 	if len(m) == 2 {
 		return m[1]
@@ -486,7 +601,7 @@ func waitQuickTunnelDomain(ctx context.Context, logPath string, timeout time.Dur
 
 	for {
 		if b, err := os.ReadFile(logPath); err == nil {
-			if domain := extractQuickTunnelDomain(string(b)); domain != "" {
+			if domain := ExtractQuickTunnelDomain(string(b)); domain != "" {
 				return domain
 			}
 		}

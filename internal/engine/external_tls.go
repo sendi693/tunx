@@ -1,4 +1,4 @@
-package main
+package engine
 
 import (
 	"context"
@@ -78,7 +78,6 @@ func (s *renewalState) syncExternal(ctx context.Context, plan func(*config.Confi
 }
 
 func (s *renewalState) activateExternal(next *externalIdentity, files []replacement, reload func() error) error {
-
 	check := func() error {
 		current, err := readExternal(&s.Config)
 		if err != nil {

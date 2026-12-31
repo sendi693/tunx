@@ -74,7 +74,24 @@ func EnsureKeys(cfg *config.Config, _ string) (*Keys, error) {
 	return k, nil
 }
 
+type BridgeInbound struct {
+	Tag      string
+	Port     int
+	Username string
+	Password string
+}
+
 func BuildConfig(cfg *config.Config, keys *Keys, certFile, keyFile string) *Config {
+	doc, _ := BuildConfigWithBridges(cfg, keys, certFile, keyFile, nil)
+	return doc
+}
+
+func BuildConfigWithBridges(
+	cfg *config.Config,
+	keys *Keys,
+	certFile, keyFile string,
+	bridges []BridgeInbound,
+) (*Config, error) {
 	inbounds := make([]Inbound, 0)
 	argoProto, _ := config.NormalizeArgoProto(cfg.ArgoProto)
 	passOf := func(k config.ProtoKey) string { return credOrFallback(cfg.Passwords, k, cfg.UUID) }
@@ -229,7 +246,30 @@ func BuildConfig(cfg *config.Config, keys *Keys, certFile, keyFile string) *Conf
 		})
 	}
 
-	return doc
+	if len(bridges) > 0 {
+		if len(doc.Endpoints) == 0 {
+			return nil, fmt.Errorf("missing WARP endpoint for an independent core bridge")
+		}
+		bridgeTags := make([]string, 0, len(bridges))
+		for _, b := range bridges {
+			bridgeTags = append(bridgeTags, b.Tag)
+			doc.Inbounds = append(doc.Inbounds, Inbound{
+				Type:       "socks",
+				Tag:        b.Tag,
+				Listen:     "127.0.0.1",
+				ListenPort: b.Port,
+				Users:      []User{{Username: b.Username, Password: b.Password}},
+			})
+		}
+		for i, rule := range doc.Route.Rules {
+			if rule.Action == "sniff" {
+				doc.Route.Rules[i].Inbound = bridgeTags
+				doc.Route.Rules[i].Invert = true
+			}
+		}
+	}
+
+	return doc, nil
 }
 
 func WriteConfig(cfg *config.Config, keys *Keys, certFile, keyFile string) (string, error) {

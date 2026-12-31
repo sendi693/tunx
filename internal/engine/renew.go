@@ -1,4 +1,4 @@
-package main
+package engine
 
 import (
 	"bytes"
@@ -13,7 +13,6 @@ import (
 	"tunx/internal/config"
 	"tunx/internal/core"
 	"tunx/internal/naive"
-	"tunx/internal/platform"
 	"tunx/internal/singbox"
 	"tunx/internal/sub"
 	"tunx/internal/xray"
@@ -27,18 +26,6 @@ type renewalState struct {
 	XR       *xray.Keys
 	SB       *singbox.Keys
 	External *externalIdentity `json:",omitempty"`
-}
-
-func lockDeployment(dir string) (*os.File, error) {
-	f, err := os.OpenFile(filepath.Join(dir, ".deploy.lock"), os.O_CREATE|os.O_RDWR, 0600)
-	if err != nil {
-		return nil, err
-	}
-	if err = platform.LockFile(f); err != nil {
-		f.Close()
-		return nil, err
-	}
-	return f, nil
 }
 
 func startRenewal(dir string) error {
@@ -81,7 +68,8 @@ func configureRenewal(c *config.Config, ip string, xr *xray.Keys, sb *singbox.Ke
 	return startRenewal(c.BaseDir)
 }
 
-func runRenewal(ctx context.Context, daemon bool) error {
+// RunRenewal executes a one-shot certificate check/renewal or runs the renewal daemon loop.
+func RunRenewal(ctx context.Context, daemon bool) error {
 	dir, err := config.BaseDir()
 	if err != nil {
 		return err
@@ -125,14 +113,13 @@ func runRenewal(ctx context.Context, daemon bool) error {
 }
 
 func checkRenewal(ctx context.Context, dir string, daemon bool) error {
-
 	type acquired struct {
 		f   *os.File
 		err error
 	}
 	ready := make(chan acquired)
 	go func() {
-		f, err := lockDeployment(dir)
+		f, err := LockDeployment(dir)
 		select {
 		case ready <- acquired{f, err}:
 		case <-ctx.Done():
@@ -275,7 +262,7 @@ func planTLSReload(c *config.Config) (func() error, error) {
 				continue
 			}
 			start = func() error {
-				return startHysteria2(c.BaseDir, c.HY2Realtime, c.Ports[config.ProtoHYPT], config.EffectiveHY2JumpPorts(c))
+				return StartHysteria2(c.BaseDir, c.HY2Realtime, c.Ports[config.ProtoHYPT], config.EffectiveHY2JumpPorts(c))
 			}
 		case "xray", "singbox":
 			cfg := filepath.Join(c.BaseDir, svc.Unit+".json")

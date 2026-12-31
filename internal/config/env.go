@@ -225,10 +225,26 @@ func BaseDir() (string, error) {
 	return filepath.Join(home, ".tunx"), nil
 }
 
-func InitializeFromEnv() (*Config, error) {
-	baseDir, err := BaseDir()
-	if err != nil {
-		return nil, err
+// EnvLookup abstracts environment variable lookup so config resolution is pure and testable.
+type EnvLookup func(key string) (string, bool)
+
+func envGet(env EnvLookup, key string) string {
+	if env == nil {
+		return ""
+	}
+	v, _ := env(key)
+	return v
+}
+
+// InitBaseConfig initializes a base Config for baseDir using env and legacy flat-file fallbacks.
+// It creates and secures baseDir, ensures a persistent UUID, and leaves port allocation/normalization to callers.
+func InitBaseConfig(baseDir string, env EnvLookup) (*Config, error) {
+	if strings.TrimSpace(baseDir) == "" {
+		var err error
+		baseDir, err = BaseDir()
+		if err != nil {
+			return nil, err
+		}
 	}
 	subDir := filepath.Join(baseDir, "sub")
 	if err := os.MkdirAll(baseDir, 0o700); err != nil {
@@ -242,39 +258,39 @@ func InitializeFromEnv() (*Config, error) {
 		BaseDir: baseDir,
 		SubDir:  subDir,
 		RealitySNI: firstNonEmpty(
-			os.Getenv("reym"),
+			envGet(env, "reym"),
 			readFileTrim(filepath.Join(baseDir, "ym_vl_re")),
 			"apple.com",
 		),
 		CDNDomain: firstNonEmpty(
-			os.Getenv("cdnym"),
+			envGet(env, "cdnym"),
 			readFileTrim(filepath.Join(baseDir, "cdnym")),
 		),
-		ALNS:       os.Getenv("alns") == "y",
-		HYJumpPort: os.Getenv("hyjpt"),
-		HY2Obfs:    strings.TrimSpace(os.Getenv("hy2_obfs")),
-		NamePrefix: os.Getenv("name"),
-		IPExport:   os.Getenv("ippz"),
-		OpenPorts:  os.Getenv("oap") == "y",
-		VLESSEnc:   os.Getenv("vless_enc") == "y",
-		SubEnabled: os.Getenv("sub") == "y",
-		ArgoProto:  os.Getenv("argo"),
-		ArgoUDP:    os.Getenv("agqc") == "y",
-		ArgoDomain: os.Getenv("agn"),
-		ArgoToken:  os.Getenv("agk"),
-		WarpRaw:    strings.TrimSpace(os.Getenv("warp")),
+		ALNS:       envGet(env, "alns") == "y",
+		HYJumpPort: envGet(env, "hyjpt"),
+		HY2Obfs:    strings.TrimSpace(envGet(env, "hy2_obfs")),
+		NamePrefix: envGet(env, "name"),
+		IPExport:   envGet(env, "ippz"),
+		OpenPorts:  envGet(env, "oap") == "y",
+		VLESSEnc:   envGet(env, "vless_enc") == "y",
+		SubEnabled: envGet(env, "sub") == "y",
+		ArgoProto:  envGet(env, "argo"),
+		ArgoUDP:    envGet(env, "agqc") == "y",
+		ArgoDomain: envGet(env, "agn"),
+		ArgoToken:  envGet(env, "agk"),
+		WarpRaw:    strings.TrimSpace(envGet(env, "warp")),
 		WarpPriv: firstNonEmpty(
-			strings.TrimSpace(os.Getenv("warp_priv")),
+			strings.TrimSpace(envGet(env, "warp_priv")),
 			readFileTrim(filepath.Join(baseDir, "warp_priv")),
 		),
 		WarpV6: firstNonEmpty(
-			strings.TrimSpace(os.Getenv("warp_v6")),
+			strings.TrimSpace(envGet(env, "warp_v6")),
 			readFileTrim(filepath.Join(baseDir, "warp_v6")),
 		),
-		SnellMode:       strings.TrimSpace(os.Getenv("snell_mode")),
-		SnellDNSIPPref:  strings.TrimSpace(os.Getenv("snell_dns_ip_preference")),
-		TLSCert:         strings.TrimSpace(os.Getenv("tls_cert")),
-		TLSKey:          strings.TrimSpace(os.Getenv("tls_key")),
+		SnellMode:       strings.TrimSpace(envGet(env, "snell_mode")),
+		SnellDNSIPPref:  strings.TrimSpace(envGet(env, "snell_dns_ip_preference")),
+		TLSCert:         strings.TrimSpace(envGet(env, "tls_cert")),
+		TLSKey:          strings.TrimSpace(envGet(env, "tls_key")),
 		BlockPrivate:    true,
 		HY2BlockPrivate: true,
 		Ports:           make(map[ProtoKey]int),
@@ -282,16 +298,28 @@ func InitializeFromEnv() (*Config, error) {
 		Usernames:       make(map[ProtoKey]string),
 	}
 
-	if cfip := strings.TrimSpace(os.Getenv("cfip")); cfip != "" {
+	if cfip := strings.TrimSpace(envGet(env, "cfip")); cfip != "" {
 		cfg.CFIPs = strings.Fields(cfip)
 	}
 
-	uuid, err := ensureUUID(baseDir, os.Getenv("uuid"))
+	uuid, err := ensureUUID(baseDir, envGet(env, "uuid"))
 	if err != nil {
 		return nil, err
 	}
 	cfg.UUID = uuid
-	cfg.SubID = firstNonEmpty(os.Getenv("subid"), uuid)
+	cfg.SubID = firstNonEmpty(envGet(env, "subid"), uuid)
+	return cfg, nil
+}
+
+func InitializeFromEnv() (*Config, error) {
+	baseDir, err := BaseDir()
+	if err != nil {
+		return nil, err
+	}
+	cfg, err := InitBaseConfig(baseDir, os.LookupEnv)
+	if err != nil {
+		return nil, err
+	}
 
 	usedPorts := make(map[int]bool)
 	if cfg.SubEnabled {

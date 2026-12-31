@@ -10,10 +10,11 @@ import (
 	"github.com/spf13/cobra"
 
 	"tunx/internal/config"
+	"tunx/internal/engine"
 	"tunx/internal/platform"
 )
 
-var runDeploy = deployConfig
+var runDeploy = engine.Deploy
 
 type upOptions struct {
 	protoPorts                         map[config.ProtoKey]*int

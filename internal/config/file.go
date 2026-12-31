@@ -2,7 +2,9 @@ package config
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -171,7 +173,19 @@ func SaveToFile(c *Config) error {
 	return WriteFileAtomic(ConfigFilePath(c.BaseDir), data, 0o600)
 }
 
+// ValidationError marks user-supplied config errors so HTTP/CLI boundaries can distinguish them from internal failures.
+type ValidationError struct {
+	Err error
+}
+
+func (e ValidationError) Error() string { return e.Err.Error() }
+func (e ValidationError) Unwrap() error { return e.Err }
+
 func ApplyFileConfig(c *Config, fc *FileConfig) error {
+	return ApplyFileConfigWithEnv(c, fc, os.LookupEnv)
+}
+
+func ApplyFileConfigWithEnv(c *Config, fc *FileConfig, env EnvLookup) error {
 	if fc == nil {
 		return nil
 	}
@@ -208,20 +222,20 @@ func ApplyFileConfig(c *Config, fc *FileConfig) error {
 			c.SubPort = p
 		}
 	}
-	if fc.Subscription.Token != "" && (c.SubID == "" || strings.TrimSpace(os.Getenv("subid")) == "") {
+	if fc.Subscription.Token != "" && (c.SubID == "" || strings.TrimSpace(envGet(env, "subid")) == "") {
 		c.SubID = fc.Subscription.Token
 	}
-	if os.Getenv("reym") == "" && fc.RealitySNI != "" {
+	if envGet(env, "reym") == "" && fc.RealitySNI != "" {
 		c.RealitySNI = fc.RealitySNI
 	}
-	if os.Getenv("tls_cert") == "" && fc.TLSCert != "" {
+	if envGet(env, "tls_cert") == "" && fc.TLSCert != "" {
 		c.TLSCert = strings.TrimSpace(fc.TLSCert)
 	}
-	if os.Getenv("tls_key") == "" && fc.TLSKey != "" {
+	if envGet(env, "tls_key") == "" && fc.TLSKey != "" {
 		c.TLSKey = strings.TrimSpace(fc.TLSKey)
 	}
 	c.ACME, c.DisableRenewal = fc.ACME, fc.DisableRenewal
-	if os.Getenv("warp") == "" && fc.Warp != "" {
+	if envGet(env, "warp") == "" && fc.Warp != "" {
 		c.WarpRaw = strings.TrimSpace(fc.Warp)
 		c.WarpPolicy = ParseWarpPolicy(c.WarpRaw)
 		if !c.WarpPolicy.SingboxEnabled && !c.WarpPolicy.XrayEnabled {
@@ -229,7 +243,7 @@ func ApplyFileConfig(c *Config, fc *FileConfig) error {
 		}
 		if c.WarpPriv != "" && len(c.WarpRes) == 0 {
 			rawRes := firstNonEmpty(
-				os.Getenv("warp_res"),
+				envGet(env, "warp_res"),
 				readFileTrim(filepath.Join(c.BaseDir, "warp_res")),
 			)
 			if rawRes != "" {
@@ -241,25 +255,25 @@ func ApplyFileConfig(c *Config, fc *FileConfig) error {
 			}
 		}
 	}
-	if os.Getenv("alns") == "" && fc.ALNS {
+	if envGet(env, "alns") == "" && fc.ALNS {
 		c.ALNS = true
 	}
-	if os.Getenv("hyjpt") == "" && fc.HY2JumpPorts != "" {
+	if envGet(env, "hyjpt") == "" && fc.HY2JumpPorts != "" {
 		c.HYJumpPort = fc.HY2JumpPorts
 	}
-	if os.Getenv("hy2_obfs") == "" && fc.HY2Obfs != "" {
+	if envGet(env, "hy2_obfs") == "" && fc.HY2Obfs != "" {
 		c.HY2Obfs = fc.HY2Obfs
 	}
-	if os.Getenv("cdnym") == "" && fc.CDNDomain != "" {
+	if envGet(env, "cdnym") == "" && fc.CDNDomain != "" {
 		c.CDNDomain = fc.CDNDomain
 	}
-	if os.Getenv("name") == "" && fc.NamePrefix != "" {
+	if envGet(env, "name") == "" && fc.NamePrefix != "" {
 		c.NamePrefix = fc.NamePrefix
 	}
-	if os.Getenv("ippz") == "" && fc.IPExport != "" {
+	if envGet(env, "ippz") == "" && fc.IPExport != "" {
 		c.IPExport = fc.IPExport
 	}
-	if os.Getenv("vless_enc") == "" && fc.VLESSEnc {
+	if envGet(env, "vless_enc") == "" && fc.VLESSEnc {
 		c.VLESSEnc = true
 	}
 
@@ -274,38 +288,38 @@ func ApplyFileConfig(c *Config, fc *FileConfig) error {
 		c.HY2BlockPrivate = false
 	}
 	c.HY2Realtime = fc.HY2Realtime
-	if os.Getenv("snell_mode") == "" && fc.SnellMode != "" {
+	if envGet(env, "snell_mode") == "" && fc.SnellMode != "" {
 		mode, err := NormalizeSnellMode(fc.SnellMode)
 		if err != nil {
 			return err
 		}
 		c.SnellMode = mode
 	}
-	if os.Getenv("snell_dns_ip_preference") == "" && fc.SnellDNSIPPref != "" {
+	if envGet(env, "snell_dns_ip_preference") == "" && fc.SnellDNSIPPref != "" {
 		pref, err := NormalizeSnellDNSIPPref(fc.SnellDNSIPPref)
 		if err != nil {
 			return err
 		}
 		c.SnellDNSIPPref = pref
 	}
-	if os.Getenv("cfip") == "" && len(fc.CFIPs) > 0 {
+	if envGet(env, "cfip") == "" && len(fc.CFIPs) > 0 {
 		c.CFIPs = append([]string(nil), fc.CFIPs...)
 	}
 	if fc.Argo != nil {
-		if strings.TrimSpace(os.Getenv("argo")) == "" && fc.Argo.Protocol != "" {
+		if strings.TrimSpace(envGet(env, "argo")) == "" && fc.Argo.Protocol != "" {
 			argoProto, err := NormalizeArgoProto(fc.Argo.Protocol)
 			if err != nil {
 				return err
 			}
 			c.ArgoProto = argoProto
 		}
-		if os.Getenv("agqc") == "" && fc.Argo.UDP {
+		if envGet(env, "agqc") == "" && fc.Argo.UDP {
 			c.ArgoUDP = true
 		}
-		if os.Getenv("agn") == "" && fc.Argo.Domain != "" {
+		if envGet(env, "agn") == "" && fc.Argo.Domain != "" {
 			c.ArgoDomain = fc.Argo.Domain
 		}
-		if os.Getenv("agk") == "" && fc.Argo.Token != "" {
+		if envGet(env, "agk") == "" && fc.Argo.Token != "" {
 			c.ArgoToken = fc.Argo.Token
 		}
 	}
@@ -316,6 +330,106 @@ func ApplyFileConfig(c *Config, fc *FileConfig) error {
 		return err
 	}
 	return nil
+}
+
+// ResolveUIFileConfig merges a UI-submitted FileConfig with hidden fields from any existing tunx.json,
+// normalizes and validates the resulting Config, and ensures required credentials exist.
+func ResolveUIFileConfig(baseDir string, fc *FileConfig, env EnvLookup) (*Config, error) {
+	if fc == nil {
+		return nil, ValidationError{Err: errors.New("config payload is required")}
+	}
+	merged := *fc
+	if existing, err := LoadFileConfig(baseDir); err == nil {
+		if merged.Argo == nil && existing.Argo != nil {
+			merged.Argo = existing.Argo
+		}
+		if len(merged.CFIPs) == 0 && len(existing.CFIPs) > 0 {
+			merged.CFIPs = existing.CFIPs
+		}
+		if merged.CDNDomain == "" && existing.CDNDomain != "" {
+			merged.CDNDomain = existing.CDNDomain
+		}
+		if !merged.ALNS && existing.ALNS {
+			merged.ALNS = existing.ALNS
+		}
+		if merged.Subscription.Token == "" && existing.Subscription.Token != "" {
+			merged.Subscription.Token = existing.Subscription.Token
+		}
+		if merged.TLSCert == "" && existing.TLSCert != "" {
+			merged.TLSCert = existing.TLSCert
+		}
+		if merged.TLSKey == "" && existing.TLSKey != "" {
+			merged.TLSKey = existing.TLSKey
+		}
+		merged.ACME, merged.DisableRenewal = existing.ACME, existing.DisableRenewal
+	}
+
+	cfg, err := InitBaseConfig(baseDir, env)
+	if err != nil {
+		return nil, err
+	}
+	cfg.Ports = make(map[ProtoKey]int)
+	cfg.SubEnabled = false
+	if err := ApplyFileConfigWithEnv(cfg, &merged, env); err != nil {
+		return nil, ValidationError{Err: err}
+	}
+	if merged.RealitySNI != "" {
+		cfg.RealitySNI = strings.TrimSpace(merged.RealitySNI)
+	}
+	cfg.WarpRaw = strings.TrimSpace(merged.Warp)
+	cfg.WarpPolicy = ParseWarpPolicy(cfg.WarpRaw)
+	if (cfg.WarpPolicy.SingboxEnabled || cfg.WarpPolicy.XrayEnabled) && cfg.WarpPriv != "" {
+		warpV6 := net.ParseIP(cfg.WarpV6)
+		if warpV6 == nil || warpV6.To4() != nil {
+			return nil, ValidationError{Err: errors.New("warp_v6 must be an IPv6 address without a prefix")}
+		}
+		rawRes := firstNonEmpty(
+			envGet(env, "warp_res"),
+			readFileTrim(filepath.Join(cfg.BaseDir, "warp_res")),
+		)
+		warpRes, err := parseWarpReserved(rawRes)
+		if err != nil {
+			return nil, ValidationError{Err: err}
+		}
+		cfg.WarpRes = warpRes
+	}
+	cfg.HYJumpPort = strings.TrimSpace(merged.HY2JumpPorts)
+	cfg.HY2Obfs = strings.TrimSpace(merged.HY2Obfs)
+	if err := cfg.ResolveHY2Obfs(); err != nil {
+		return nil, err
+	}
+	cfg.VLESSEnc = merged.VLESSEnc
+	cfg.NamePrefix = strings.TrimSpace(merged.NamePrefix)
+	cfg.IPExport = strings.TrimSpace(merged.IPExport)
+	if merged.SnellMode != "" {
+		mode, err := NormalizeSnellMode(merged.SnellMode)
+		if err != nil {
+			return nil, ValidationError{Err: err}
+		}
+		cfg.SnellMode = mode
+	} else {
+		cfg.SnellMode = ""
+	}
+	if merged.SnellDNSIPPref != "" {
+		pref, err := NormalizeSnellDNSIPPref(merged.SnellDNSIPPref)
+		if err != nil {
+			return nil, ValidationError{Err: err}
+		}
+		cfg.SnellDNSIPPref = pref
+	} else {
+		cfg.SnellDNSIPPref = ""
+	}
+
+	if !cfg.HasXray() && !cfg.HasSingbox() && !cfg.HasHysteria2() && !cfg.HasSnell() && !cfg.HasNaive() {
+		return nil, ValidationError{Err: errors.New("at least one protocol must be enabled")}
+	}
+	if err := ValidateConfig(cfg); err != nil {
+		return nil, ValidationError{Err: err}
+	}
+	if err := EnsureCredentials(cfg); err != nil {
+		return nil, err
+	}
+	return cfg, nil
 }
 
 func EnsureCredentials(c *Config) error {

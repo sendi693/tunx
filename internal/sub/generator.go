@@ -37,12 +37,31 @@ type shadowTLSPluginOpts struct {
 
 var certificateTrustedBySystem = core.CertificateTrustedBySystem
 
+type Result struct {
+	Summary string
+	Links   []config.LinkItem
+	Subs    []config.SubItem
+}
+
 func Generate(
 	cfg *config.Config,
 	xrKeys *xray.Keys,
 	sbKeys *singbox.Keys,
 	serverIP string,
 ) (string, error) {
+	res, err := GenerateArtifacts(cfg, xrKeys, sbKeys, serverIP)
+	if err != nil {
+		return "", err
+	}
+	return res.Summary, nil
+}
+
+func GenerateArtifacts(
+	cfg *config.Config,
+	xrKeys *xray.Keys,
+	sbKeys *singbox.Keys,
+	serverIP string,
+) (*Result, error) {
 	host := formatHost(serverIP)
 	prefix := ""
 	if cfg.NamePrefix != "" {
@@ -67,7 +86,7 @@ func Generate(
 		var err error
 		cert, err = core.LoadCertificate(certPath)
 		if err != nil {
-			return "", fmt.Errorf("generate TLS subscription for %s: %w", proto, err)
+			return nil, fmt.Errorf("generate TLS subscription for %s: %w", proto, err)
 		}
 		hexPin, b64Pin = core.CertificatePins(cert)
 		break
@@ -79,7 +98,7 @@ func Generate(
 	}
 	if cfg.Ports[config.ProtoNVPT] > 0 {
 		if err := ValidateNaiveTLS(cert, cfg.RealitySNI); err != nil {
-			return "", err
+			return nil, err
 		}
 		if hexPin != "" {
 
@@ -111,6 +130,7 @@ func Generate(
 
 	return renderAndSave(
 		cfg,
+		serverIP,
 		host,
 		out.allLinks,
 		out.srLinks,

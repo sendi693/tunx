@@ -15,7 +15,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -23,6 +22,7 @@ import (
 
 	"tunx/internal/config"
 	"tunx/internal/core"
+	"tunx/internal/engine"
 	"tunx/internal/platform"
 	"tunx/internal/qr"
 	"tunx/internal/reality"
@@ -44,15 +44,9 @@ type stateResponse struct {
 	Subs     []subItem          `json:"subs"`
 }
 
-type linkItem struct {
-	Name string `json:"name"`
-	URI  string `json:"uri"`
-}
+type linkItem = config.LinkItem
 
-type subItem struct {
-	Label string `json:"label"`
-	URL   string `json:"url"`
-}
+type subItem = config.SubItem
 
 type scanCandidate struct {
 	IP         string `json:"ip"`
@@ -77,6 +71,17 @@ func Serve(listenAddr, baseDir string, hooks Hooks) error {
 }
 
 func ServeContext(ctx context.Context, listenAddr, baseDir string, hooks Hooks) error {
+	if hooks.Deploy == nil {
+		hooks.Deploy = engine.Deploy
+	}
+	if hooks.Restart == nil {
+		hooks.Restart = func(dir string) error {
+			return engine.Restart(ctx, dir)
+		}
+	}
+	if hooks.Stop == nil {
+		hooks.Stop = engine.Down
+	}
 	token, err := generateToken()
 	if err != nil {
 		return err
@@ -299,105 +304,14 @@ func NewHandlerWithToken(
 		defer opMu.Unlock()
 
 		prevBytes, prevErr := os.ReadFile(config.ConfigFilePath(baseDir))
-		if existing, err := config.LoadFileConfig(baseDir); err == nil {
-			if fc.Argo == nil && existing.Argo != nil {
-				fc.Argo = existing.Argo
-			}
-			if len(fc.CFIPs) == 0 && len(existing.CFIPs) > 0 {
-				fc.CFIPs = existing.CFIPs
-			}
-			if fc.CDNDomain == "" && existing.CDNDomain != "" {
-				fc.CDNDomain = existing.CDNDomain
-			}
-			if !fc.ALNS && existing.ALNS {
-				fc.ALNS = existing.ALNS
-			}
-			if fc.Subscription.Token == "" && existing.Subscription.Token != "" {
-				fc.Subscription.Token = existing.Subscription.Token
-			}
-			if fc.TLSCert == "" && existing.TLSCert != "" {
-				fc.TLSCert = existing.TLSCert
-			}
-			if fc.TLSKey == "" && existing.TLSKey != "" {
-				fc.TLSKey = existing.TLSKey
-			}
-			fc.ACME, fc.DisableRenewal = existing.ACME, existing.DisableRenewal
-		}
-
-		cfg, err := initConfigForBaseDir(baseDir)
+		cfg, err := config.ResolveUIFileConfig(baseDir, &fc, os.LookupEnv)
 		if err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-
-		cfg.Ports = make(map[config.ProtoKey]int)
-		cfg.SubEnabled = false
-		if err := config.ApplyFileConfig(cfg, &fc); err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
-			return
-		}
-		if fc.RealitySNI != "" {
-			cfg.RealitySNI = strings.TrimSpace(fc.RealitySNI)
-		}
-		cfg.WarpRaw = strings.TrimSpace(fc.Warp)
-		cfg.WarpPolicy = config.ParseWarpPolicy(cfg.WarpRaw)
-		if (cfg.WarpPolicy.SingboxEnabled || cfg.WarpPolicy.XrayEnabled) && cfg.WarpPriv != "" {
-			warpV6 := net.ParseIP(cfg.WarpV6)
-			if warpV6 == nil || warpV6.To4() != nil {
-				writeError(w, http.StatusBadRequest, "warp_v6 must be an IPv6 address without a prefix")
-				return
-			}
-			rawRes := firstNonEmpty(
-				os.Getenv("warp_res"),
-				readFileTrim(filepath.Join(cfg.BaseDir, "warp_res")),
-			)
-			warpRes, err := parseWarpReserved(rawRes)
-			if err != nil {
+			var vErr config.ValidationError
+			if errors.As(err, &vErr) {
 				writeError(w, http.StatusBadRequest, err.Error())
-				return
+			} else {
+				writeError(w, http.StatusInternalServerError, err.Error())
 			}
-			cfg.WarpRes = warpRes
-		}
-		cfg.HYJumpPort = strings.TrimSpace(fc.HY2JumpPorts)
-		cfg.HY2Obfs = strings.TrimSpace(fc.HY2Obfs)
-		if err := cfg.ResolveHY2Obfs(); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-		cfg.VLESSEnc = fc.VLESSEnc
-		cfg.NamePrefix = strings.TrimSpace(fc.NamePrefix)
-		cfg.IPExport = strings.TrimSpace(fc.IPExport)
-		if fc.SnellMode != "" {
-			mode, err := config.NormalizeSnellMode(fc.SnellMode)
-			if err != nil {
-				writeError(w, http.StatusBadRequest, err.Error())
-				return
-			}
-			cfg.SnellMode = mode
-		} else {
-			cfg.SnellMode = ""
-		}
-		if fc.SnellDNSIPPref != "" {
-			pref, err := config.NormalizeSnellDNSIPPref(fc.SnellDNSIPPref)
-			if err != nil {
-				writeError(w, http.StatusBadRequest, err.Error())
-				return
-			}
-			cfg.SnellDNSIPPref = pref
-		} else {
-			cfg.SnellDNSIPPref = ""
-		}
-
-		if !cfg.HasXray() && !cfg.HasSingbox() && !cfg.HasHysteria2() && !cfg.HasSnell() && !cfg.HasNaive() {
-			writeError(w, http.StatusBadRequest, "at least one protocol must be enabled")
-			return
-		}
-		if err := config.ValidateConfig(cfg); err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
-			return
-		}
-		if err := config.EnsureCredentials(cfg); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
 		if err := config.SaveToFile(cfg); err != nil {
@@ -580,7 +494,13 @@ func buildState(baseDir string) stateResponse {
 		fc.RealitySNI = "apple.com"
 	}
 
-	links, subs := parseSummary(filepath.Join(baseDir, "jh.txt"))
+	var links []linkItem
+	var subs []subItem
+	if st, err := config.LoadRuntimeState(baseDir); err == nil {
+		links, subs = st.Links, st.Subs
+	} else {
+		links, subs = parseSummary(filepath.Join(baseDir, "jh.txt"))
+	}
 	return stateResponse{
 		Services: core.ServiceStatuses(baseDir),
 		Config:   fc,
@@ -640,131 +560,4 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
-}
-
-func initConfigForBaseDir(baseDir string) (*config.Config, error) {
-	if strings.TrimSpace(baseDir) == "" {
-		var err error
-		baseDir, err = config.BaseDir()
-		if err != nil {
-			return nil, err
-		}
-	}
-	subDir := filepath.Join(baseDir, "sub")
-	if err := os.MkdirAll(baseDir, 0o700); err != nil {
-		return nil, fmt.Errorf("create %s: %w", baseDir, err)
-	}
-	if err := os.Chmod(baseDir, 0o700); err != nil {
-		return nil, fmt.Errorf("secure %s: %w", baseDir, err)
-	}
-
-	cfg := &config.Config{
-		BaseDir: baseDir,
-		SubDir:  subDir,
-		RealitySNI: firstNonEmpty(
-			os.Getenv("reym"),
-			readFileTrim(filepath.Join(baseDir, "ym_vl_re")),
-			"apple.com",
-		),
-		CDNDomain: firstNonEmpty(
-			os.Getenv("cdnym"),
-			readFileTrim(filepath.Join(baseDir, "cdnym")),
-		),
-		ALNS:       os.Getenv("alns") == "y",
-		HYJumpPort: os.Getenv("hyjpt"),
-		HY2Obfs:    strings.TrimSpace(os.Getenv("hy2_obfs")),
-		NamePrefix: os.Getenv("name"),
-		IPExport:   os.Getenv("ippz"),
-		OpenPorts:  os.Getenv("oap") == "y",
-		VLESSEnc:   os.Getenv("vless_enc") == "y",
-		ArgoProto:  os.Getenv("argo"),
-		ArgoUDP:    os.Getenv("agqc") == "y",
-		ArgoDomain: os.Getenv("agn"),
-		ArgoToken:  os.Getenv("agk"),
-		WarpRaw:    strings.TrimSpace(os.Getenv("warp")),
-		WarpPriv: firstNonEmpty(
-			strings.TrimSpace(os.Getenv("warp_priv")),
-			readFileTrim(filepath.Join(baseDir, "warp_priv")),
-		),
-		WarpV6: firstNonEmpty(
-			strings.TrimSpace(os.Getenv("warp_v6")),
-			readFileTrim(filepath.Join(baseDir, "warp_v6")),
-		),
-		SnellMode:       strings.TrimSpace(os.Getenv("snell_mode")),
-		SnellDNSIPPref:  strings.TrimSpace(os.Getenv("snell_dns_ip_preference")),
-		TLSCert:         strings.TrimSpace(os.Getenv("tls_cert")),
-		TLSKey:          strings.TrimSpace(os.Getenv("tls_key")),
-		BlockPrivate:    true,
-		HY2BlockPrivate: true,
-		Ports:           make(map[config.ProtoKey]int),
-		Passwords:       make(map[config.ProtoKey]string),
-		Usernames:       make(map[config.ProtoKey]string),
-	}
-	if cfip := strings.TrimSpace(os.Getenv("cfip")); cfip != "" {
-		cfg.CFIPs = strings.Fields(cfip)
-	}
-	uuid, err := ensureUUIDInDir(baseDir, os.Getenv("uuid"))
-	if err != nil {
-		return nil, err
-	}
-	cfg.UUID = uuid
-	cfg.SubID = firstNonEmpty(os.Getenv("subid"), uuid)
-	return cfg, nil
-}
-
-func ensureUUIDInDir(baseDir, raw string) (string, error) {
-	uuidFile := filepath.Join(baseDir, "uuid")
-	if raw = strings.TrimSpace(raw); raw != "" {
-		if err := config.WriteFileAtomic(uuidFile, []byte(raw+"\n"), 0o600); err != nil {
-			return "", err
-		}
-		return raw, nil
-	}
-	if existing := readFileTrim(uuidFile); existing != "" {
-		return existing, nil
-	}
-	u, err := config.GenerateUUIDv4()
-	if err != nil {
-		return "", err
-	}
-	if err := config.WriteFileAtomic(uuidFile, []byte(u+"\n"), 0o600); err != nil {
-		return "", err
-	}
-	return u, nil
-}
-
-func parseWarpReserved(raw string) ([]int, error) {
-	raw = strings.TrimSpace(raw)
-	raw = strings.TrimPrefix(raw, "[")
-	raw = strings.TrimSuffix(raw, "]")
-	parts := strings.Split(raw, ",")
-	if len(parts) != 3 {
-		return nil, fmt.Errorf("warp_res must contain three comma-separated bytes")
-	}
-	reserved := make([]int, len(parts))
-	for i, part := range parts {
-		v, err := strconv.Atoi(strings.TrimSpace(part))
-		if err != nil || v < 0 || v > 255 {
-			return nil, fmt.Errorf("warp_res values must be integers from 0 to 255")
-		}
-		reserved[i] = v
-	}
-	return reserved, nil
-}
-
-func readFileTrim(path string) string {
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(string(b))
-}
-
-func firstNonEmpty(vals ...string) string {
-	for _, v := range vals {
-		if strings.TrimSpace(v) != "" {
-			return strings.TrimSpace(v)
-		}
-	}
-	return ""
 }
