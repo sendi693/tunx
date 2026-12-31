@@ -16,13 +16,8 @@ import (
 	"tunx/internal/sub"
 )
 
-const renewalFile = "renewal.json"
-
-type renewalState struct {
-	Config    config.Config
-	IP        string
-	Materials config.PublicMaterials
-	External  *externalIdentity `json:",omitempty"`
+type renewalRunner struct {
+	config.RenewalSnapshot
 }
 
 func startRenewal(dir string) error {
@@ -33,23 +28,41 @@ func startRenewal(dir string) error {
 	return core.StartService("tunx-renew", exe, []string{"renew-daemon", dir})
 }
 
-func configureRenewal(c *config.Config, ip string, materials config.PublicMaterials, external *externalIdentity) error {
-	path := filepath.Join(c.BaseDir, renewalFile)
+func loadRenewalSnapshot(dir string) (*config.RenewalSnapshot, error) {
+	st, err := config.LoadRuntimeState(dir)
+	if err != nil {
+		return nil, err
+	}
+	if st == nil || st.Renewal == nil {
+		return nil, os.ErrNotExist
+	}
+	return st.Renewal, nil
+}
+
+func saveRenewalSnapshot(dir string, snap *config.RenewalSnapshot) error {
+	st, err := config.LoadRuntimeState(dir)
+	if err != nil {
+		if !os.IsNotExist(err) {
+			return err
+		}
+		st = &config.RuntimeState{Version: config.RuntimeStateVersion}
+	}
+	st.Renewal = snap
+	return config.SaveRuntimeState(dir, st)
+}
+
+func configureRenewal(c *config.Config, ip string, materials config.PublicMaterials, external *config.ExternalTLSIdentity) error {
 	if !c.UsesTLSCertificate() {
-		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		if err := saveRenewalSnapshot(c.BaseDir, nil); err != nil {
 			return err
 		}
 		core.StopService("tunx-renew", " renew-daemon "+c.BaseDir)
 		return nil
 	}
-	state := renewalState{Config: *c, IP: ip, Materials: materials, External: external}
-	state.Config.WarpPriv = ""
-	state.Config.ArgoToken = ""
-	data, err := json.Marshal(state)
-	if err != nil {
-		return err
-	}
-	if err = config.WriteFileAtomic(path, data, 0600); err != nil {
+	snap := &config.RenewalSnapshot{Config: *c, IP: ip, Materials: materials, External: external}
+	snap.Config.WarpPriv = ""
+	snap.Config.ArgoToken = ""
+	if err := saveRenewalSnapshot(c.BaseDir, snap); err != nil {
 		return err
 	}
 	if c.DisableRenewal {
@@ -70,15 +83,11 @@ func RunRenewal(ctx context.Context, daemon bool) error {
 	}
 	interval := 24 * time.Hour
 	if daemon {
-		data, err := os.ReadFile(filepath.Join(dir, renewalFile))
+		snap, err := loadRenewalSnapshot(dir)
 		if err != nil {
 			return err
 		}
-		var s renewalState
-		if err = json.Unmarshal(data, &s); err != nil {
-			return err
-		}
-		if s.External != nil {
+		if snap.External != nil {
 			interval = 5 * time.Minute
 		}
 	}
@@ -128,17 +137,14 @@ func checkRenewal(ctx context.Context, dir string, daemon bool) error {
 		}
 		defer lock.f.Close()
 	}
-	data, err := os.ReadFile(filepath.Join(dir, renewalFile))
+	snap, err := loadRenewalSnapshot(dir)
 	if os.IsNotExist(err) {
 		return fmt.Errorf("no TLS renewal state; run tunx up with a TLS protocol first")
 	}
 	if err != nil {
 		return err
 	}
-	var s renewalState
-	if err = json.Unmarshal(data, &s); err != nil {
-		return err
-	}
+	s := renewalRunner{RenewalSnapshot: *snap}
 	c := &s.Config
 	if c.BaseDir != dir || c.SubDir != filepath.Join(dir, "sub") || !c.UsesTLSCertificate() || (daemon && c.DisableRenewal) {
 		return fmt.Errorf("invalid or disabled renewal state")
@@ -149,7 +155,7 @@ func checkRenewal(ctx context.Context, dir string, daemon bool) error {
 	return s.renew(ctx, time.Now(), planTLSReload)
 }
 
-func (s *renewalState) renew(ctx context.Context, now time.Time, plan func(*config.Config) (func() error, error)) error {
+func (s *renewalRunner) renew(ctx context.Context, now time.Time, plan func(*config.Config) (func() error, error)) error {
 	c := &s.Config
 	if c.TLSCert != "" || c.TLSKey != "" || s.External != nil {
 		return s.syncExternal(ctx, plan)
@@ -186,7 +192,7 @@ func (s *renewalState) renew(ctx context.Context, now time.Time, plan func(*conf
 	return s.publish(ctx, plan, stage, cert, key, files, nil)
 }
 
-func (s *renewalState) publish(ctx context.Context, plan func(*config.Config) (func() error, error), stage, cert, key string, files []replacement, next *externalIdentity) error {
+func (s *renewalRunner) publish(ctx context.Context, plan func(*config.Config) (func() error, error), stage, cert, key string, files []replacement, next *config.ExternalTLSIdentity) error {
 	c := &s.Config
 	tmp := *c
 	tmp.ACME = nil
@@ -198,6 +204,13 @@ func (s *renewalState) publish(ctx context.Context, plan func(*config.Config) (f
 		return fmt.Errorf("invalid subscription ID")
 	}
 	if _, err := sub.Generate(&tmp, s.Materials, s.IP); err != nil {
+		return err
+	}
+	updatedSnap := s.RenewalSnapshot
+	if next != nil {
+		updatedSnap.External = next
+	}
+	if err := saveRenewalSnapshot(stage, &updatedSnap); err != nil {
 		return err
 	}
 	err := filepath.WalkDir(stage, func(path string, d os.DirEntry, err error) error {

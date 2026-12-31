@@ -64,13 +64,17 @@ func renderAndSave(
 	}
 	links := buildLinkItems(allLinks)
 	subs := buildSubItems(cfg, host)
-	if err := config.SaveRuntimeState(cfg.BaseDir, &config.RuntimeState{
+	nextState := &config.RuntimeState{
 		Version:    config.RuntimeStateVersion,
 		ServerIP:   serverIP,
 		ArgoDomain: cfg.ArgoDomain,
 		Links:      links,
 		Subs:       subs,
-	}); err != nil {
+	}
+	if prev, err := config.LoadRuntimeState(cfg.BaseDir); err == nil && prev != nil {
+		nextState.Renewal = prev.Renewal
+	}
+	if err := config.SaveRuntimeState(cfg.BaseDir, nextState); err != nil {
 		return nil, err
 	}
 	return &Result{

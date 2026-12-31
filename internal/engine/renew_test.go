@@ -17,7 +17,7 @@ import (
 
 func TestRenewalLifecycle(t *testing.T) {
 	dir := t.TempDir()
-	s := renewalState{IP: "192.0.2.5", Config: config.Config{BaseDir: dir, SubDir: filepath.Join(dir, "sub"), SubID: "demo", SubEnabled: true, SubPort: 18080, UUID: "private-credential", RealitySNI: "naive.example.org", Ports: map[config.ProtoKey]int{config.ProtoNVPT: 11444}}}
+	s := renewalRunner{RenewalSnapshot: config.RenewalSnapshot{IP: "192.0.2.5", Config: config.Config{BaseDir: dir, SubDir: filepath.Join(dir, "sub"), SubID: "demo", SubEnabled: true, SubPort: 18080, UUID: "private-credential", RealitySNI: "naive.example.org", Ports: map[config.ProtoKey]int{config.ProtoNVPT: 11444}}}}
 	c := &s.Config
 	cert, key, err := deploymentTLS(context.Background(), c)
 	if err != nil {

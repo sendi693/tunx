@@ -33,15 +33,30 @@ type PublicMaterials struct {
 	SS2022Key    string         `json:"ss2022_key,omitempty"`
 }
 
+// ExternalTLSIdentity records the fingerprint and server name of an externally managed TLS cert.
+type ExternalTLSIdentity struct {
+	SHA256 string `json:"sha256,omitempty"`
+	Name   string `json:"name,omitempty"`
+}
+
+// RenewalSnapshot stores TLS renewal inputs inside state.json without private keys or tokens.
+type RenewalSnapshot struct {
+	Config    Config               `json:"config"`
+	IP        string               `json:"ip"`
+	Materials PublicMaterials      `json:"materials"`
+	External  *ExternalTLSIdentity `json:"external,omitempty"`
+}
+
 // RuntimeState stores the structured output of the latest deployment in ~/.tunx/state.json.
-// UI and status commands read this directly instead of scraping human-readable jh.txt.
+// UI, status, and renewal commands read this directly instead of scraping jh.txt or keeping separate snapshots.
 type RuntimeState struct {
-	Version    int        `json:"version"`
-	ServerIP   string     `json:"server_ip,omitempty"`
-	ArgoDomain string     `json:"argo_domain,omitempty"`
-	Links      []LinkItem `json:"links,omitempty"`
-	Subs       []SubItem  `json:"subs,omitempty"`
-	UpdatedAt  string     `json:"updated_at,omitempty"`
+	Version    int              `json:"version"`
+	ServerIP   string           `json:"server_ip,omitempty"`
+	ArgoDomain string           `json:"argo_domain,omitempty"`
+	Links      []LinkItem       `json:"links,omitempty"`
+	Subs       []SubItem        `json:"subs,omitempty"`
+	Renewal    *RenewalSnapshot `json:"renewal,omitempty"`
+	UpdatedAt  string           `json:"updated_at,omitempty"`
 }
 
 func StateFilePath(baseDir string) string {

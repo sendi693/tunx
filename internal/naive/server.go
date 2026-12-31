@@ -155,13 +155,7 @@ func BuildConfig(cfg *config.Config, cert, key string, bridge *Bridge) (string, 
 }
 
 func Credentials(cfg *config.Config) (string, string) {
-	value := func(s string) string {
-		if s = strings.TrimSpace(s); s == "" {
-			return cfg.UUID
-		}
-		return s
-	}
-	return value(cfg.Usernames[config.ProtoNVPT]), value(cfg.Passwords[config.ProtoNVPT])
+	return cfg.ProtocolCredentials(config.ProtoNVPT)
 }
 
 func caddyQuote(value string) string {

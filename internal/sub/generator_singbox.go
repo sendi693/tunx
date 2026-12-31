@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"tunx/internal/config"
-	"tunx/internal/naive"
 )
 
 func (out *nodeOutputs) addSingbox(p buildParams) {
@@ -336,7 +335,7 @@ func (out *nodeOutputs) addSingboxNaive(p buildParams) {
 		return
 	}
 	name := p.prefix + "naive"
-	user, pass := naive.Credentials(p.cfg)
+	user, pass := p.cfg.ProtocolCredentials(config.ProtoNVPT)
 	address := fmt.Sprintf("%s:%d", p.host, port)
 	link := url.URL{Scheme: "naive+https", User: url.UserPassword(user, pass), Host: address,
 		RawQuery: url.Values{"sni": {p.tlsSNI}, "security": {"tls"}}.Encode(), Fragment: name}

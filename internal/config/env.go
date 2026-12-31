@@ -129,6 +129,20 @@ func (c *Config) TLSServerName() string {
 	return strings.TrimSpace(c.RealitySNI)
 }
 
+// ProtocolCredentials returns the trimmed username and password for protocol k, falling back to UUID.
+func (c *Config) ProtocolCredentials(k ProtoKey) (string, string) {
+	if c == nil {
+		return "", ""
+	}
+	val := func(s string) string {
+		if s = strings.TrimSpace(s); s == "" {
+			return c.UUID
+		}
+		return s
+	}
+	return val(c.Usernames[k]), val(c.Passwords[k])
+}
+
 func (c *Config) CertPath() string {
 	if c != nil && c.ACME != nil {
 		return filepath.Join(c.BaseDir, "managed-"+c.ACME.Domain+".crt")

@@ -5,22 +5,15 @@ import (
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
-	"encoding/json"
 	"fmt"
 	"os"
-	"path/filepath"
 	"time"
 
 	"tunx/internal/config"
 	"tunx/internal/sub"
 )
 
-type externalIdentity struct {
-	SHA256 string
-	Name   string
-}
-
-func readExternal(c *config.Config) (*externalIdentity, error) {
+func readExternal(c *config.Config) (*config.ExternalTLSIdentity, error) {
 	if c.TLSCert == "" || c.TLSKey == "" || c.ACME != nil {
 		return nil, fmt.Errorf("expected external certificate and key paths")
 	}
@@ -50,10 +43,10 @@ func readExternal(c *config.Config) (*externalIdentity, error) {
 		}
 		h.Write(der)
 	}
-	return &externalIdentity{SHA256: fmt.Sprintf("%x", h.Sum(nil)), Name: name}, nil
+	return &config.ExternalTLSIdentity{SHA256: fmt.Sprintf("%x", h.Sum(nil)), Name: name}, nil
 }
 
-func (s *renewalState) syncExternal(ctx context.Context, plan func(*config.Config) (func() error, error)) error {
+func (s *renewalRunner) syncExternal(ctx context.Context, plan func(*config.Config) (func() error, error)) error {
 	if s.External == nil || s.External.SHA256 == "" {
 		return fmt.Errorf("missing external TLS baseline; run tunx up")
 	}
@@ -77,7 +70,7 @@ func (s *renewalState) syncExternal(ctx context.Context, plan func(*config.Confi
 	return s.publish(ctx, plan, stage, c.CertPath(), c.KeyPath(), nil, next)
 }
 
-func (s *renewalState) activateExternal(next *externalIdentity, files []replacement, reload func() error) error {
+func (s *renewalRunner) activateExternal(next *config.ExternalTLSIdentity, files []replacement, reload func() error) error {
 	check := func() error {
 		current, err := readExternal(&s.Config)
 		if err != nil {
@@ -91,20 +84,13 @@ func (s *renewalState) activateExternal(next *externalIdentity, files []replacem
 	if err := check(); err != nil {
 		return err
 	}
-	updated := *s
-	updated.External = next
-	data, err := json.Marshal(updated)
-	if err != nil {
+	if err := reload(); err != nil {
 		return err
 	}
-	files = append(files, replacement{filepath.Join(s.Config.BaseDir, renewalFile), data})
-	if err = reload(); err != nil {
+	if err := check(); err != nil {
 		return err
 	}
-	if err = check(); err != nil {
-		return err
-	}
-	if err = installFiles(files, func() error { return nil }); err != nil {
+	if err := installFiles(files, func() error { return nil }); err != nil {
 		return err
 	}
 	s.External = next

@@ -19,11 +19,11 @@ import (
 func TestExternalTLSRotation(t *testing.T) {
 	dir, live := t.TempDir(), t.TempDir()
 	const name = "node.example.org"
-	s := renewalState{IP: "192.0.2.8", Config: config.Config{
+	s := renewalRunner{RenewalSnapshot: config.RenewalSnapshot{IP: "192.0.2.8", Config: config.Config{
 		BaseDir: dir, SubDir: filepath.Join(dir, "sub"), SubEnabled: true, SubID: "test", SubPort: 18080, UUID: "test-secret",
 		Ports: map[config.ProtoKey]int{config.ProtoNVPT: 11444}, RealitySNI: "other.example.org",
 		TLSCert: filepath.Join(live, "fullchain.pem"), TLSKey: filepath.Join(live, "privkey.pem"),
-	}}
+	}}}
 	c := &s.Config
 	if c.ManagedTLS() || !c.UsesTLSCertificate() {
 		t.Fatal("external TLS must be observed but not issued")
@@ -71,14 +71,11 @@ func TestExternalTLSRotation(t *testing.T) {
 		t.Fatal(err)
 	}
 	profile := filepath.Join(c.SubDir, c.SubID, "singbox.json")
-	state := filepath.Join(dir, renewalFile)
-	data, err := json.Marshal(s)
-	if err != nil {
+	state := config.StateFilePath(dir)
+	if err = saveRenewalSnapshot(dir, &s.RenewalSnapshot); err != nil {
 		t.Fatal(err)
 	}
-	if err = os.WriteFile(state, data, 0600); err != nil {
-		t.Fatal(err)
-	}
+	data := read(state)
 	original := read(profile)
 	attempts := 0
 	fail := false
@@ -136,9 +133,11 @@ func TestExternalTLSRotation(t *testing.T) {
 			}
 		}
 	}
-	if err := json.Unmarshal(read(state), &s); err != nil {
+	snap, err := loadRenewalSnapshot(dir)
+	if err != nil {
 		t.Fatal(err)
 	}
+	s.RenewalSnapshot = *snap
 	if err := run(); err != nil || attempts != 2 {
 		t.Fatal("duplicate restart after successful sync", err)
 	}

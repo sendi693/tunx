@@ -146,7 +146,7 @@ func Deploy(ctx context.Context, cfg *config.Config) error {
 		return firstEr
 	}
 
-	var external *externalIdentity
+	var external *config.ExternalTLSIdentity
 	if cfg.UsesTLSCertificate() && cfg.TLSCert != "" {
 		external, err = readExternal(cfg)
 		if err != nil {
@@ -270,7 +270,7 @@ func Restart(ctx context.Context, baseDir string) error {
 		}
 	}
 	if fcErr == nil && !fc.DisableRenewal {
-		if _, err := os.Stat(filepath.Join(baseDir, renewalFile)); err == nil {
+		if _, err := loadRenewalSnapshot(baseDir); err == nil {
 			return startRenewal(baseDir)
 		} else if !os.IsNotExist(err) {
 			return err
