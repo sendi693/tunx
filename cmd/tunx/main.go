@@ -170,6 +170,16 @@ func runStatus(showQR bool) {
 	}
 	fmt.Println()
 
+	st, stErr := config.LoadRuntimeState(baseDir)
+	if stErr == nil {
+		if !platform.InteractiveOutput(os.Stdout) {
+			fmt.Println("Node links hidden. Run tunx status in a terminal to view them.")
+			return
+		}
+		printRuntimeState(st, showQR)
+		return
+	}
+
 	jh := filepath.Join(baseDir, "jh.txt")
 	b, err := os.ReadFile(jh)
 	if err != nil {
@@ -186,6 +196,35 @@ func runStatus(showQR bool) {
 	fmt.Print(content)
 	if showQR {
 		printSummaryQRContent(content)
+	}
+}
+
+func printRuntimeState(st *config.RuntimeState, showQR bool) {
+	if len(st.Links) > 0 {
+		fmt.Println("=== Single Node Links ===")
+		for _, item := range st.Links {
+			fmt.Println(item.URI)
+		}
+	}
+	if len(st.Subs) > 0 {
+		fmt.Println("\n=== Subscription URLs ===")
+		for _, subItem := range st.Subs {
+			fmt.Printf("%-30s %s\n", subItem.Label+":", subItem.URL)
+		}
+	}
+	if showQR {
+		for _, item := range st.Links {
+			code, err := qr.RenderTerminal(item.URI)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "[WARN] QR render skipped: %v\n", err)
+				continue
+			}
+			label := item.Name
+			if label == "" {
+				label = item.URI
+			}
+			fmt.Printf("\n=== QR: %s ===\n%s", label, code)
+		}
 	}
 }
 

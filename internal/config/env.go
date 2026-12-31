@@ -430,19 +430,6 @@ func InitializeFromEnv() (*Config, error) {
 			)
 		}
 	}
-	if cfg.RealitySNI != "" {
-		sniPath := filepath.Join(baseDir, "ym_vl_re")
-		if readFileTrim(sniPath) != cfg.RealitySNI {
-			_ = WriteFileAtomic(sniPath, []byte(cfg.RealitySNI+"\n"), 0o600)
-		}
-	}
-	if cfg.CDNDomain != "" {
-		cdnPath := filepath.Join(baseDir, "cdnym")
-		if readFileTrim(cdnPath) != cfg.CDNDomain {
-			_ = WriteFileAtomic(cdnPath, []byte(cfg.CDNDomain+"\n"), 0o600)
-		}
-	}
-
 	return cfg, nil
 }
 

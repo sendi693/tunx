@@ -36,9 +36,10 @@ type shadowTLSPluginOpts struct {
 var certificateTrustedBySystem = core.CertificateTrustedBySystem
 
 type Result struct {
-	Summary string
-	Links   []config.LinkItem
-	Subs    []config.SubItem
+	Summary   string
+	Links     []config.LinkItem
+	Subs      []config.SubItem
+	Endpoints []NodeEndpoint
 }
 
 func Generate(
@@ -123,7 +124,7 @@ func GenerateArtifacts(
 	out.addSnell(p)
 	appendArgoNodes(p, &out)
 
-	return renderAndSave(
+	res, err := renderAndSave(
 		cfg,
 		serverIP,
 		host,
@@ -135,6 +136,11 @@ func GenerateArtifacts(
 		out.sbOutbounds,
 		out.sbTags,
 	)
+	if err != nil {
+		return nil, err
+	}
+	res.Endpoints = out.endpoints
+	return res, nil
 }
 
 type buildParams struct {
@@ -152,6 +158,7 @@ type buildParams struct {
 }
 
 type nodeOutputs struct {
+	endpoints    []NodeEndpoint
 	allLinks     []string
 	srLinks      []string
 	surgeLines   []string

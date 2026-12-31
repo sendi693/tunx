@@ -1,9 +1,6 @@
 package sub
 
 import (
-	"fmt"
-	"net/url"
-
 	"tunx/internal/config"
 )
 
@@ -19,37 +16,16 @@ func (out *nodeOutputs) addSnell(p buildParams) {
 		mode = config.DefaultSnellMode
 	}
 
-	link := fmt.Sprintf(
-		"snell://%s@%s:%d?version=6&mode=%s#%s",
-		url.User(psk).String(),
-		p.host,
-		port,
-		url.QueryEscape(mode),
-		url.PathEscape(name),
-	)
-	out.allLinks = append(out.allLinks, link)
-	out.srLinks = append(out.srLinks, link)
-
-	surgeLine := fmt.Sprintf(
-		"%s = snell, %s, %d, psk=%s, version=6, mode=%s, reuse=true",
-		name,
-		p.serverIP,
-		port,
-		psk,
-		mode,
-	)
-	out.surgeLines = append(out.surgeLines, surgeLine)
-
-	out.clashProxies = append(out.clashProxies, clashProxy{
-		Name:    name,
-		Type:    "snell",
-		Server:  p.serverIP,
-		Port:    port,
-		PSK:     psk,
-		Version: 6,
-		Mode:    mode,
-		UDP:     true,
-		Reuse:   boolPtr(true),
+	out.emitSnellEndpoint(NodeEndpoint{
+		Name:         name,
+		Protocol:     "snell",
+		Server:       p.serverIP,
+		Host:         p.host,
+		Port:         port,
+		Password:     psk,
+		SnellVersion: 6,
+		SnellMode:    mode,
+		Transport:    TransportSpec{Type: "tcp"},
+		Security:     SecuritySpec{Type: "none"},
 	})
-	out.clashNames = append(out.clashNames, name)
 }
