@@ -4,6 +4,11 @@ Go CLI and Web Console for deploying multi-protocol proxy nodes (`Xray`, `sing-b
 
 ## Quick start
 
+Run `tunx` in a terminal to open the dashboard. Use ↑/↓ and Enter or a number to select an action, L to switch languages, and Q to quit. English is the default. The preference is saved in `~/.tunx/language`.
+
+在终端输入 `tunx` 打开管理面板。按 L 切换中文，使用方向键和回车或数字选择操作，按 Q 退出。语言选择会自动保存。
+
+
 ```bash
 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o tunx ./cmd/tunx
 tunx init

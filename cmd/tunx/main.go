@@ -40,16 +40,18 @@ func main() {
 	}
 }
 
-func runInit(root *cobra.Command) error {
+func runInit(root *cobra.Command) error { return setup(root, "en") }
+func setup(root *cobra.Command, l language) error {
+	t := l.pick
 	cfg, err := config.InitializeFromEnv()
 	if err != nil {
 		return err
 	}
 
 	reader := bufio.NewReader(os.Stdin)
-	fmt.Println("=== tunx Interactive Setup Wizard ===")
+	fmt.Println(t("=== tunx Interactive Setup Wizard ===", "=== tunx 配置向导 ==="))
 	fmt.Println(
-		"Tip: Press Enter to use the default value or skip; config will be saved to",
+		t("Tip: Press Enter to use the default value or skip; config will be saved to", "按回车使用默认值或跳过，配置将保存到"),
 		config.ConfigFilePath(cfg.BaseDir),
 	)
 	fmt.Println()
@@ -57,7 +59,7 @@ func runInit(root *cobra.Command) error {
 	promptPort := func(label string, key config.ProtoKey, defPort int) {
 		ans := prompt(
 			reader,
-			fmt.Sprintf("%s port (0 to skip) [%d]: ", label, defPort),
+			fmt.Sprintf(t("%s port (0 to skip) [%d]: ", "%s 端口（0 跳过）[%d]："), label, defPort),
 		)
 		applyPromptPort(cfg, label, key, defPort, ans, os.Stderr)
 	}
@@ -79,7 +81,7 @@ func runInit(root *cobra.Command) error {
 		jumpAns := prompt(
 			reader,
 			fmt.Sprintf(
-				"Hysteria2 port-hopping range ('off' to disable) [%s]: ",
+				t("Hysteria2 port-hopping range ('off' to disable) [%s]: ", "Hysteria2 跳跃端口范围（off 关闭）[%s]："),
 				defJump,
 			),
 		)
@@ -94,7 +96,7 @@ func runInit(root *cobra.Command) error {
 		sni := prompt(
 			reader,
 			fmt.Sprintf(
-				"Reality/TLS SNI (enter 'auto' to scan local /24 neighbors) [%s]: ",
+				t("Reality/TLS SNI (enter 'auto' to scan local /24 neighbors) [%s]: ", "Reality/TLS SNI（输入 auto 扫描本地 /24 网段）[%s]："),
 				cfg.RealitySNI,
 			),
 		)
@@ -111,12 +113,12 @@ func runInit(root *cobra.Command) error {
 
 	subAns := prompt(
 		reader,
-		"Enable built-in HTTP subscription server (Clash/Mihomo, Sing-box, Shadowrocket)? [Y/n]: ",
+		t("Enable built-in HTTP subscription server (Clash/Mihomo, Sing-box, Shadowrocket)? [Y/n]: ", "启用内置 HTTP 订阅服务（Clash/Mihomo、Sing-box、Shadowrocket）？[Y/n] "),
 	)
 	if subAns == "" || strings.EqualFold(subAns, "y") ||
 		strings.EqualFold(subAns, "yes") {
 		cfg.SubEnabled = true
-		sp := prompt(reader, "Subscription server port [18080]: ")
+		sp := prompt(reader, t("Subscription server port [18080]: ", "订阅端口 [18080]："))
 		if sp == "" {
 			cfg.SubPort = 18080
 		} else if p, err := strconv.Atoi(sp); err == nil && p > 0 && p <= 65535 {
@@ -135,17 +137,17 @@ func runInit(root *cobra.Command) error {
 	if err := config.SaveToFile(cfg); err != nil {
 		return err
 	}
-	fmt.Println("\nSaved config to:", config.ConfigFilePath(cfg.BaseDir))
+	fmt.Println(t("\nSaved config to:", "\n配置已保存到："), config.ConfigFilePath(cfg.BaseDir))
 	autoInstallCompletion(root)
 
 	if !cfg.HasXray() && !cfg.HasSingbox() && !cfg.HasHysteria2() && !cfg.HasSnell() && !cfg.HasNaive() {
 		fmt.Println(
-			"No protocols enabled, exiting. Run 'tunx init' anytime to reconfigure.",
+			t("No protocols enabled, exiting. Run 'tunx init' anytime to reconfigure.", "未启用任何协议，请重新配置。"),
 		)
 		return nil
 	}
 
-	goAns := prompt(reader, "Deploy and start services now? [Y/n]: ")
+	goAns := prompt(reader, t("Deploy and start services now? [Y/n]: ", "立即部署并启动服务？[Y/n] "))
 	if goAns == "" || strings.EqualFold(goAns, "y") ||
 		strings.EqualFold(goAns, "yes") {
 		ctx, stop := signalContext()
@@ -155,16 +157,18 @@ func runInit(root *cobra.Command) error {
 	return nil
 }
 
-func runStatus(showQR bool) {
+func runStatus(showQR bool) { showStatus(showQR, "en") }
+func showStatus(showQR bool, l language) {
+	t := l.pick
 	baseDir, err := config.BaseDir()
 	fatalIf(err)
 
-	fmt.Println("=== Service Status ===")
+	fmt.Println(t("=== Service Status ===", "=== 服务状态 ==="))
 	statuses := core.ServiceStatuses(baseDir)
 	for _, svc := range core.ManagedServiceDescriptors(baseDir) {
-		state := "Stopped"
+		state := t("Stopped", "已停止")
 		if statuses[svc.Key] {
-			state = "Running"
+			state = t("Running", "运行中")
 		}
 		fmt.Printf("  %-14s %s\n", svc.Label+":", state)
 	}
@@ -176,7 +180,7 @@ func runStatus(showQR bool) {
 			fmt.Println("Node links hidden. Run tunx status in a terminal to view them.")
 			return
 		}
-		printRuntimeState(st, showQR)
+		printRuntimeState(st, showQR, l)
 		return
 	}
 
@@ -184,7 +188,7 @@ func runStatus(showQR bool) {
 	b, err := os.ReadFile(jh)
 	if err != nil {
 		fmt.Println(
-			"No node summary found yet. Run 'tunx init' or 'tunx up' first.",
+			t("No node summary found yet. Run 'tunx init' or 'tunx up' first.", "暂无节点信息，请先配置并部署。"),
 		)
 		return
 	}
@@ -199,15 +203,16 @@ func runStatus(showQR bool) {
 	}
 }
 
-func printRuntimeState(st *config.RuntimeState, showQR bool) {
+func printRuntimeState(st *config.RuntimeState, showQR bool, l language) {
+	t := l.pick
 	if len(st.Links) > 0 {
-		fmt.Println("=== Single Node Links ===")
+		fmt.Println(t("=== Single Node Links ===", "=== 节点链接 ==="))
 		for _, item := range st.Links {
 			fmt.Println(item.URI)
 		}
 	}
 	if len(st.Subs) > 0 {
-		fmt.Println("\n=== Subscription URLs ===")
+		fmt.Println(t("\n=== Subscription URLs ===", "\n=== 订阅地址 ==="))
 		for _, subItem := range st.Subs {
 			fmt.Printf("%-30s %s\n", subItem.Label+":", subItem.URL)
 		}

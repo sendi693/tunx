@@ -39,6 +39,9 @@ func newRootCmd() *cobra.Command {
 			if hasProtocolEnv() {
 				return runUp(upCmd, upOpts)
 			}
+			if interactiveMenu() {
+				return runMenu(cmd.Root(), func() error { return runUp(upCmd, upOpts) })
+			}
 			return runInit(cmd.Root())
 		},
 	}
