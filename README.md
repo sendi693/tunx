@@ -8,6 +8,10 @@ Run `tunx` in a terminal to open the dashboard. Use ↑/↓ and Enter or a numbe
 
 在终端输入 `tunx` 打开管理面板。按 L 切换中文，使用方向键和回车或数字选择操作，按 Q 退出。语言选择会自动保存。
 
+On Linux, the dashboard samples host CPU, memory and aggregate network rates (excluding loopback) every second. Traffic includes other applications. Use a terminal at least 79 columns wide for the side panels. Set `NO_COLOR=1` to disable colors.
+
+Linux 面板每秒更新主机 CPU、内存和非回环网卡合计速率，包含其他程序的流量。终端宽度达到 79 列且高度足够时显示双栏。设置 `NO_COLOR=1` 可关闭颜色。
+
 ### Node editor / 节点管理
 
 Choose **Set up nodes** on first use or **Manage nodes** (9) for an existing deployment. Interactive `tunx init` also opens the editor. Use Space to add or remove a protocol, E to edit its port, and Enter to review shared settings and changes. Each protocol has one port. Keep at least one node selected. Use **Stop services** to take everything offline.

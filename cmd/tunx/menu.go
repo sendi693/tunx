@@ -7,14 +7,13 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 
 	"tunx/internal/config"
-	"tunx/internal/core"
 )
 
 type language string
@@ -57,54 +56,21 @@ func menuItems(root *cobra.Command, l language, fresh bool, apply func() error) 
 	if fresh {
 		items = append(items, menuItem{t("Set up nodes", "配置节点"), false, func() error { return editNodes(root, l) }})
 	} else {
-		items = append(items, menuItem{t("Apply saved configuration and start", "应用已保存的配置并启动"), true, apply})
+		items = append(items, menuItem{t("Apply config and start", "应用已保存的配置并启动"), true, apply})
 	}
 	items = append(items,
-		menuItem{t("Node links and subscriptions", "节点链接与订阅"), false, func() error { showStatus(false, l); return nil }},
+		menuItem{t("Links and subscriptions", "节点链接与订阅"), false, func() error { showStatus(false, l); return nil }},
 		menuItem{t("Show QR codes and links", "查看二维码和链接"), false, func() error { showStatus(true, l); return nil }},
 		menuItem{t("Restart services", "重启服务"), true, runRestart},
 		menuItem{t("Stop services", "停止服务"), true, runDown},
 		menuItem{t("Back up deployment", "备份部署"), false, func() error { return runBackup("") }},
 		menuItem{t("Upgrade installed cores", "升级已安装的内核"), true, func() error { return runUpgrade(nil) }},
-		menuItem{"Language / 语言  ·  " + t("English → 中文", "中文 → English"), false, nil},
+		menuItem{t("Language → 中文", "语言 → English"), false, nil},
 	)
 	if !fresh {
 		items = append(items, menuItem{t("Manage nodes", "节点管理"), false, func() error { return editNodes(root, l) }})
 	}
 	return items
-}
-
-func overview(dir string, l language, fc *config.FileConfig, err error) string {
-	var b strings.Builder
-	t := l.pick
-	fmt.Fprintf(&b, "  tunx  /  %s    %s\n\n", t("Dashboard", "管理面板"), version)
-	switch {
-	case errors.Is(err, os.ErrNotExist):
-		fmt.Fprintln(&b, t("  No saved configuration", "  暂无已保存的配置"))
-	case err != nil:
-		fmt.Fprintln(&b, t("  Cannot read configuration", "  无法读取配置"))
-	default:
-		var nodes []string
-		for name, port := range fc.Protocols {
-			if port > 0 {
-				nodes = append(nodes, fmt.Sprintf("%s :%d", name, port))
-			}
-		}
-		sort.Strings(nodes)
-		fmt.Fprintln(&b, "  "+t("Configured", "已配置")+"  "+strings.Join(nodes, "  ·  "))
-	}
-	statuses := core.ServiceStatuses(dir)
-	var running []string
-	for _, svc := range core.ManagedServiceDescriptors(dir) {
-		if statuses[svc.Key] {
-			running = append(running, svc.Label)
-		}
-	}
-	if len(running) == 0 {
-		running = []string{t("None", "无")}
-	}
-	fmt.Fprintln(&b, "  "+t("Running", "运行中")+"  "+strings.Join(running, ", "))
-	return b.String()
 }
 
 const (
@@ -114,7 +80,7 @@ const (
 
 // A multi-select result in the second range indicates E (edit port).
 // Restore cooked mode before handing control to an action or prompt.
-func choose(header string, items []menuItem, l language, pos int, multi bool) (int, error) {
+func choose(header string, items []menuItem, l language, pos int, d *dashboard) (int, error) {
 	fd := int(os.Stdin.Fd())
 	state, err := term.MakeRaw(fd)
 	if err != nil {
@@ -122,36 +88,44 @@ func choose(header string, items []menuItem, l language, pos int, multi bool) (i
 	}
 	defer term.Restore(fd, state)
 	reader := bufio.NewReader(os.Stdin)
-	_, rows, _ := term.GetSize(fd)
-	limit := max(4, rows-9)
+	multi := d == nil
+	fmt.Print("\033[?25l")
+	defer fmt.Print("\033[?25h")
+	last := ""
 	for {
-		var b strings.Builder
-		b.WriteString("\033[2J\033[H" + header + "\n")
-		start := max(0, min(pos-limit/2, len(items)-limit))
-		for i := start; i < min(start+limit, len(items)); i++ {
-			item := items[i]
-			mark := " "
-			if i == pos {
-				mark = "›"
+		if d != nil {
+			d.refresh()
+		}
+		w, h, _ := term.GetSize(fd)
+		frame := renderMenu(d, header, items, l, pos, w, h)
+		if frame != last {
+			fmt.Print("\033[H" + strings.ReplaceAll(frame, "\r\n", "\033[K\r\n") + "\033[J")
+			last = frame
+		}
+		if reader.Buffered() == 0 {
+			ms := 500
+			if d != nil {
+				ms = max(1, int(time.Until(d.prev.at.Add(time.Second)).Milliseconds()))
 			}
-			if multi {
-				fmt.Fprintf(&b, " %s %s\n", mark, item.title)
-			} else {
-				fmt.Fprintf(&b, " %s %d  %s\n", mark, i+1, item.title)
+			ready, e := inputReady(fd, ms)
+			if e != nil {
+				return -1, e
+			}
+			if !ready {
+				continue
 			}
 		}
-		if multi {
-			fmt.Fprintf(&b, "\n  %d/%d  ", pos+1, len(items))
-			b.WriteString(l.pick("↑↓ Move  Space Toggle  E Port  Enter Review  Q Cancel", "↑↓ 移动  空格 勾选  E 端口  回车 预览  Q 取消"))
-		} else {
-			b.WriteString(l.pick("\n  ↑↓ Move   Enter Select   L Language   Q Quit", "\n  ↑↓ 移动   回车 选择   L 语言   Q 退出"))
-		}
-		fmt.Print(strings.ReplaceAll(b.String(), "\n", "\r\n"))
 		key, err := reader.ReadByte()
 		if err != nil {
 			return -1, err
 		}
 		if key == 27 {
+			if reader.Buffered() == 0 {
+				ready, e := inputReady(fd, 120)
+				if e != nil || !ready {
+					return menuCancel, e
+				}
+			}
 			prefix, e := reader.ReadByte()
 			if e != nil {
 				return -1, e
@@ -213,7 +187,7 @@ func runMenu(root *cobra.Command, apply func() error) error {
 		t := l.pick
 		fc, loadErr := config.LoadFileConfig(dir)
 		items := menuItems(root, l, errors.Is(loadErr, os.ErrNotExist) || (loadErr == nil && len(fc.Protocols) == 0), apply)
-		i, err := choose(overview(dir, l, fc, loadErr), items, l, 0, false)
+		i, err := choose("", items, l, 0, overview(dir, l, fc, loadErr))
 		fmt.Print("\033[2J\033[H")
 		if err != nil || i < 0 {
 			return err

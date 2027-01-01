@@ -72,7 +72,7 @@ func editNodes(root *cobra.Command, l language) error {
 			items = append(items, menuItem{title: label})
 		}
 		header := fmt.Sprintf("  tunx  /  %s (%d)\n  %s\n", t("Selected nodes", "已选节点"), len(cfg.Ports), message)
-		pick, err := choose(header, items, l, pos, true)
+		pick, err := choose(header, items, l, pos, nil)
 		fmt.Print("\033[2J\033[H")
 		if err != nil || pick == menuCancel {
 			return err
@@ -110,7 +110,7 @@ func editNodes(root *cobra.Command, l language) error {
 			message = err.Error()
 			continue
 		}
-		fmt.Print(nodePreview(l, &before, cfg))
+		fmt.Print(styledPreview(nodePreview(l, &before, cfg)))
 		answer := strings.ToLower(prompt(r, t("\n[D] Save and deploy  [S] Save only  [B] Back  [Enter] Cancel: ", "\n[D] 保存并部署  [S] 仅保存  [B] 返回编辑  [回车] 取消：")))
 		if answer == "b" {
 			continue
