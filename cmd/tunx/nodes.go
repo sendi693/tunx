@@ -73,7 +73,7 @@ func editNodes(root *cobra.Command, l language) error {
 		}
 		header := fmt.Sprintf("  tunx  /  %s (%d)\n  %s\n", t("Selected nodes", "已选节点"), len(cfg.Ports), message)
 		pick, err := choose(header, items, l, pos, nil)
-		fmt.Print("\033[2J\033[H")
+
 		if err != nil || pick == menuCancel {
 			return err
 		}

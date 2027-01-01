@@ -89,18 +89,17 @@ func choose(header string, items []menuItem, l language, pos int, d *dashboard) 
 	defer term.Restore(fd, state)
 	reader := bufio.NewReader(os.Stdin)
 	multi := d == nil
-	fmt.Print("\033[?25l")
-	defer fmt.Print("\033[?25h")
-	last := ""
+	fmt.Print(enterMenu)
+	defer fmt.Print(leaveMenu)
+	var screen menuScreen
 	for {
 		if d != nil {
 			d.refresh()
 		}
 		w, h, _ := term.GetSize(fd)
 		frame := renderMenu(d, header, items, l, pos, w, h)
-		if frame != last {
-			fmt.Print("\033[H" + strings.ReplaceAll(frame, "\r\n", "\033[K\r\n") + "\033[J")
-			last = frame
+		if patch := screen.update(frame, w, h); patch != "" {
+			fmt.Print(patch)
 		}
 		if reader.Buffered() == 0 {
 			ms := 500
@@ -188,7 +187,7 @@ func runMenu(root *cobra.Command, apply func() error) error {
 		fc, loadErr := config.LoadFileConfig(dir)
 		items := menuItems(root, l, errors.Is(loadErr, os.ErrNotExist) || (loadErr == nil && len(fc.Protocols) == 0), apply)
 		i, err := choose("", items, l, 0, overview(dir, l, fc, loadErr))
-		fmt.Print("\033[2J\033[H")
+
 		if err != nil || i < 0 {
 			return err
 		}
@@ -213,5 +212,7 @@ func runMenu(root *cobra.Command, apply func() error) error {
 		} else if err != nil {
 			return err
 		}
+		// Do not leave node links visible when the dashboard closes.
+		fmt.Print("\033[2J\033[H")
 	}
 }
