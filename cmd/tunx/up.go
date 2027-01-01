@@ -310,6 +310,10 @@ func runUp(cmd *cobra.Command, fl *upOptions) error {
 		return fmt.Errorf("no protocols enabled. Run 'tunx init' or pass flags like 'tunx up --vless-reality 443 --hy2 8443 --sub 18080'")
 	}
 
+	return persistNodes(cmd.Root(), cfg, prevBytes, prevErr, true, fl.showQR)
+}
+
+func persistNodes(root *cobra.Command, cfg *config.Config, prevBytes []byte, prevErr error, deploy, showQR bool) error {
 	if err := cfg.ResolveHY2Obfs(); err != nil {
 		return err
 	}
@@ -322,6 +326,9 @@ func runUp(cmd *cobra.Command, fl *upOptions) error {
 	if err := config.SaveToFile(cfg); err != nil {
 		return err
 	}
+	if !deploy {
+		return nil
+	}
 	ctx, stop := signalContext()
 	defer stop()
 	if err := runDeploy(ctx, cfg); err != nil {
@@ -332,12 +339,12 @@ func runUp(cmd *cobra.Command, fl *upOptions) error {
 		}
 		return err
 	}
-	if fl.showQR && platform.InteractiveOutput(os.Stdout) {
+	if showQR && platform.InteractiveOutput(os.Stdout) {
 		if b, err := os.ReadFile(filepath.Join(cfg.BaseDir, "jh.txt")); err == nil {
 			printSummaryQRContent(string(b))
 		}
 	}
-	autoInstallCompletion(cmd.Root())
+	autoInstallCompletion(root)
 	return nil
 }
 

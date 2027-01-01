@@ -1,6 +1,6 @@
 # tunx
 
-Go CLI and Web Console for deploying multi-protocol proxy nodes (`Xray`, `sing-box`, `Hysteria2`, `Snell v6`, `Caddy NaiveProxy`, `Cloudflared`) on Linux (`amd64`/`arm64`). Runtime state lives in `~/.tunx/`.
+Go CLI and terminal dashboard for deploying multi-protocol proxy nodes (`Xray`, `sing-box`, `Hysteria2`, `Snell v6`, `Caddy NaiveProxy`, `Cloudflared`) on Linux (`amd64`/`arm64`). Runtime state lives in `~/.tunx/`.
 
 ## Quick start
 
@@ -8,12 +8,28 @@ Run `tunx` in a terminal to open the dashboard. Use ↑/↓ and Enter or a numbe
 
 在终端输入 `tunx` 打开管理面板。按 L 切换中文，使用方向键和回车或数字选择操作，按 Q 退出。语言选择会自动保存。
 
+### Node editor / 节点管理
+
+Choose **Set up nodes** on first use or **Manage nodes** (9) for an existing deployment. Interactive `tunx init` also opens the editor. Use Space to add or remove a protocol, E to edit its port, and Enter to review shared settings and changes. Each protocol has one port. Keep at least one node selected. Use **Stop services** to take everything offline.
+
+首次使用选择**配置节点**，已有配置按 **9** 进入**节点管理**。空格添加或移除协议，E 修改端口，回车检查共享设置和变更。每种协议对应一个端口，至少保留一个节点。要全部下线，请选择**停止服务**。
+
+| Preview / 预览 | Action / 操作 |
+| --- | --- |
+| D | Save and deploy / 保存并部署 |
+| S | Save only, leave services running as before / 仅保存，不改变运行中的服务 |
+| B | Back to editing / 返回编辑 |
+| Enter | Discard changes / 放弃更改 |
 
 ```bash
 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o tunx ./cmd/tunx
 tunx init
 tunx up --vless-reality 443 --sni auto --sub 18080
 ```
+
+## Updating
+
+Run `tunx self-update` to update from GitHub Releases. For v0.1.50 and earlier, use `TUNX_REPO=sendi693/tunx tunx self-update`. Verify with `tunx version`. A custom `TUNX_BIN_URL` takes priority over `TUNX_REPO`.
 
 ## Commands
 

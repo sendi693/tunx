@@ -64,8 +64,12 @@ func TestSelfUpdateAndRollback(t *testing.T) {
 	t.Setenv("TUNX_REPO", "")
 	t.Setenv("TUNX_BIN_SHA256", "")
 	t.Setenv("TUNX_ALLOW_UNVERIFIED", "")
-	if _, err := SelfUpdate(baseDir, targetBin); err == nil {
-		t.Fatal("expected error when neither TUNX_BIN_URL nor TUNX_REPO is set")
+	if got := selfUpdateRepo(); got != "sendi693/tunx" {
+		t.Fatalf("default repo = %q", got)
+	}
+	t.Setenv("TUNX_REPO", " example/fork ")
+	if got := selfUpdateRepo(); got != "example/fork" {
+		t.Fatalf("custom repo = %q", got)
 	}
 
 	t.Setenv("TUNX_BIN_URL", srv.URL+"/tunx-linux")

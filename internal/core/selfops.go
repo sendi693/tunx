@@ -13,6 +13,13 @@ import (
 	"strings"
 )
 
+func selfUpdateRepo() string {
+	if repo := strings.TrimSpace(os.Getenv("TUNX_REPO")); repo != "" {
+		return repo
+	}
+	return "sendi693/tunx"
+}
+
 func SelfUpdate(baseDir, targetBin string) (bool, error) {
 	if err := os.MkdirAll(baseDir, 0o700); err != nil {
 		return false, err
@@ -38,10 +45,7 @@ func SelfUpdate(baseDir, targetBin string) (bool, error) {
 				checksumAsset = base
 			}
 		} else {
-			repo := strings.TrimSpace(os.Getenv("TUNX_REPO"))
-			if repo == "" {
-				return fmt.Errorf("TUNX_REPO or TUNX_BIN_URL must be set to self-update tunx")
-			}
+			repo := selfUpdateRepo()
 			if ghURL, ghSHA, ghErr := fetchGitHubAsset(repo, func(name string) bool { return name == assetName }); ghErr == nil {
 				url = ghURL
 				if expectedSHA == "" {

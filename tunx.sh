@@ -73,7 +73,7 @@ if [ ! -x "$BIN" ]; then
   if [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/go.mod" ] && command -v go >/dev/null 2>&1; then
     (cd "$SCRIPT_DIR" && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o "$stage/tunx" ./cmd/tunx)
   else
-    BIN_URL="${TUNX_BIN_URL:-https://github.com/${TUNX_REPO:?set TUNX_REPO=owner/repo or TUNX_BIN_URL}/releases/latest/download/tunx-linux-${ARCH}}"
+    BIN_URL="${TUNX_BIN_URL:-https://github.com/${TUNX_REPO:-sendi693/tunx}/releases/latest/download/tunx-linux-${ARCH}}"
     fetch_url "$BIN_URL" "$stage/tunx"
     verify_sha256 "$stage/tunx" "$BIN_URL" "$stage"
   fi

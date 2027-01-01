@@ -40,7 +40,16 @@ func main() {
 	}
 }
 
-func runInit(root *cobra.Command) error { return setup(root, "en") }
+func runInit(root *cobra.Command) error {
+	if interactiveMenu() && !hasProtocolEnv() {
+		dir, err := config.BaseDir()
+		if err != nil {
+			return err
+		}
+		return editNodes(root, menuLanguage(dir))
+	}
+	return setup(root, "en")
+}
 func setup(root *cobra.Command, l language) error {
 	t := l.pick
 	cfg, err := config.InitializeFromEnv()
