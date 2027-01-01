@@ -20,7 +20,7 @@ tunx up --vless-reality 443 --sni auto --sub 18080
 | `tunx restart` / `tunx down` | Restart or stop services |
 | `tunx renew` | Check and renew certificates |
 | `tunx scan-sni` | Scan local `/24` for Reality SNI candidates |
-| `tunx ui` | Start the Web Console (`127.0.0.1:18081`) |
+| `tunx mcp` | Run stdio MCP server for external AI agents |
 | `tunx upgrade [core]` / `tunx rollback [core]` | Upgrade or restore core binaries |
 | `tunx uninstall [--yes]` | Stop services and remove `~/.tunx` |
 | `tunx completion <shell\|install>` | Generate or install shell completion |

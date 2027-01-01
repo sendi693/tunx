@@ -157,126 +157,46 @@ def cmd_seed(args: argparse.Namespace) -> None:
     print(f"Seeded {base_dir} (sub_port={sub_port})")
 
 
-def cmd_launch(args: argparse.Namespace) -> None:
-    work = Path(args.work).resolve()
-    bin_path = work / binary_name()
-    if not bin_path.exists():
-        raise SystemExit(f"Binary not found: {bin_path}. Run 'build' first.")
-
-    port = args.port or find_free_port()
-    listen = f"127.0.0.1:{port}"
-    env = isolated_env(work)
-    base_dir = work / "home" / ".tunx"
-    base_dir.mkdir(parents=True, exist_ok=True)
-    for old in glob.glob(str(base_dir / "ui-login-*.txt")):
-        os.remove(old)
-
-    log_file = work / "ui.log"
-    lf = log_file.open("w", encoding="utf-8")
-    proc = subprocess.Popen(
-        [str(bin_path), "ui", "--listen", listen],
-        env=env,
-        stdout=lf,
-        stderr=subprocess.STDOUT,
-    )
-
-    login_url = ""
-    deadline = time.time() + 10.0
-    while time.time() < deadline:
-        if proc.poll() is not None:
-            lf.close()
-            raise SystemExit(f"tunx ui exited early:\n{log_file.read_text(encoding='utf-8')}")
-        files = glob.glob(str(base_dir / "ui-login-*.txt"))
-        if files:
-            content = Path(files[0]).read_text(encoding="utf-8").strip()
-            if content.startswith("http://"):
-                login_url = content
-                break
-        time.sleep(0.1)
-
-    if not login_url:
-        kill_pid(proc.pid)
-        raise SystemExit("Timed out waiting for ui-login-*.txt")
-
-    parsed = urllib.parse.urlparse(login_url)
-    token = urllib.parse.parse_qs(parsed.query).get("token", [""])[0]
-    state = {
-        "pid": proc.pid,
-        "listen": listen,
-        "port": port,
-        "base_url": f"http://{listen}",
-        "login_url": login_url,
-        "token": token,
-        "base_dir": str(base_dir),
-        "extra_pids": [],
-    }
-    save_state(work, state)
-    print(json.dumps(state, indent=2))
-
-
-def make_opener() -> urllib.request.OpenerDirector:
-    cj = http.cookiejar.CookieJar()
-    return urllib.request.build_opener(urllib.request.HTTPCookieProcessor(cj))
-
-
-def cmd_doctor(args: argparse.Namespace) -> None:
-    work = Path(args.work).resolve()
-    st = load_state(work)
-    if not pid_alive(st["pid"]):
-        raise SystemExit(f"tunx ui PID {st['pid']} is not running")
-
-    base_url = st["base_url"]
-    # 1. Unauthenticated API must return 401
-    try:
-        urllib.request.urlopen(f"{base_url}/api/state", timeout=5)
-        raise SystemExit("Expected 401 for unauthenticated /api/state, got 200")
-    except urllib.error.HTTPError as exc:
-        if exc.code != 401:
-            raise SystemExit(f"Expected 401, got {exc.code}")
-
-    # 2. Cookie login + /api/state
-    opener = make_opener()
-    with opener.open(st["login_url"], timeout=5) as resp:
-        html = resp.read().decode("utf-8")
-        if resp.status != 200 or "tunx Web Console" not in html:
-            raise SystemExit(f"Unexpected login response: HTTP {resp.status}")
-
-    with opener.open(f"{base_url}/api/state", timeout=5) as resp:
-        body = json.loads(resp.read().decode("utf-8"))
-        for key in ("services", "config", "links", "subs"):
-            if key not in body:
-                raise SystemExit(f"Missing key {key!r} in /api/state")
-
-    print(f"Doctor OK: pid={st['pid']} url={base_url} base_dir={st['base_dir']}")
-
-
-def cmd_drive_web_state(args: argparse.Namespace) -> None:
+def cmd_drive_mcp(args: argparse.Namespace) -> None:
     work = Path(args.work).resolve()
     ev_dir = Path(args.evidence).resolve()
     ev_dir.mkdir(parents=True, exist_ok=True)
-    st = load_state(work)
+    bin_path = work / binary_name()
+    env = isolated_env(work)
 
-    opener = make_opener()
-    with opener.open(st["login_url"], timeout=5) as resp:
-        index_html = resp.read().decode("utf-8")
-    (ev_dir / "index.html").write_text(index_html, encoding="utf-8")
+    requests = "\n".join(
+        [
+            json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}),
+            json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
+            json.dumps({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "tunx_status", "arguments": {}}}),
+            json.dumps({"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "tunx_status", "arguments": {"include_links": True}}}),
+        ]
+    ) + "\n"
+    res = subprocess.run(
+        [str(bin_path), "mcp"],
+        input=requests,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if res.returncode != 0:
+        raise SystemExit(f"tunx mcp failed ({res.returncode}): {res.stderr}")
 
-    with opener.open(f"{st['base_url']}/api/state", timeout=5) as resp:
-        state_json = json.loads(resp.read().decode("utf-8"))
-    (ev_dir / "api-state.json").write_text(json.dumps(state_json, indent=2), encoding="utf-8")
+    lines = [ln for ln in res.stdout.splitlines() if ln.strip()]
+    if len(lines) != 4:
+        raise SystemExit(f"Expected 4 JSON-RPC responses, got {len(lines)}:\n{res.stdout}")
+    responses = [json.loads(ln) for ln in lines]
+    tools = [t["name"] for t in responses[1]["result"]["tools"]]
+    for required in ("tunx_status", "tunx_apply", "tunx_restart", "tunx_stop", "tunx_scan_sni", "tunx_renew"):
+        if required not in tools:
+            raise SystemExit(f"Missing MCP tool {required}: {tools}")
 
-    links = state_json.get("links") or []
-    if not links:
-        raise SystemExit("No links returned by /api/state (did you run 'seed'?)")
+    (ev_dir / "mcp.json").write_text(json.dumps(responses, indent=2), encoding="utf-8")
+    print(f"MCP evidence written to {ev_dir}")
 
-    qr_target = urllib.parse.quote(links[0]["uri"], safe="")
-    with opener.open(f"{st['base_url']}/api/qr?text={qr_target}", timeout=5) as resp:
-        ctype = resp.headers.get("Content-Type", "")
-        svg = resp.read().decode("utf-8")
-        if "image/svg+xml" not in ctype or "<svg" not in svg:
-            raise SystemExit(f"Unexpected QR response: {ctype}")
-    (ev_dir / "qr.svg").write_text(svg, encoding="utf-8")
-    print(f"Web state evidence written to {ev_dir}")
+
+
 
 
 def cmd_drive_cli_status(args: argparse.Namespace) -> None:
@@ -386,17 +306,15 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="tunx verification harness")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    for name in ("build", "launch", "doctor", "cleanup"):
+    for name in ("build", "cleanup"):
         p = sub.add_parser(name)
         p.add_argument("--work", required=True)
-        if name == "launch":
-            p.add_argument("--port", type=int, default=0)
 
     p_seed = sub.add_parser("seed")
     p_seed.add_argument("--work", required=True)
     p_seed.add_argument("--sub-port", type=int, default=0)
 
-    for name in ("drive-web-state", "drive-cli-status", "drive-sub-server"):
+    for name in ("drive-mcp", "drive-cli-status", "drive-sub-server"):
         p = sub.add_parser(name)
         p.add_argument("--work", required=True)
         p.add_argument("--evidence", required=True)
@@ -405,9 +323,7 @@ def main() -> None:
     dispatch = {
         "build": cmd_build,
         "seed": cmd_seed,
-        "launch": cmd_launch,
-        "doctor": cmd_doctor,
-        "drive-web-state": cmd_drive_web_state,
+        "drive-mcp": cmd_drive_mcp,
         "drive-cli-status": cmd_drive_cli_status,
         "drive-sub-server": cmd_drive_sub_server,
         "cleanup": cmd_cleanup,

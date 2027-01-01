@@ -287,17 +287,7 @@ func runUp(cmd *cobra.Command, fl *upOptions) error {
 		cfg.ArgoProto = norm
 	}
 	if cfg.ArgoProto != "" {
-		k := config.ProtoKey(cfg.ArgoProto)
-		if cfg.Ports[k] == 0 {
-			switch k {
-			case config.ProtoVWPT:
-				cfg.Ports[k] = 2086
-			case config.ProtoVMPT:
-				cfg.Ports[k] = 2095
-			case config.ProtoVXPT:
-				cfg.Ports[k] = 2082
-			}
-		}
+		config.EnsureArgoTargetPort(cfg)
 	}
 	if fl.argoDomain != "" {
 		cfg.ArgoDomain = strings.TrimSpace(fl.argoDomain)

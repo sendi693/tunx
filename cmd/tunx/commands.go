@@ -76,7 +76,7 @@ func newRootCmd() *cobra.Command {
 		newUninstallCmd(),
 		newServeSubCmd(),
 		newScanSNICmd(),
-		newUICmd(),
+		newMCPCmd(),
 		newCompletionCmd(root),
 		newVersionCmd(),
 	)
@@ -345,16 +345,13 @@ func newScanSNICmd() *cobra.Command {
 	return cmd
 }
 
-func newUICmd() *cobra.Command {
-	var listen string
-	cmd := &cobra.Command{
-		Use:   "ui",
-		Short: "Start embedded Web Console",
+func newMCPCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "mcp",
+		Short: "Run stdio MCP (Model Context Protocol) server for external agents",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runUI(listen)
+			return runMCP()
 		},
 	}
-	cmd.Flags().StringVar(&listen, "listen", "127.0.0.1:18081", "Web UI listen address")
-	return cmd
 }

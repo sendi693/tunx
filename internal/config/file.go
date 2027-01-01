@@ -15,6 +15,7 @@ type ArgoConfig struct {
 	UDP      bool   `json:"udp,omitempty"`
 	Domain   string `json:"domain,omitempty"`
 	Token    string `json:"token,omitempty"`
+	TokenSet bool   `json:"token_set,omitempty"`
 }
 
 type FileConfig struct {
@@ -337,9 +338,9 @@ func ApplyFileConfigWithEnv(c *Config, fc *FileConfig, env EnvLookup) error {
 	return nil
 }
 
-// ResolveUIFileConfig merges a UI-submitted FileConfig with hidden fields from any existing tunx.json,
+// ResolveFileConfig merges a submitted FileConfig with preserved fields from any existing tunx.json,
 // normalizes and validates the resulting Config, and ensures required credentials exist.
-func ResolveUIFileConfig(baseDir string, fc *FileConfig, env EnvLookup) (*Config, error) {
+func ResolveFileConfig(baseDir string, fc *FileConfig, env EnvLookup) (*Config, error) {
 	if fc == nil {
 		return nil, ValidationError{Err: errors.New("config payload is required")}
 	}
@@ -347,8 +348,12 @@ func ResolveUIFileConfig(baseDir string, fc *FileConfig, env EnvLookup) (*Config
 	if existing, err := LoadFileConfig(baseDir); err == nil {
 		if merged.Argo == nil && existing.Argo != nil {
 			merged.Argo = existing.Argo
+		} else if merged.Argo != nil && merged.Argo.Protocol != "" && merged.Argo.Token == "" && existing.Argo != nil && existing.Argo.Token != "" {
+			cp := *merged.Argo
+			cp.Token = existing.Argo.Token
+			merged.Argo = &cp
 		}
-		if len(merged.CFIPs) == 0 && len(existing.CFIPs) > 0 {
+		if merged.CFIPs == nil && len(existing.CFIPs) > 0 {
 			merged.CFIPs = existing.CFIPs
 		}
 		if merged.CDNDomain == "" && existing.CDNDomain != "" {
@@ -380,6 +385,18 @@ func ResolveUIFileConfig(baseDir string, fc *FileConfig, env EnvLookup) (*Config
 	cfg.SubEnabled = false
 	if err := ApplyFileConfigWithEnv(cfg, &merged, env); err != nil {
 		return nil, ValidationError{Err: err}
+	}
+	if merged.Argo != nil && strings.TrimSpace(merged.Argo.Protocol) == "" {
+		cfg.ArgoProto = ""
+		cfg.ArgoDomain = ""
+		cfg.ArgoToken = ""
+		cfg.ArgoUDP = false
+	}
+	if cfg.ArgoProto != "" {
+		EnsureArgoTargetPort(cfg)
+	}
+	if merged.CFIPs != nil && len(merged.CFIPs) == 0 {
+		cfg.CFIPs = nil
 	}
 	if merged.RealitySNI != "" {
 		cfg.RealitySNI = strings.TrimSpace(merged.RealitySNI)
@@ -464,3 +481,22 @@ func EnsureCredentials(c *Config) error {
 }
 
 func boolPtr(v bool) *bool { return &v }
+
+// EnsureArgoTargetPort assigns the default loopback port for cfg.ArgoProto if not already configured.
+func EnsureArgoTargetPort(cfg *Config) {
+	if cfg == nil || cfg.ArgoProto == "" {
+		return
+	}
+	k := ProtoKey(cfg.ArgoProto)
+	if cfg.Ports[k] != 0 {
+		return
+	}
+	switch k {
+	case ProtoVWPT:
+		cfg.Ports[k] = 2086
+	case ProtoVMPT:
+		cfg.Ports[k] = 2095
+	case ProtoVXPT:
+		cfg.Ports[k] = 2082
+	}
+}

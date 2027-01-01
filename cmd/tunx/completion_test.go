@@ -15,7 +15,7 @@ func TestRootCommandsRegistered(t *testing.T) {
 	for _, name := range []string{
 		"init", "up", "status", "restart", "renew", "down", "upgrade",
 		"firewall", "rollback", "self-update", "self-rollback", "backup",
-		"uninstall", "scan-sni", "ui", "completion", "version",
+		"uninstall", "scan-sni", "mcp", "completion", "version",
 	} {
 		cmd, _, err := root.Find([]string{name})
 		if err != nil || cmd == nil || cmd.Name() != name {

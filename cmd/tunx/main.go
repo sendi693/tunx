@@ -20,11 +20,11 @@ import (
 	"tunx/internal/config"
 	"tunx/internal/core"
 	"tunx/internal/engine"
+	"tunx/internal/mcp"
 	"tunx/internal/platform"
 	"tunx/internal/qr"
 	"tunx/internal/reality"
 	"tunx/internal/sub"
-	"tunx/internal/ui"
 )
 
 var version = "dev"
@@ -531,15 +531,14 @@ func runServeSub() error {
 	return sub.ServeContext(ctx, port, filepath.Join(baseDir, "sub"))
 }
 
-func runUI(listen string) error {
+func runMCP() error {
 	baseDir, err := config.BaseDir()
 	if err != nil {
 		return err
 	}
-
 	ctx, stop := signalContext()
 	defer stop()
-	return ui.ServeContext(ctx, listen, baseDir, ui.Hooks{})
+	return mcp.ServeStdio(ctx, baseDir)
 }
 
 func autoSelectSNI() (string, error) {

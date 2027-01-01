@@ -345,9 +345,13 @@ func StartArgoService(ctx context.Context, cfg *config.Config, cfBin string) err
 		if err := core.StartServiceWithEnv("argo", cfBin, argoArgs, []string{"TUNNEL_TOKEN=" + cfg.ArgoToken}); err != nil {
 			return err
 		}
-		fmt.Printf("[OK] Cloudflared fixed tunnel started (%s -> 127.0.0.1:%d)\n", cfg.ArgoProto, localPort)
+		fmt.Printf("[OK] Cloudflared fixed tunnel started (%s -> http://127.0.0.1:%d)\n", cfg.ArgoProto, localPort)
+		fmt.Printf("     Cloudflare Zero Trust Origin URL: http://127.0.0.1:%d\n", localPort)
+		if cfg.ArgoUDP {
+			fmt.Printf("     Transport: QUIC (--protocol quic); if UDP is blocked on this host, check %s or disable --argo-udp\n", argoLog)
+		}
 		if cfg.ArgoDomain == "" {
-			fmt.Fprintln(os.Stderr, "[WARN] Argo token set without --argo-domain; pass --argo-domain to export Argo TLS nodes.")
+			fmt.Fprintln(os.Stderr, "[WARN] Argo token set without --argo-domain; pass --argo-domain (or set Argo Tunnel Domain in Web Console) to export Argo TLS nodes.")
 		}
 		return nil
 	}
