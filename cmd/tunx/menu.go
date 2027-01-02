@@ -63,14 +63,24 @@ func menuItems(root *cobra.Command, l language, fresh bool, apply func() error) 
 		menuItem{t("Show QR codes and links", "查看二维码和链接"), false, func() error { showStatus(true, l); return nil }},
 		menuItem{t("Restart services", "重启服务"), true, runRestart},
 		menuItem{t("Stop services", "停止服务"), true, runDown},
-		menuItem{t("Back up deployment", "备份部署"), false, func() error { return runBackup("") }},
-		menuItem{t("Upgrade installed cores", "升级已安装的内核"), true, func() error { return runUpgrade(nil) }},
+		menuItem{t("Backup and restore", "备份与恢复"), false, operation(l, backupMenu)},
+		menuItem{t("Core versions", "内核版本管理"), false, operation(l, coreMenu)},
 		menuItem{t("Language → 中文", "语言 → English"), false, nil},
 	)
 	if !fresh {
 		items = append(items, menuItem{t("Manage nodes", "节点管理"), false, func() error { return editNodes(root, l) }})
 	}
-	return items
+	return append(items, menuItem{t("Service logs", "运行日志"), false, operation(l, logMenu)}, menuItem{t("Diagnostics", "故障诊断"), false, operation(l, doctor)})
+}
+
+func menuKey(i, n int) byte {
+	if i == n-2 {
+		return 'G'
+	}
+	if i == n-1 {
+		return 'D'
+	}
+	return '1' + byte(i)
 }
 
 const (
@@ -169,8 +179,13 @@ func choose(header string, items []menuItem, l language, pos int, d *dashboard) 
 		case '\r', '\n':
 			return pos, nil
 		default:
-			if key >= '1' && int(key-'1') < len(items) {
-				return int(key - '1'), nil
+			if key >= 'a' && key <= 'z' {
+				key -= 'a' - 'A'
+			}
+			for i := range items {
+				if key == menuKey(i, len(items)) {
+					return i, nil
+				}
 			}
 		}
 	}

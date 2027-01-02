@@ -31,6 +31,23 @@ tunx init
 tunx up --vless-reality 443 --sni auto --sub 18080
 ```
 
+### Operations / 运维管理
+
+| Key | Menu | CLI |
+| --- | --- | --- |
+| G | Service logs / 运行日志 | `tunx logs`, `tunx logs xray -f`, `tunx logs argo.log` |
+| D | Diagnostics / 故障诊断 | `tunx doctor` |
+| 6 | Backup and restore / 备份与恢复 | `tunx backup`, `tunx restore /path/to/deployment.tar.gz` |
+| 7 | Core versions / 内核版本管理 | `tunx versions`, `tunx upgrade xray`, `tunx rollback xray` |
+
+Logs show the last 80 lines from systemd or a local `argo.log` or `renewal.log`. Press Ctrl+C to end live mode. Detached processes may have no recorded logs. Redaction is best effort. Keep logs private. Diagnostics inspect local sockets, not port ownership or external connectivity. Version information refers to files on disk. Restart services to activate a changed binary.
+
+Restore only trusted archives. Type `RESTORE` to confirm. A safety backup is created before replacing saved settings and supported credential files. Files absent from the archive remain in place. Binaries, generated runtime state, managed ACME certificates and external files are not imported. Use menu 1 or `tunx up` to apply the restored settings.
+
+日志默认显示最近 80 行，实时跟踪按 Ctrl+C 退出。无 systemd 时可查看已有的本地日志。脱敏不能覆盖所有敏感内容，请勿公开原始日志。诊断只检查本机端口是否监听，不能确认进程归属或外网可达性。内核版本指磁盘上的文件，升级或回滚后需重启服务。
+
+仅恢复可信归档，输入 `RESTORE` 确认。恢复前自动备份当前目录，随后覆盖保存的配置及支持的凭据文件。归档中缺少的文件保留原状。程序、运行状态、托管的 ACME 证书和外部文件不导入。恢复后按 1 或运行 `tunx up` 应用。
+
 ## Updating
 
 Run `tunx self-update` to update from GitHub Releases. For v0.1.50 and earlier, use `TUNX_REPO=sendi693/tunx tunx self-update`. Verify with `tunx version`. A custom `TUNX_BIN_URL` takes priority over `TUNX_REPO`.

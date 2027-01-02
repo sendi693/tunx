@@ -83,6 +83,7 @@ func newRootCmd() *cobra.Command {
 		newCompletionCmd(root),
 		newVersionCmd(),
 	)
+	root.AddCommand(opsCommands()...)
 	return root
 }
 

@@ -235,7 +235,7 @@ func renderMenu(d *dashboard, header string, items []menuItem, l language, pos, 
 	for i := start; i < min(start+limit, len(items)); i++ {
 		label := items[i].title
 		if d != nil {
-			label = fmt.Sprintf("%d  %s", i+1, label)
+			label = fmt.Sprintf("%c  %s", menuKey(i, len(items)), label)
 		} else if strings.HasPrefix(label, "[x]") {
 			name, port, _ := strings.Cut(label[4:], ":")
 			label = "◆ " + fit(strings.TrimSpace(name), mw-15) + " :" + port
