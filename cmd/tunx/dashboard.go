@@ -299,6 +299,8 @@ func renderMenu(d *dashboard, header string, items []menuItem, l language, pos, 
 	mw := w
 	if dual {
 		mw = min(56, w-37)
+	} else if d == nil {
+		mw = min(w, 88)
 	}
 	var entries []string
 	for i := start; i < min(start+limit, len(items)); i++ {
@@ -331,6 +333,55 @@ func renderMenu(d *dashboard, header string, items []menuItem, l language, pos, 
 		}
 	}
 	lines = append(lines, menu...)
+	lines = append(lines, ink(aqua, help))
+	for i, s := range lines {
+		lines[i] = ansi.Truncate(s, w, "…")
+	}
+	return strings.Join(lines, "\r\n")
+}
+
+func subMenuKey(i int) byte {
+	if i < 9 {
+		return '1' + byte(i)
+	}
+	return 'A' + byte(i-9)
+}
+
+func renderSubMenu(title, subtitle string, items []menuItem, l language, pos, w, h int) string {
+	if w <= 0 {
+		w = 80
+	}
+	if h <= 0 {
+		h = 24
+	}
+	w = max(16, w-1)
+	t := l.pick
+	lines := []string{" " + ink(aqua, "TU") + ink(purple, "NX") + "  " + ink(muted, "/") + "  " + ink(aqua, title)}
+	if subtitle != "" {
+		lines = append(lines, " "+ink(muted, subtitle))
+	}
+	availH := max(3, h-len(lines)-1)
+	limit := max(1, availH-2)
+	start := max(0, min(pos-limit/2, len(items)-limit))
+	mw := min(w, 96)
+	var entries []string
+	for i := start; i < min(start+limit, len(items)); i++ {
+		label := fmt.Sprintf("%c  %s", subMenuKey(i), items[i].title)
+		if i == pos {
+			label = ink(focus, fit("❯ "+label, mw-4))
+		} else {
+			label = "  " + label
+		}
+		entries = append(entries, label)
+	}
+	for len(entries) < limit {
+		entries = append(entries, "")
+	}
+	lines = append(lines, box(title, entries, mw)...)
+	help := t("↑↓ Move   Enter Select   Q/Esc Back", "↑↓ 移动   回车 选择   Q/Esc 返回")
+	if w < 44 {
+		help = t("↑↓  Enter  Q Back", "↑↓ 回车 Q 返回")
+	}
 	lines = append(lines, ink(aqua, help))
 	for i, s := range lines {
 		lines[i] = ansi.Truncate(s, w, "…")

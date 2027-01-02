@@ -35,14 +35,19 @@ func operation(l language, action func(string, language) error) func() error {
 
 func backupMenu(dir string, l language) error {
 	t := l.pick
-	r := bufio.NewReader(os.Stdin)
-	fmt.Println(t("1  Create a backup     2  Restore settings and credentials", "1  创建备份    2  恢复配置和凭据"))
-	switch prompt(r, "> ") {
-	case "1":
+	items := []menuItem{
+		{title: t("Create a backup", "创建备份")},
+		{title: t("Restore settings and credentials", "恢复配置和凭据")},
+	}
+	pick, err := chooseSubMenu(t("Backup and restore", "备份与恢复"), t("Choose an action", "请选择操作"), items, l, 0)
+	if err != nil {
+		return err
+	}
+	if pick < 0 {
+		return errCancelled
+	}
+	if pick == 0 {
 		return runBackup("")
-	case "2":
-	default:
-		return nil
 	}
 	type snapshot struct {
 		path string
@@ -64,18 +69,29 @@ func backupMenu(dir string, l language) error {
 		}
 	}
 	sort.SliceStable(paths, func(i, j int) bool { return paths[i].when.After(paths[j].when) })
-	for i, p := range paths {
-		fmt.Printf("%d  %s  %.1f MiB  %s\n", i+1, p.when.Format("2006-01-02 15:04"), float64(p.size)/(1<<20), safeLine(filepath.Base(filepath.Dir(p.path))))
+	var snapItems []menuItem
+	for _, p := range paths {
+		snapItems = append(snapItems, menuItem{
+			title: fmt.Sprintf("%s   %5.1f MiB   %s", p.when.Format("2006-01-02 15:04"), float64(p.size)/(1<<20), safeLine(filepath.Base(filepath.Dir(p.path)))),
+		})
 	}
-	file := prompt(r, t("Backup number or trusted archive path (Enter cancels): ", "备份编号或可信归档路径（回车取消）："))
-	if file == "" {
-		return nil
+	snapItems = append(snapItems, menuItem{title: t("Enter custom archive path...", "手动输入归档路径...")})
+	snapPick, err := chooseSubMenu(t("Restore backup", "选择恢复归档"), t("Only restore trusted backups", "请仅恢复可信备份"), snapItems, l, 0)
+	if err != nil {
+		return err
 	}
-	if i, e := strconv.Atoi(file); e == nil {
-		if i < 1 || i > len(paths) {
-			return errors.New(t("Invalid number", "编号无效"))
+	if snapPick < 0 {
+		return errCancelled
+	}
+	r := bufio.NewReader(os.Stdin)
+	var file string
+	if snapPick < len(paths) {
+		file = paths[snapPick].path
+	} else {
+		file = prompt(r, t("Trusted archive path (Enter cancels): ", "可信归档路径（回车取消）："))
+		if file == "" {
+			return errCancelled
 		}
-		file = paths[i-1].path
 	}
 	return restorePrompt(dir, file, l, r)
 }
@@ -130,28 +146,44 @@ func versions(dir string, l language) error {
 }
 func coreMenu(dir string, l language) error {
 	t := l.pick
-	versions(dir, l)
+	var items []menuItem
+	for _, name := range coreNames {
+		items = append(items, menuItem{
+			title: fmt.Sprintf("%-15s %-15s %s", name, diskVersion(dir, name), diskVersion(dir, name+".previous")),
+		})
+	}
+	items = append(items, menuItem{title: t("Upgrade all installed cores", "升级全部已安装内核")})
+	subtitle := t("Core            On disk         Previous  (restart after change)", "内核            当前版本        可回滚    (变更后需重启服务)")
+	pick, err := chooseSubMenu(t("Core versions", "内核版本管理"), subtitle, items, l, 0)
+	if err != nil {
+		return err
+	}
+	if pick < 0 {
+		return errCancelled
+	}
 	r := bufio.NewReader(os.Stdin)
-	v := prompt(r, t("Core number or A to upgrade all (Enter cancels): ", "选择内核编号，或 A 全部升级（回车取消）："))
-	if strings.EqualFold(v, "a") {
+	if pick == len(coreNames) {
 		if strings.EqualFold(prompt(r, t("Upgrade all installed cores? [y/N] ", "升级所有已安装内核？[y/N] ")), "y") {
 			return runUpgrade(nil)
 		}
-		return nil
+		return errCancelled
 	}
-	i, _ := strconv.Atoi(v)
-	if i < 1 || i > len(coreNames) {
-		return nil
+	name := coreNames[pick]
+	actions := []menuItem{
+		{title: t("Install or update", "安装或升级")},
+		{title: t("Roll back to previous version", "回滚到上一版本")},
 	}
-	name := coreNames[i-1]
-	choice := strings.ToLower(prompt(r, name+t("  [U] Install/update  [R] Roll back: ", "  [U] 安装或升级  [R] 回滚：")))
-	if choice != "u" && choice != "r" {
-		return nil
+	act, err := chooseSubMenu(name, t("Choose an action", "请选择操作"), actions, l, 0)
+	if err != nil {
+		return err
+	}
+	if act < 0 {
+		return errCancelled
 	}
 	if !strings.EqualFold(prompt(r, t("Change binary on disk? [y/N] ", "确认更换磁盘上的内核？[y/N] ")), "y") {
-		return nil
+		return errCancelled
 	}
-	if choice == "u" {
+	if act == 0 {
 		return upgradeCore(name)
 	}
 	if err := core.RestorePreviousCore(dir, name); err != nil {
@@ -349,26 +381,35 @@ func logs(dir string, l language, source string, follow bool) error {
 }
 func logMenu(dir string, l language) error {
 	t := l.pick
-	r := bufio.NewReader(os.Stdin)
 	sources := []string{""}
-	fmt.Println(t("0  All tunx systemd units", "0  全部 tunx 系统服务"))
+	items := []menuItem{{title: t("All tunx systemd units", "全部 tunx 系统服务")}}
 	for _, s := range core.ManagedServiceDescriptors(dir) {
 		sources = append(sources, s.Label)
+		items = append(items, menuItem{title: s.Label})
 	}
-	sources = append(sources, "argo.log", "renewal.log")
-	for i := 1; i < len(sources); i++ {
-		fmt.Printf("%d  %s\n", i, sources[i])
+	for _, local := range []string{"argo.log", "renewal.log"} {
+		sources = append(sources, local)
+		items = append(items, menuItem{title: local})
 	}
-	v := prompt(r, t("Source number (Enter cancels): ", "日志编号（回车取消）："))
-	if v == "" {
-		return nil
+	pick, err := chooseSubMenu(t("Service logs", "运行日志"), t("Select a log source", "选择要查看的日志来源"), items, l, 0)
+	if err != nil {
+		return err
 	}
-	i, err := strconv.Atoi(v)
-	if err != nil || i < 0 || i >= len(sources) {
-		return errors.New(t("Invalid source", "编号无效"))
+	if pick < 0 {
+		return errCancelled
 	}
-	follow := strings.EqualFold(prompt(r, t("Follow live? [y/N] ", "实时跟踪？[y/N] ")), "y")
-	return logs(dir, l, sources[i], follow)
+	modes := []menuItem{
+		{title: t("Show recent 80 lines", "查看最近 80 行")},
+		{title: t("Follow live (Ctrl+C to stop)", "实时跟踪（按 Ctrl+C 停止）")},
+	}
+	mode, err := chooseSubMenu(items[pick].title, t("Select view mode", "选择查看方式"), modes, l, 0)
+	if err != nil {
+		return err
+	}
+	if mode < 0 {
+		return errCancelled
+	}
+	return logs(dir, l, sources[pick], mode == 1)
 }
 
 func opsCommands() []*cobra.Command {

@@ -73,3 +73,25 @@ func TestHostMetrics(t *testing.T) {
 		t.Fatal(m)
 	}
 }
+
+func TestSubMenuSize(t *testing.T) {
+	items := []menuItem{
+		{title: "Create a backup"},
+		{title: "Restore settings and credentials"},
+	}
+	for _, lang := range []language{"en", "zh"} {
+		for _, size := range [][2]int{{32, 14}, {80, 24}, {160, 40}} {
+			w, h := size[0], size[1]
+			frame := renderSubMenu(lang.pick("Backup and restore", "备份与恢复"), lang.pick("Choose an action", "请选择操作"), items, lang, 0, w, h)
+			lines := strings.Split(frame, "\r\n")
+			if len(lines) != h {
+				t.Fatalf("expected full height %d, got %d", h, len(lines))
+			}
+			for _, line := range lines {
+				if ansi.StringWidth(line) >= w {
+					t.Fatalf("line too wide for %d: %q", w, line)
+				}
+			}
+		}
+	}
+}

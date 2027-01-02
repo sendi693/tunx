@@ -95,9 +95,29 @@ const (
 	menuReview = -2
 )
 
+var errCancelled = errors.New("cancelled")
+
 // A multi-select result in the second range indicates E (edit port).
 // Restore cooked mode before handing control to an action or prompt.
 func choose(header string, items []menuItem, l language, pos int, d *dashboard) (int, error) {
+	return runChoice(items, pos, d != nil, d == nil, func(pos, w, h int) string {
+		if d != nil {
+			d.refresh()
+		}
+		return renderMenu(d, header, items, l, pos, w, h)
+	}, func(i int) byte { return menuKey(i, len(items)) }, d)
+}
+
+func chooseSubMenu(title, subtitle string, items []menuItem, l language, pos int) (int, error) {
+	return runChoice(items, pos, false, false, func(pos, w, h int) string {
+		return renderSubMenu(title, subtitle, items, l, pos, w, h)
+	}, func(i int) byte { return subMenuKey(i) }, nil)
+}
+
+func runChoice(items []menuItem, pos int, allowLang, multi bool, render func(pos, w, h int) string, keyFor func(int) byte, d *dashboard) (int, error) {
+	if len(items) == 0 {
+		return menuCancel, nil
+	}
 	fd := int(os.Stdin.Fd())
 	state, err := term.MakeRaw(fd)
 	if err != nil {
@@ -105,16 +125,12 @@ func choose(header string, items []menuItem, l language, pos int, d *dashboard) 
 	}
 	defer term.Restore(fd, state)
 	reader := bufio.NewReader(os.Stdin)
-	multi := d == nil
 	fmt.Print(enterMenu)
 	defer fmt.Print(leaveMenu)
 	var screen menuScreen
 	for {
-		if d != nil {
-			d.refresh()
-		}
 		w, h, _ := term.GetSize(fd)
-		frame := renderMenu(d, header, items, l, pos, w, h)
+		frame := render(pos, w, h)
 		if patch := screen.update(frame, w, h); patch != "" {
 			fmt.Print(patch)
 		}
@@ -178,9 +194,11 @@ func choose(header string, items []menuItem, l language, pos int, d *dashboard) 
 		case 3, 4, 'q', 'Q':
 			return -1, nil
 		case 'l', 'L':
-			for i, item := range items {
-				if item.run == nil {
-					return i, nil
+			if allowLang {
+				for i, item := range items {
+					if item.run == nil {
+						return i, nil
+					}
 				}
 			}
 		case '\r', '\n':
@@ -190,7 +208,7 @@ func choose(header string, items []menuItem, l language, pos int, d *dashboard) 
 				key -= 'a' - 'A'
 			}
 			for i := range items {
-				if key == menuKey(i, len(items)) {
+				if key == keyFor(i) {
 					return i, nil
 				}
 			}
@@ -220,12 +238,16 @@ func runMenu(root *cobra.Command, apply func() error) error {
 			}
 			continue
 		}
-		fmt.Println(item.title)
 		r := bufio.NewReader(os.Stdin)
-		if item.confirm && !strings.EqualFold(prompt(r, t("Continue? [y/N] ", "确认执行？[y/N] ")), "y") {
-			continue
+		if item.confirm {
+			fmt.Println(item.title)
+			if !strings.EqualFold(prompt(r, t("Continue? [y/N] ", "确认执行？[y/N] ")), "y") {
+				continue
+			}
 		}
-		if err := item.run(); err != nil {
+		if err := item.run(); errors.Is(err, errCancelled) {
+			continue
+		} else if err != nil {
 			fmt.Println(t("Error: ", "错误："), err)
 		}
 		fmt.Print(t("\nPress Enter to return ", "\n按回车返回 "))
