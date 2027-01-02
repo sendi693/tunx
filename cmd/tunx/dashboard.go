@@ -180,19 +180,39 @@ func (d *dashboard) securityLines(w int, l language) []string {
 		sshLine = fmt.Sprintf(l.pick("SSH 1h: %d fail", "SSH 1h失败: %d 次"), d.sec.sshFailed1h)
 		if d.sec.sshTopIP != "" && w >= 42 {
 			sshLine += "  " + ink(muted, d.sec.sshTopIP)
+			if d.sec.sshTopBanned && w >= 56 {
+				sshLine += " " + ink(green, l.pick("[banned]", "[已封禁]"))
+			} else if d.sec.fail2banJail && w >= 56 {
+				sshLine += " " + ink(amber, l.pick("[unbanned]", "[未封禁]"))
+			}
 		}
 	}
 	tcpLine := fmt.Sprintf(l.pick("TCP: %d est · %d SYN", "TCP: %d 活跃 · %d SYN"), d.sec.established, d.sec.synRecv)
 	var prot string
 	if d.sec.fail2ban {
 		prot = "fail2ban"
+		if d.sec.fail2banBanned > 0 {
+			prot = fmt.Sprintf("fail2ban(%d)", d.sec.fail2banBanned)
+		}
 	} else if d.sec.firewall != "" {
 		prot = d.sec.firewall
 	}
 	if prot != "" && w >= 48 {
 		tcpLine += "  " + ink(green, prot)
 	}
-	return []string{d.sec.badge(l), sshLine, tcpLine}
+	lines := []string{d.sec.badge(l), sshLine, tcpLine}
+	if d.sec.sshPort > 0 && d.sec.sshPasswordAuth != nil {
+		auth := ink(green, l.pick("key-only", "仅密钥"))
+		if *d.sec.sshPasswordAuth {
+			auth = ink(amber, l.pick("password", "允许密码"))
+		}
+		cfgLine := fmt.Sprintf("SSH: %d · %s", d.sec.sshPort, auth)
+		if d.sec.sshLastAcceptIP != "" && w >= 54 {
+			cfgLine += "  " + ink(muted, l.pick("last: ", "最近: ")+d.sec.sshLastAcceptIP)
+		}
+		lines = append(lines, cfgLine)
+	}
+	return lines
 }
 func (d *dashboard) side(w, h int, l language) []string {
 	cores := []string{}

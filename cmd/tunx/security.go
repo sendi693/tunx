@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -30,30 +31,43 @@ type ipCount struct {
 }
 
 type securityStatus struct {
-	checkedAt   time.Time
-	level       secLevel
-	reasonEn    string
-	reasonZh    string
-	established int
-	synRecv     int
-	timeWait    int
-	maxIP       string
-	maxIPConns  int
-	topConnIPs  []ipCount
-	sshChecked  bool
-	sshFailed1h int
-	sshTopIP    string
-	sshTopCount int
-	sshTopIPs   []ipCount
-	fail2ban    bool
-	firewall    string
+	checkedAt           time.Time
+	level               secLevel
+	reasonEn            string
+	reasonZh            string
+	established         int
+	synRecv             int
+	timeWait            int
+	maxIP               string
+	maxIPConns          int
+	topConnIPs          []ipCount
+	sshChecked          bool
+	sshFailed1h         int
+	sshTopIP            string
+	sshTopCount         int
+	sshTopIPs           []ipCount
+	sshTopBanned        bool
+	sshLastAcceptIP     string
+	sshLastAcceptMethod string
+	sshLastAcceptTime   string
+	sshPort             int
+	sshPasswordAuth     *bool
+	fail2ban            bool
+	fail2banJail        bool
+	fail2banBanned      int
+	bannedIPs           map[string]bool
+	firewall            string
 }
 
 func probeSecurity(now time.Time) securityStatus {
 	s := securityStatus{checkedAt: now}
 	s.readTCP("/proc")
 	s.readSSHLogs(now)
+	s.sshPort, s.sshPasswordAuth = readSSHDConfig("/etc")
 	s.readProtections()
+	if s.sshTopIP != "" && s.bannedIPs[s.sshTopIP] {
+		s.sshTopBanned = true
+	}
 	s.evaluate()
 	return s
 }
@@ -179,7 +193,7 @@ func (s *securityStatus) readSSHLogs(now time.Time) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "journalctl", "-q", "--no-pager", "-u", "ssh", "-u", "sshd", "--since", "1 hour ago", "-n", "500", "-o", "short-iso").Output()
+	out, err := exec.CommandContext(ctx, "journalctl", "-q", "--no-pager", "-u", "ssh", "-u", "sshd", "--since", "24 hours ago", "-n", "500", "-o", "short-iso").Output()
 	if err == nil && len(out) > 0 {
 		s.sshChecked = true
 		s.parseSSHLog(string(out), now)
@@ -221,10 +235,19 @@ func (s *securityStatus) parseSSHLog(text string, now time.Time) {
 	sc := bufio.NewScanner(strings.NewReader(text))
 	for sc.Scan() {
 		line := sc.Text()
+		ts, hasTS := parseLogTime(line, now)
+		if method, ip, ok := parseSSHAccepted(line); ok {
+			s.sshLastAcceptIP = ip
+			s.sshLastAcceptMethod = method
+			if hasTS {
+				s.sshLastAcceptTime = ts.Local().Format("01-02 15:04")
+			}
+			continue
+		}
 		if !isSSHAuthFailure(line) {
 			continue
 		}
-		if ts, ok := parseLogTime(line, now); ok && ts.Before(cutoff) {
+		if hasTS && ts.Before(cutoff) {
 			continue
 		}
 		s.sshFailed1h++
@@ -237,6 +260,21 @@ func (s *securityStatus) parseSSHLog(text string, now time.Time) {
 		s.sshTopIP = s.sshTopIPs[0].ip
 		s.sshTopCount = s.sshTopIPs[0].count
 	}
+}
+
+func parseSSHAccepted(line string) (method, ip string, ok bool) {
+	if !strings.Contains(line, "sshd") && !strings.Contains(line, "ssh") {
+		return "", "", false
+	}
+	idx := strings.Index(line, "Accepted ")
+	if idx < 0 {
+		return "", "", false
+	}
+	fields := strings.Fields(line[idx:])
+	if len(fields) < 2 {
+		return "", "", false
+	}
+	return fields[1], extractIP(line[idx:]), true
 }
 
 func isSSHAuthFailure(line string) bool {
@@ -315,23 +353,115 @@ func (s *securityStatus) readProtections() {
 	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "systemctl", "is-active", "fail2ban", "ufw", "firewalld", "nftables").Output()
-	if err != nil && len(out) == 0 {
-		return
-	}
-	names := []string{"fail2ban", "ufw", "firewalld", "nftables"}
-	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
-	var fw []string
-	for i, st := range lines {
-		if i >= len(names) || strings.TrimSpace(st) != "active" {
-			continue
+	if err == nil || len(out) > 0 {
+		names := []string{"fail2ban", "ufw", "firewalld", "nftables"}
+		lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+		var fw []string
+		for i, st := range lines {
+			if i >= len(names) || strings.TrimSpace(st) != "active" {
+				continue
+			}
+			if names[i] == "fail2ban" {
+				s.fail2ban = true
+			} else {
+				fw = append(fw, names[i])
+			}
 		}
-		if names[i] == "fail2ban" {
-			s.fail2ban = true
-		} else {
-			fw = append(fw, names[i])
+		s.firewall = strings.Join(fw, ",")
+	}
+	if s.fail2ban {
+		ctx2, cancel2 := context.WithTimeout(context.Background(), 500*time.Millisecond)
+		defer cancel2()
+		if f2bOut, err := exec.CommandContext(ctx2, "fail2ban-client", "status", "sshd").Output(); err == nil {
+			s.fail2banJail = true
+			s.fail2banBanned, s.bannedIPs = parseFail2banStatus(string(f2bOut))
 		}
 	}
-	s.firewall = strings.Join(fw, ",")
+}
+
+func parseFail2banStatus(text string) (int, map[string]bool) {
+	var banned int
+	ips := map[string]bool{}
+	for _, line := range strings.Split(text, "\n") {
+		if _, val, ok := strings.Cut(line, "Currently banned:"); ok {
+			banned, _ = strconv.Atoi(strings.TrimSpace(val))
+		}
+		if _, val, ok := strings.Cut(line, "Banned IP list:"); ok {
+			for _, ip := range strings.Fields(val) {
+				ips[ip] = true
+			}
+		}
+	}
+	if banned == 0 && len(ips) > 0 {
+		banned = len(ips)
+	}
+	return banned, ips
+}
+
+func readSSHDConfig(etcDir string) (port int, passwordAuth *bool) {
+	mainPath := filepath.Join(etcDir, "ssh", "sshd_config")
+	if _, err := os.Stat(mainPath); err != nil {
+		return 0, nil
+	}
+	port = 22
+	defPass := true
+	passwordAuth = &defPass
+	seenPort := false
+	seenPass := false
+	visited := map[string]bool{}
+
+	var parseFile func(path string)
+	parseFile = func(path string) {
+		if visited[path] {
+			return
+		}
+		visited[path] = true
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return
+		}
+		for _, raw := range strings.Split(string(data), "\n") {
+			line, _, _ := strings.Cut(raw, "#")
+			fields := strings.Fields(line)
+			if len(fields) < 2 {
+				continue
+			}
+			key := strings.ToLower(fields[0])
+			if key == "match" {
+				return
+			}
+			switch key {
+			case "include":
+				for _, pat := range fields[1:] {
+					if strings.HasPrefix(pat, "/etc/") {
+						pat = filepath.Join(etcDir, strings.TrimPrefix(pat, "/etc/"))
+					} else if !filepath.IsAbs(pat) {
+						pat = filepath.Join(etcDir, "ssh", pat)
+					}
+					matches, _ := filepath.Glob(pat)
+					sort.Strings(matches)
+					for _, m := range matches {
+						parseFile(m)
+					}
+				}
+			case "port":
+				if !seenPort {
+					if p, err := strconv.Atoi(fields[1]); err == nil && p > 0 && p <= 65535 {
+						port = p
+						seenPort = true
+					}
+				}
+			case "passwordauthentication":
+				if !seenPass {
+					v := strings.ToLower(fields[1]) == "yes"
+					passwordAuth = &v
+					seenPass = true
+				}
+			}
+		}
+	}
+	parseFile(mainPath)
+	return port, passwordAuth
 }
 
 func securityReport(_ string, l language) error {
@@ -351,20 +481,64 @@ func securityReport(_ string, l language) error {
 		if len(s.sshTopIPs) > 0 {
 			fmt.Println(t("Top SSH source IPs (last 1h):", "SSH 试探来源 IP（近 1 小时）："))
 			for _, item := range s.sshTopIPs {
-				fmt.Printf("  %-24s %d\n", item.ip, item.count)
+				tag := ""
+				if s.bannedIPs[item.ip] {
+					tag = "  " + ink(green, t("[banned]", "[已封禁]"))
+				} else if s.fail2banJail {
+					tag = "  " + ink(amber, t("[not banned]", "[未封禁]"))
+				}
+				fmt.Printf("  %-24s %d%s\n", item.ip, item.count, tag)
 			}
+		}
+		if s.sshLastAcceptIP != "" {
+			fmt.Printf(t("Latest successful SSH login: %s (%s, %s)\n", "最近一次成功 SSH 登录：%s（%s，%s）\n"),
+				s.sshLastAcceptIP, s.sshLastAcceptMethod, s.sshLastAcceptTime)
+		} else {
+			fmt.Println(t("Latest successful SSH login: none in recent logs", "最近一次成功 SSH 登录：近期日志中无记录"))
 		}
 	} else {
 		fmt.Println(t("SSH logs: unavailable (no readable auth log or journal access)", "SSH 日志：不可读（无 auth.log 或 journal 权限）"))
 	}
+	if s.sshPort > 0 && s.sshPasswordAuth != nil {
+		authText := ink(green, t("key-only", "仅密钥"))
+		if *s.sshPasswordAuth {
+			authText = ink(amber, t("password enabled", "允许密码登录"))
+		}
+		fmt.Printf(t("SSH config: port %d, auth: %s\n", "SSH 配置：端口 %d，认证方式：%s\n"), s.sshPort, authText)
+	}
 	f2b := t("inactive", "未运行")
 	if s.fail2ban {
-		f2b = t("active", "运行中")
+		if s.fail2banJail {
+			f2b = fmt.Sprintf(t("active (sshd jail, %d banned)", "运行中（sshd 防护已启用，当前封禁 %d 个 IP）"), s.fail2banBanned)
+		} else {
+			f2b = t("active", "运行中")
+		}
 	}
 	fw := s.firewall
 	if fw == "" {
 		fw = t("none detected", "未检测到")
 	}
 	fmt.Printf("fail2ban: %s   %s: %s\n", f2b, t("firewall", "防火墙"), fw)
+
+	var tips []string
+	if s.sshTopIP != "" && !s.sshTopBanned && s.sshFailed1h >= 20 {
+		if s.fail2banJail {
+			tips = append(tips, fmt.Sprintf(t("Ban top attacker now: fail2ban-client set sshd banip %s", "立即封禁高频试探 IP：fail2ban-client set sshd banip %s"), s.sshTopIP))
+		} else {
+			tips = append(tips, fmt.Sprintf(t("Block top attacker IP: ufw deny from %s", "屏蔽高频试探 IP：ufw deny from %s"), s.sshTopIP))
+		}
+	}
+	if s.sshPasswordAuth != nil && *s.sshPasswordAuth {
+		tips = append(tips, t("Disable SSH password login (PasswordAuthentication no) after verifying key login", "确认公钥可登录后，建议在 /etc/ssh/sshd_config 关闭密码登录（PasswordAuthentication no）"))
+	}
+	if s.sshPort == 22 {
+		tips = append(tips, t("Consider changing SSH port from 22 to a custom high port", "建议将 SSH 默认 22 端口改为高位端口以减少扫描噪音"))
+	}
+	if len(tips) > 0 {
+		fmt.Println(t("\nRecommendations:", "\n加固建议："))
+		for _, tip := range tips {
+			fmt.Println("  -", tip)
+		}
+	}
 	return nil
 }

@@ -61,10 +61,52 @@ func TestParseSSHLog(t *testing.T) {
 	if s.sshTopIP != "198.51.100.2" || s.sshTopCount != 2 {
 		t.Fatalf("expected top SSH IP 198.51.100.2 (2), got %q (%d)", s.sshTopIP, s.sshTopCount)
 	}
+	if s.sshLastAcceptIP != "203.0.113.10" || s.sshLastAcceptMethod != "publickey" {
+		t.Fatalf("unexpected last accepted login: %q (%q)", s.sshLastAcceptIP, s.sshLastAcceptMethod)
+	}
+}
+
+func TestFail2banAndSSHDConfig(t *testing.T) {
+	f2b := `Status for the jail: sshd
+|- Filter
+|  |- Currently failed:	1
+|  |- Total failed:	172
+'- Actions
+   |- Currently banned:	2
+   |- Total banned:	5
+   '- Banned IP list:	50.6.206.232 198.51.100.2`
+	banned, ips := parseFail2banStatus(f2b)
+	if banned != 2 || !ips["50.6.206.232"] || !ips["198.51.100.2"] {
+		t.Fatalf("unexpected fail2ban parse: %d %+v", banned, ips)
+	}
+
+	etcDir := t.TempDir()
+	sshDir := filepath.Join(etcDir, "ssh")
+	incDir := filepath.Join(sshDir, "sshd_config.d")
+	if err := os.MkdirAll(incDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(incDir, "50-cloud.conf"), []byte("PasswordAuthentication no\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	mainCfg := "Include /etc/ssh/sshd_config.d/*.conf\nPort 28422\nPasswordAuthentication yes\nMatch User root\nPort 22\n"
+	if err := os.WriteFile(filepath.Join(sshDir, "sshd_config"), []byte(mainCfg), 0600); err != nil {
+		t.Fatal(err)
+	}
+	port, passAuth := readSSHDConfig(etcDir)
+	if port != 28422 || passAuth == nil || *passAuth {
+		t.Fatalf("unexpected sshd config: port=%d passAuth=%v", port, passAuth)
+	}
 }
 
 func TestSecurityEvaluateAndDashboard(t *testing.T) {
-	s := securityStatus{sshChecked: true, sshFailed1h: 120, sshTopIP: "198.51.100.2", synRecv: 5, established: 12}
+	passEnabled := true
+	s := securityStatus{
+		sshChecked: true, sshFailed1h: 120, sshTopIP: "198.51.100.2", sshTopBanned: true,
+		fail2ban: true, fail2banJail: true, fail2banBanned: 1,
+		sshPort: 22, sshPasswordAuth: &passEnabled,
+		synRecv: 5, established: 12,
+	}
 	s.evaluate()
 	if s.level != secAttack {
 		t.Fatalf("expected secAttack, got %v", s.level)
@@ -83,7 +125,7 @@ func TestSecurityEvaluateAndDashboard(t *testing.T) {
 	}
 	items := menuItems(nil, "zh", false, func() error { return nil })
 	frame := renderMenu(d, "", items, "zh", 0, 140, 36)
-	if !strings.Contains(frame, "安全状态") || !strings.Contains(frame, "SSH 爆破") {
-		t.Fatalf("expected security box in tall dashboard:\n%s", frame)
+	if !strings.Contains(frame, "安全状态") || !strings.Contains(frame, "SSH 爆破") || !strings.Contains(frame, "[已封禁]") || !strings.Contains(frame, "允许密码") {
+		t.Fatalf("expected security box details in tall dashboard:\n%s", frame)
 	}
 }

@@ -387,6 +387,7 @@ func opsCommands() []*cobra.Command {
 	logCmd.Flags().BoolVarP(&follow, "follow", "f", false, "Follow until Ctrl+C")
 	return []*cobra.Command{logCmd,
 		{Use: "doctor", Short: "Check configuration, services and certificates", Args: cobra.NoArgs, RunE: func(*cobra.Command, []string) error { return operation("en", doctor)() }},
+		{Use: "security", Short: "Check server security status and attack signals", Args: cobra.NoArgs, RunE: func(*cobra.Command, []string) error { return operation("en", securityReport)() }},
 		{Use: "versions", Short: "Show installed and previous core versions", Args: cobra.NoArgs, RunE: func(*cobra.Command, []string) error { return operation("en", versions)() }},
 		{Use: "restore <deployment.tar.gz>", Short: "Restore configuration and credentials from a trusted backup", Args: cobra.ExactArgs(1), RunE: func(_ *cobra.Command, args []string) error {
 			dir, err := config.BaseDir()
