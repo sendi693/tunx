@@ -70,10 +70,17 @@ func menuItems(root *cobra.Command, l language, fresh bool, apply func() error) 
 	if !fresh {
 		items = append(items, menuItem{t("Manage nodes", "节点管理"), false, func() error { return editNodes(root, l) }})
 	}
-	return append(items, menuItem{t("Service logs", "运行日志"), false, operation(l, logMenu)}, menuItem{t("Diagnostics", "故障诊断"), false, operation(l, doctor)})
+	return append(items,
+		menuItem{t("Security status", "安全状态"), false, operation(l, securityReport)},
+		menuItem{t("Service logs", "运行日志"), false, operation(l, logMenu)},
+		menuItem{t("Diagnostics", "故障诊断"), false, operation(l, doctor)},
+	)
 }
 
 func menuKey(i, n int) byte {
+	if i == n-3 {
+		return 'S'
+	}
 	if i == n-2 {
 		return 'G'
 	}

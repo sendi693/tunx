@@ -89,6 +89,7 @@ type dashboard struct {
 	notice  string
 	active  map[string]bool
 	checked time.Time
+	sec     securityStatus
 	monitor
 }
 
@@ -112,14 +113,16 @@ func overview(dir string, l language, fc *config.FileConfig, err error) *dashboa
 }
 func (d *dashboard) refresh() {
 	if time.Since(d.checked) > 5*time.Second {
+		now := time.Now()
 		d.active = core.ServiceStatuses(d.dir)
-		d.checked = time.Now()
+		d.checked = now
 		d.running = 0
 		for _, name := range d.cores {
 			if d.active[strings.ReplaceAll(name, "-", "")] {
 				d.running++
 			}
 		}
+		d.sec = probeSecurity(now)
 	}
 	if time.Since(d.prev.at) >= time.Second {
 		d.sample(readCounters("/proc"))
@@ -171,6 +174,26 @@ func (d *dashboard) resources(w int, l language) []string {
 	}
 	return box(l.pick("Host resources", "主机资源"), []string{a, b}, w)
 }
+func (d *dashboard) securityLines(w int, l language) []string {
+	sshLine := l.pick("SSH log: n/a", "SSH 日志: 不可读")
+	if d.sec.sshChecked {
+		sshLine = fmt.Sprintf(l.pick("SSH 1h: %d fail", "SSH 1h失败: %d 次"), d.sec.sshFailed1h)
+		if d.sec.sshTopIP != "" && w >= 42 {
+			sshLine += "  " + ink(muted, d.sec.sshTopIP)
+		}
+	}
+	tcpLine := fmt.Sprintf(l.pick("TCP: %d est · %d SYN", "TCP: %d 活跃 · %d SYN"), d.sec.established, d.sec.synRecv)
+	var prot string
+	if d.sec.fail2ban {
+		prot = "fail2ban"
+	} else if d.sec.firewall != "" {
+		prot = d.sec.firewall
+	}
+	if prot != "" && w >= 48 {
+		tcpLine += "  " + ink(green, prot)
+	}
+	return []string{d.sec.badge(l), sshLine, tcpLine}
+}
 func (d *dashboard) side(w, h int, l language) []string {
 	cores := []string{}
 	for _, name := range d.cores {
@@ -202,6 +225,12 @@ func (d *dashboard) side(w, h int, l language) []string {
 		}
 		return out
 	}
+	if h >= 16 {
+		secLines := d.securityLines(w, l)
+		k := min(max(2, len(cores)), max(2, h-len(secLines)-8))
+		out := append(box(l.pick("Nodes", "节点概览"), rows(nodes, max(1, h-k-len(secLines)-6)), w), box(l.pick("Core status", "内核状态"), rows(cores, k), w)...)
+		return append(out, box(l.pick("Security", "安全状态"), secLines, w)...)
+	}
 	k := min(max(2, len(cores)), max(2, h-6))
 	return append(box(l.pick("Nodes", "节点概览"), rows(nodes, max(1, h-k-4)), w), box(l.pick("Core status", "内核状态"), rows(cores, k), w)...)
 }
@@ -230,7 +259,7 @@ func renderMenu(d *dashboard, header string, items []menuItem, l language, pos, 
 		if d.notice != "" {
 			summary = d.notice
 		}
-		lines = append(lines, " "+ink(purple, summary))
+		lines = append(lines, " "+ink(purple, summary)+"  ·  "+d.sec.badge(l))
 	} else {
 		fields := strings.Split(strings.TrimSpace(header), "\n")
 		lines = []string{ink(aqua, fields[0])}
