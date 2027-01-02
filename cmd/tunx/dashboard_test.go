@@ -15,7 +15,7 @@ func TestDashboardSize(t *testing.T) {
 		for _, color := range []string{"", "1"} {
 			t.Setenv("NO_COLOR", color)
 			items := menuItems(nil, lang, false, func() error { return nil })
-			d := &dashboard{nodes: []string{"VLESS Reality"}, cores: []string{"xray", "sing-box"}, monitor: monitor{up: []float64{20, 70}, down: []float64{1, 2}}}
+			d := &dashboard{nodes: []string{"VLESS Reality\t443"}, cores: []string{"xray", "sing-box"}, monitor: monitor{up: []float64{20, 70}, down: []float64{1, 2}}}
 			for _, size := range [][2]int{{32, 14}, {38, 25}, {80, 24}, {108, 32}, {160, 40}} {
 				w, h := size[0], size[1]
 				frame := renderMenu(d, "", items, lang, 8, w, h)
@@ -28,6 +28,14 @@ func TestDashboardSize(t *testing.T) {
 				lines := strings.Split(frame, "\r\n")
 				if len(lines) > h || !strings.Contains(frame, lang.pick("Manage nodes", "节点管理")) {
 					t.Fatal(frame)
+				}
+				if w >= 80 && h >= 24 {
+					if len(lines) != h {
+						t.Fatalf("expected full height %d, got %d", h, len(lines))
+					}
+					if got := ansi.StringWidth(lines[3]); got != w-1 {
+						t.Fatalf("expected host resources width %d, got %d", w-1, got)
+					}
 				}
 				for _, line := range lines {
 					if ansi.StringWidth(line) >= w {

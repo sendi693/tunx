@@ -36,8 +36,12 @@ func fit(s string, n int) string {
 	return s + strings.Repeat(" ", max(0, n-ansi.StringWidth(s)))
 }
 func box(title string, lines []string, w int) []string {
+	if w < 5 {
+		return make([]string, len(lines)+2)
+	}
 	title = ansi.Truncate(title, w-5, "…")
-	top := ink(muted, "╭─ ") + ink(aqua, title) + ink(muted, " "+strings.Repeat("─", w-5-ansi.StringWidth(title))+"╮")
+	fill := max(0, w-5-ansi.StringWidth(title))
+	top := ink(muted, "╭─ ") + ink(aqua, title) + ink(muted, " "+strings.Repeat("─", fill)+"╮")
 	out := []string{top}
 	for _, line := range lines {
 		out = append(out, ink(muted, "│ ")+fit(line, w-4)+ink(muted, " │"))
@@ -45,17 +49,19 @@ func box(title string, lines []string, w int) []string {
 	return append(out, ink(muted, "╰"+strings.Repeat("─", w-2)+"╯"))
 }
 func gauge(label, color string, p, n int) string {
+	n = max(1, n)
 	pct := "  — "
 	if p >= 0 {
 		pct = fmt.Sprintf("%3d%%", p)
 	}
-	filled := (max(0, p)*n + 50) / 100
+	filled := min(n, max(0, (max(0, p)*n+50)/100))
 	return label + " " + ink(color, pct+" "+strings.Repeat("▰", filled)) + ink(muted, strings.Repeat("▱", n-filled))
 }
 func traffic(series []float64, n int) string {
 	if len(series) == 0 {
 		return "—"
 	}
+	n = max(1, n)
 	data := series[max(0, len(series)-n):]
 	peak := max(1, slices.Max(data))
 	var b strings.Builder
@@ -72,7 +78,7 @@ func traffic(series []float64, n int) string {
 		rate /= 1000
 		unit = u
 	}
-	return fmt.Sprintf("%s %6.1f %s", b.String(), rate, unit)
+	return fmt.Sprintf("%s %6.1f %-4s", b.String(), rate, unit)
 }
 
 type dashboard struct {
@@ -95,7 +101,7 @@ func overview(dir string, l language, fc *config.FileConfig, err error) *dashboa
 	} else {
 		for _, s := range config.AllProtocolSpecs {
 			if port := fc.Protocols[s.FriendlyName]; port > 0 {
-				d.nodes = append(d.nodes, fit(nodeLabel(s), 23)+fmt.Sprintf(" %5d", port))
+				d.nodes = append(d.nodes, fmt.Sprintf("%s\t%d", nodeLabel(s), port))
 				if !slices.Contains(d.cores, s.Core) {
 					d.cores = append(d.cores, s.Core)
 				}
@@ -150,12 +156,18 @@ func (d *dashboard) brand(w int, l language, large bool) []string {
 	return logo
 }
 func (d *dashboard) resources(w int, l language) []string {
-	n := min(22, w-14)
-	a, b := gauge("CPU", aqua, d.cpu, n), gauge("RAM", purple, d.prev.ram, n)
+	inner := max(1, w-4)
+	n := min(22, max(1, inner-10))
+	var a, b string
 	if w >= 62 {
-		size := min(40, w-n-32)
-		a += "   " + ink(aqua, "↑ "+traffic(d.up, size))
-		b += "   " + ink(purple, "↓ "+traffic(d.down, size))
+		avail := max(18, inner-26)
+		n = min(32, max(10, avail*30/100))
+		size := max(8, avail-n)
+		a = gauge("CPU", aqua, d.cpu, n) + "   " + ink(aqua, "↑ "+traffic(d.up, size))
+		b = gauge("RAM", purple, d.prev.ram, n) + "   " + ink(purple, "↓ "+traffic(d.down, size))
+	} else {
+		a = gauge("CPU", aqua, d.cpu, n)
+		b = gauge("RAM", purple, d.prev.ram, n)
 	}
 	return box(l.pick("Host resources", "主机资源"), []string{a, b}, w)
 }
@@ -166,9 +178,16 @@ func (d *dashboard) side(w, h int, l language) []string {
 		if d.active[strings.ReplaceAll(name, "-", "")] {
 			state = ink(green, "● "+l.pick("Running", "运行中"))
 		}
-		cores = append(cores, fit(name, w-16)+state)
+		cores = append(cores, fit(name, max(1, w-16))+state)
 	}
-	nodes := d.nodes
+	nodes := make([]string, len(d.nodes))
+	for i, line := range d.nodes {
+		if name, port, ok := strings.Cut(line, "\t"); ok {
+			nodes[i] = fit(name, max(1, w-10)) + fmt.Sprintf("%6s", port)
+		} else {
+			nodes[i] = line
+		}
+	}
 	if d.notice != "" {
 		nodes = []string{d.notice}
 	}
@@ -183,8 +202,8 @@ func (d *dashboard) side(w, h int, l language) []string {
 		}
 		return out
 	}
-	k := min(max(2, len(cores)), h-6)
-	return append(box(l.pick("Nodes", "节点概览"), rows(nodes, h-k-4), w), box(l.pick("Core status", "内核状态"), rows(cores, k), w)...)
+	k := min(max(2, len(cores)), max(2, h-6))
+	return append(box(l.pick("Nodes", "节点概览"), rows(nodes, max(1, h-k-4)), w), box(l.pick("Core status", "内核状态"), rows(cores, k), w)...)
 }
 
 func renderMenu(d *dashboard, header string, items []menuItem, l language, pos, w, h int) string {
@@ -194,7 +213,7 @@ func renderMenu(d *dashboard, header string, items []menuItem, l language, pos, 
 	if h <= 0 {
 		h = 24
 	}
-	w = max(16, min(w-1, 112))
+	w = max(16, w-1)
 	t := l.pick
 	var lines []string
 	title := t("Menu", "功能菜单")
@@ -224,12 +243,13 @@ func renderMenu(d *dashboard, header string, items []menuItem, l language, pos, 
 			help = t("↑↓ Space E Port Enter Q", "↑↓ 空格 E 端口 回车 Q")
 		}
 	}
-	limit := max(1, h-len(lines)-4)
+	availH := max(3, h-len(lines)-1)
+	limit := max(1, availH-2)
 	start := max(0, min(pos-limit/2, len(items)-limit))
 	dual := d != nil && w >= 78 && limit >= 7
 	mw := w
 	if dual {
-		mw = min(50, w-37)
+		mw = min(56, w-37)
 	}
 	var entries []string
 	for i := start; i < min(start+limit, len(items)); i++ {
@@ -250,6 +270,9 @@ func renderMenu(d *dashboard, header string, items []menuItem, l language, pos, 
 			label = "  " + label
 		}
 		entries = append(entries, label)
+	}
+	for len(entries) < limit {
+		entries = append(entries, "")
 	}
 	menu := box(title, entries, mw)
 	if dual {

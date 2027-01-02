@@ -80,7 +80,7 @@ func (m *monitor) sample(c counters) {
 		return
 	}
 	push := func(series []float64, n uint64) []float64 {
-		return append(series[max(0, len(series)-39):], float64(n)/seconds)
+		return append(series[max(0, len(series)-119):], float64(n)/seconds)
 	}
 	m.up = push(m.up, c.tx-p.tx)
 	m.down = push(m.down, c.rx-p.rx)
