@@ -542,3 +542,14 @@ func securityReport(_ string, l language) error {
 	}
 	return nil
 }
+
+func securityTUI(dir string, l language) error {
+	out, err := captureOutput(func() error { return securityReport(dir, l) })
+	if err != nil {
+		return err
+	}
+	if err := viewBox(l.pick("Security status", "安全状态"), "", colorizeReport(out), l); err != nil {
+		return err
+	}
+	return errCancelled
+}

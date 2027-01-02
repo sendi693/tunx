@@ -172,12 +172,12 @@ func showStatus(showQR bool, l language) {
 	baseDir, err := config.BaseDir()
 	fatalIf(err)
 
-	fmt.Println(t("=== Service Status ===", "=== 服务状态 ==="))
+	fmt.Println(ink(aqua, t("=== Service Status ===", "=== 服务状态 ===")))
 	statuses := core.ServiceStatuses(baseDir)
 	for _, svc := range core.ManagedServiceDescriptors(baseDir) {
-		state := t("Stopped", "已停止")
+		state := ink(amber, t("Stopped", "已停止"))
 		if statuses[svc.Key] {
-			state = t("Running", "运行中")
+			state = ink(green, t("Running", "运行中"))
 		}
 		fmt.Printf("  %-14s %s\n", svc.Label+":", state)
 	}

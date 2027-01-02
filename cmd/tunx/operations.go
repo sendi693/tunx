@@ -161,12 +161,15 @@ func coreMenu(dir string, l language) error {
 	if pick < 0 {
 		return errCancelled
 	}
-	r := bufio.NewReader(os.Stdin)
 	if pick == len(coreNames) {
-		if strings.EqualFold(prompt(r, t("Upgrade all installed cores? [y/N] ", "升级所有已安装内核？[y/N] ")), "y") {
-			return runUpgrade(nil)
+		ok, err := confirmBox(t("Core versions", "内核版本管理"), t("Upgrade all installed cores?", "升级所有已安装内核？"), l)
+		if err != nil {
+			return err
 		}
-		return errCancelled
+		if !ok {
+			return errCancelled
+		}
+		return runUpgrade(nil)
 	}
 	name := coreNames[pick]
 	actions := []menuItem{
@@ -180,7 +183,11 @@ func coreMenu(dir string, l language) error {
 	if act < 0 {
 		return errCancelled
 	}
-	if !strings.EqualFold(prompt(r, t("Change binary on disk? [y/N] ", "确认更换磁盘上的内核？[y/N] ")), "y") {
+	ok, err := confirmBox(name, t("Change binary on disk?", "确认更换磁盘上的内核？"), l)
+	if err != nil {
+		return err
+	}
+	if !ok {
 		return errCancelled
 	}
 	if act == 0 {
@@ -409,7 +416,32 @@ func logMenu(dir string, l language) error {
 	if mode < 0 {
 		return errCancelled
 	}
-	return logs(dir, l, sources[pick], mode == 1)
+	if mode == 0 {
+		out, err := captureOutput(func() error { return logs(dir, l, sources[pick], false) })
+		if err != nil {
+			if out == "" {
+				out = err.Error()
+			} else {
+				out += "\n" + err.Error()
+			}
+		}
+		if vErr := viewBox(items[pick].title, l.pick("Recent 80 lines", "最近 80 行日志"), out, l); vErr != nil {
+			return vErr
+		}
+		return errCancelled
+	}
+	return logs(dir, l, sources[pick], true)
+}
+
+func doctorTUI(dir string, l language) error {
+	out, err := captureOutput(func() error { return doctor(dir, l) })
+	if err != nil {
+		out += "\n" + ink("1;38;5;203", err.Error())
+	}
+	if vErr := viewBox(l.pick("Diagnostics", "故障诊断"), "", colorizeReport(out), l); vErr != nil {
+		return vErr
+	}
+	return errCancelled
 }
 
 func opsCommands() []*cobra.Command {

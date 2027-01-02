@@ -389,6 +389,73 @@ func renderSubMenu(title, subtitle string, items []menuItem, l language, pos, w,
 	return strings.Join(lines, "\r\n")
 }
 
+func colorizeReport(body string) string {
+	lines := strings.Split(strings.TrimRight(body, "\n"), "\n")
+	for i, line := range lines {
+		switch {
+		case strings.HasPrefix(line, "[OK]"):
+			lines[i] = ink(green, "[OK]") + line[4:]
+		case strings.HasPrefix(line, "[FAIL]"):
+			lines[i] = ink("1;38;5;203", "[FAIL]") + line[6:]
+		case strings.HasPrefix(line, "[WARN]"):
+			lines[i] = ink(amber, "[WARN]") + line[6:]
+		case strings.HasPrefix(line, "===") && strings.HasSuffix(line, "==="):
+			lines[i] = ink(aqua, line)
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+func renderViewBox(title, subtitle, body string, l language, offset, w, h int) (string, int) {
+	if w <= 0 {
+		w = 80
+	}
+	if h <= 0 {
+		h = 24
+	}
+	w = max(16, w-1)
+	t := l.pick
+	lines := []string{" " + ink(aqua, "TU") + ink(purple, "NX") + "  " + ink(muted, "/") + "  " + ink(aqua, title)}
+	if subtitle != "" {
+		lines = append(lines, " "+ink(muted, subtitle))
+	}
+	availH := max(3, h-len(lines)-1)
+	limit := max(1, availH-2)
+	innerW := max(1, w-4)
+	var wrapped []string
+	for _, raw := range strings.Split(strings.TrimRight(body, "\n"), "\n") {
+		if raw == "" {
+			wrapped = append(wrapped, "")
+			continue
+		}
+		wrapped = append(wrapped, strings.Split(ansi.Hardwrap(raw, innerW, true), "\n")...)
+	}
+	if len(wrapped) == 0 {
+		wrapped = []string{"—"}
+	}
+	maxOffset := max(0, len(wrapped)-limit)
+	offset = max(0, min(offset, maxOffset))
+	visible := make([]string, 0, limit)
+	visible = append(visible, wrapped[offset:min(len(wrapped), offset+limit)]...)
+	for len(visible) < limit {
+		visible = append(visible, "")
+	}
+	boxTitle := title
+	if maxOffset > 0 {
+		boxTitle = fmt.Sprintf("%s  %d-%d/%d", title, offset+1, min(len(wrapped), offset+limit), len(wrapped))
+	}
+	lines = append(lines, box(boxTitle, visible, w)...)
+	help := t("↑↓ / PgUp PgDn Scroll   Enter / Q Back", "↑↓ / 翻页 滚动   回车 / Q 返回")
+	if w < 44 {
+		help = t("↑↓ Scroll  Q Back", "↑↓ 滚动 Q 返回")
+	}
+	lines = append(lines, ink(aqua, help))
+	for i, s := range lines {
+		lines[i] = ansi.Truncate(s, w, "…")
+	}
+	return strings.Join(lines, "\r\n"), maxOffset
+}
+
 func styledPreview(s string) string {
 	lines := strings.Split(s, "\n")
 	for i, line := range lines {

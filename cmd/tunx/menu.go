@@ -71,9 +71,9 @@ func menuItems(root *cobra.Command, l language, fresh bool, apply func() error) 
 		items = append(items, menuItem{t("Manage nodes", "节点管理"), false, func() error { return editNodes(root, l) }})
 	}
 	return append(items,
-		menuItem{t("Security status", "安全状态"), false, operation(l, securityReport)},
+		menuItem{t("Security status", "安全状态"), false, operation(l, securityTUI)},
 		menuItem{t("Service logs", "运行日志"), false, operation(l, logMenu)},
-		menuItem{t("Diagnostics", "故障诊断"), false, operation(l, doctor)},
+		menuItem{t("Diagnostics", "故障诊断"), false, operation(l, doctorTUI)},
 	)
 }
 
@@ -216,6 +216,129 @@ func runChoice(items []menuItem, pos int, allowLang, multi bool, render func(pos
 	}
 }
 
+func confirmBox(title, message string, l language) (bool, error) {
+	items := []menuItem{
+		{title: l.pick("Confirm", "确认执行")},
+		{title: l.pick("Cancel", "取消")},
+	}
+	pick, err := chooseSubMenu(title, message, items, l, 1)
+	if err != nil {
+		return false, err
+	}
+	return pick == 0, nil
+}
+
+func captureOutput(fn func() error) (string, error) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		return "", err
+	}
+	orig := os.Stdout
+	os.Stdout = w
+	var out strings.Builder
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		buf := make([]byte, 4096)
+		for {
+			n, e := r.Read(buf)
+			if n > 0 {
+				out.Write(buf[:n])
+			}
+			if e != nil {
+				return
+			}
+		}
+	}()
+	runErr := fn()
+	os.Stdout = orig
+	_ = w.Close()
+	<-done
+	_ = r.Close()
+	return out.String(), runErr
+}
+
+func viewBox(title, subtitle, body string, l language) error {
+	fd := int(os.Stdin.Fd())
+	state, err := term.MakeRaw(fd)
+	if err != nil {
+		return err
+	}
+	defer term.Restore(fd, state)
+	reader := bufio.NewReader(os.Stdin)
+	fmt.Print(enterMenu)
+	defer fmt.Print(leaveMenu)
+	var screen menuScreen
+	offset := 0
+	for {
+		w, h, _ := term.GetSize(fd)
+		frame, maxOffset := renderViewBox(title, subtitle, body, l, offset, w, h)
+		if offset > maxOffset {
+			offset = maxOffset
+		}
+		if patch := screen.update(frame, w, h); patch != "" {
+			fmt.Print(patch)
+		}
+		if reader.Buffered() == 0 {
+			ready, e := inputReady(fd, 500)
+			if e != nil {
+				return e
+			}
+			if !ready {
+				continue
+			}
+		}
+		key, err := reader.ReadByte()
+		if err != nil {
+			return err
+		}
+		if key == 27 {
+			if reader.Buffered() == 0 {
+				ready, e := inputReady(fd, 120)
+				if e != nil || !ready {
+					return e
+				}
+			}
+			prefix, e := reader.ReadByte()
+			if e != nil {
+				return e
+			}
+			if prefix != '[' && prefix != 'O' {
+				continue
+			}
+			key, err = reader.ReadByte()
+			if err != nil {
+				return err
+			}
+			switch key {
+			case 'A':
+				offset = max(0, offset-1)
+			case 'B':
+				offset = min(maxOffset, offset+1)
+			case '5':
+				_, _ = reader.ReadByte()
+				offset = max(0, offset-max(1, h-6))
+			case '6':
+				_, _ = reader.ReadByte()
+				offset = min(maxOffset, offset+max(1, h-6))
+			case 'H':
+				offset = 0
+			case 'F':
+				offset = maxOffset
+			}
+			continue
+		}
+		switch key {
+		case 3, 4, 'q', 'Q', '\r', '\n':
+			return nil
+		case 'k', 'K':
+			offset = max(0, offset-1)
+		case 'j', 'J', ' ':
+			offset = min(maxOffset, offset+1)
+		}
+	}
+}
+
 func runMenu(root *cobra.Command, apply func() error) error {
 	dir, err := config.BaseDir()
 	if err != nil {
@@ -238,13 +361,16 @@ func runMenu(root *cobra.Command, apply func() error) error {
 			}
 			continue
 		}
-		r := bufio.NewReader(os.Stdin)
 		if item.confirm {
-			fmt.Println(item.title)
-			if !strings.EqualFold(prompt(r, t("Continue? [y/N] ", "确认执行？[y/N] ")), "y") {
+			ok, err := confirmBox(item.title, t("Proceed with this action?", "确认执行此操作？"), l)
+			if err != nil {
+				return err
+			}
+			if !ok {
 				continue
 			}
 		}
+		r := bufio.NewReader(os.Stdin)
 		if err := item.run(); errors.Is(err, errCancelled) {
 			continue
 		} else if err != nil {

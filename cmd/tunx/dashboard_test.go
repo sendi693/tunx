@@ -95,3 +95,26 @@ func TestSubMenuSize(t *testing.T) {
 		}
 	}
 }
+
+func TestViewBoxSize(t *testing.T) {
+	body := strings.Repeat("[OK] check passed with a fairly long description that should wrap cleanly\n", 40)
+	colored := colorizeReport(body)
+	for _, lang := range []language{"en", "zh"} {
+		for _, size := range [][2]int{{32, 14}, {80, 24}, {160, 40}} {
+			w, h := size[0], size[1]
+			frame, maxOff := renderViewBox(lang.pick("Diagnostics", "故障诊断"), "", colored, lang, 5, w, h)
+			if maxOff <= 0 {
+				t.Fatalf("expected scrollable content for %dx%d", w, h)
+			}
+			lines := strings.Split(frame, "\r\n")
+			if len(lines) != h {
+				t.Fatalf("expected full height %d, got %d", h, len(lines))
+			}
+			for _, line := range lines {
+				if ansi.StringWidth(line) >= w {
+					t.Fatalf("line too wide for %d: %q", w, line)
+				}
+			}
+		}
+	}
+}
